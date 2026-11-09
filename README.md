@@ -40,7 +40,7 @@ Start it in any of these ways:
 ```bash
 build/dev/fft_app                                    # opens scenes/contact_lab.json
 build/dev/fft_app path/to/other_scene.json           # opens another scene
-build/dev/fft_app runs/2026-11-09_20-53-26/scene.json  # reopens the exact start of a saved run
+build/dev/fft_app runs/<run>/scene.json              # reopens the exact start of a saved run
 fruit-fly-town                                       # same as build/dev/fft_app (in ~/.local/bin)
 ```
 
@@ -128,17 +128,24 @@ It prints the folder it saved, e.g. `Saved run to …/runs/2026-11-09_21-40-12`.
 
 ## 4. Saved runs
 
-Each saved run gets its own folder; earlier runs are never overwritten:
+Each saved run gets its own folder, named by date and time (`<run>` below, e.g.
+`2026-11-09_20-53-26`); earlier runs are never overwritten:
 
 ```
-runs/2026-11-09_20-53-26/
+runs/<run>/
   scene.json       exact starting scene used (open it with fft_app or fft_sim to rerun)
-  animation.json   the outcome: every frame's poses, radii and masses
+  animation.json   the outcome: timestep, and per frame its simulated time and every body's pose, radius and mass
   render/          PNG frames (Blender background render only)
   blender.log      Blender output (after opening the run in Blender)
 ```
 
-`runs/` is local and ignored by git; copy a run elsewhere to share it.
+`runs/` is local and ignored by git, so runs never go to GitHub; copy a run elsewhere to
+share it. To delete runs, delete their folders (keep `runs/.gitkeep`):
+
+```bash
+rm -rf runs/<run>                  # one run
+rm -rf runs/20*/ runs/latest       # all runs
+```
 
 To open a saved run in Blender from the terminal (window):
 
