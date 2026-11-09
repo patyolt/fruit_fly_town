@@ -201,15 +201,16 @@ struct App {
 
   void startSim() {
     sim.emplace(scene, module);
-    startRun(nlohmann::json::array({fft::snapshot(sim->world, 1)}));
+    startRun(nlohmann::json::array({fft::snapshot(sim->world, 1, sim->time())}));
   }
 
-  // Advance one output frame, draw it, and auto-save at the last frame if enabled.
+  // Show the next output frame: the physics takes whole steps of `timestep` up to the step
+  // nearest to the frame's time (the display never changes the step). Auto-saves at the end.
   void stepPlayback() {
     if (!sim) startSim();
-    sim->advance(1.0 / scene.fps);
     ++frame;
-    runFrames.push_back(fft::snapshot(sim->world, frame));
+    sim->advanceTo((frame - 1.0) / scene.fps);
+    runFrames.push_back(fft::snapshot(sim->world, frame, sim->time()));
     update(sim->world);
     if (frame == scene.frames && autoSave) saveCurrentRun();
   }
@@ -477,8 +478,9 @@ struct App {
     if (playing) playRealTime();
     if (frame >= scene.frames) playing = false;
 
-    ImGui::Text("Frame %d / %d  (%.1f s of %.1f s)", frame, scene.frames, (frame - 1.0) / scene.fps,
+    ImGui::Text("Frame %d / %d  (%.2f s of %.2f s)", frame, scene.frames, (frame - 1.0) / scene.fps,
                 (scene.frames - 1.0) / scene.fps);
+    if (sim) ImGui::Text("Physics: step %ld, t = %.4f s (dt = %.4g s)", sim->steps, sim->time(), scene.timestep);
     if (playing && behindRealTime) ImGui::TextColored({1, .6f, .2f, 1}, "Slower than real time: playing in slow motion");
   }
 

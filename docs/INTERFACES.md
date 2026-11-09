@@ -20,8 +20,16 @@ material references are rejected by `Scene::validate()`.
 
 ## Animation JSON
 
-`schema_version`, `fps`, `module`, `frames`. Each frame has `frame` and `bodies` with
-id, position, rotation, radius and mass. C++ substeps exactly to every frame boundary.
+`schema_version`, `fps`, `timestep`, `module`, `frames`. Each frame has `frame`, `time`
+(the simulated time it shows) and `bodies` with id, position, rotation, radius and mass.
+
+## Time stepping
+
+Every physics step is exactly `timestep` long; output frames never shorten or change it.
+Frame k (1-based) belongs to time `(k - 1) / fps` and shows the state after
+`round(time / timestep)` whole steps (`Simulation::advanceTo`), so its recorded `time` may
+differ from the frame time by up to half a step. When `timestep > 1/fps`, consecutive
+frames can show the same step.
 
 ## Runs
 

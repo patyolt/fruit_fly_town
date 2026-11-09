@@ -185,7 +185,7 @@ void saveScene(const Scene& s, const std::string& path) {
 }
 
 // ---------------------------------------------------------------- animation and runs
-json snapshot(const Scene& s, int frame) {
+json snapshot(const Scene& s, int frame, double time) {
   json bodies = json::array();
   for (const auto& b : s.bodies)
     bodies.push_back({{"id", b.id},
@@ -193,19 +193,23 @@ json snapshot(const Scene& s, int frame) {
                       {"rotation", toJson(b.rotation)},
                       {"radius", b.radius},
                       {"mass", b.mass}});
-  return {{"frame", frame}, {"bodies", bodies}};
+  return {{"frame", frame}, {"time", time}, {"bodies", bodies}};
 }
 
 json animationJson(const Scene& s, const std::string& module, json frames) {
-  return {{"schema_version", 1}, {"fps", s.fps}, {"module", module}, {"frames", std::move(frames)}};
+  return {{"schema_version", 1},
+          {"fps", s.fps},
+          {"timestep", s.timestep},
+          {"module", module},
+          {"frames", std::move(frames)}};
 }
 
 json simulate(const Scene& scene, const std::string& module) {
   Simulation sim(scene, module);
-  json frames = json::array({snapshot(sim.world, 1)});  // frame 1 is the start state
+  json frames = json::array({snapshot(sim.world, 1, sim.time())});  // frame 1 is the start state
   for (int frame = 2; frame <= sim.world.frames; ++frame) {
-    sim.advance(1.0 / sim.world.fps);
-    frames.push_back(snapshot(sim.world, frame));
+    sim.advanceTo((frame - 1.0) / sim.world.fps);  // nearest whole step to the frame's time
+    frames.push_back(snapshot(sim.world, frame, sim.time()));
   }
   return animationJson(scene, module, frames);
 }

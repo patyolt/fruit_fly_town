@@ -143,7 +143,7 @@ td.what { min-width: 260px; }
           <text class="l" x="734" y="170" text-anchor="middle">r/w</text>
           <text class="l" x="505" y="228" text-anchor="middle">runs</text>
           <text class="l" x="770" y="228" text-anchor="middle">parse / dump</text>
-          <text class="l" x="370" y="338" text-anchor="middle">step(scene, dt) each substep</text>
+          <text class="l" x="370" y="338" text-anchor="middle">step(scene, dt) every timestep</text>
           <text class="l" x="370" y="458" text-anchor="middle">read and write bodies</text>
 
           <!-- nodes -->
@@ -271,10 +271,10 @@ td.what { min-width: 260px; }
               <text class="s" x="220" y="358" text-anchor="middle">Settings · Materials · Bodies edit Scene</text></g>
             <g class="n core"><rect x="590" y="312" width="380" height="64" rx="6"/>
               <text class="t" x="780" y="337" text-anchor="middle">simulate(scene, module)</text>
-              <text class="s" x="780" y="358" text-anchor="middle">Simulation, advance(1/fps) per frame</text></g>
+              <text class="s" x="780" y="358" text-anchor="middle">equal steps, nearest step per frame</text></g>
             <g class="n core"><rect x="16" y="440" width="250" height="86" rx="6"/>
               <text class="t" x="141" y="462" text-anchor="middle">Polyscope (debug)</text>
-              <text class="s" x="141" y="482" text-anchor="middle">advance(1/fps) on Play/Step</text>
+              <text class="s" x="141" y="482" text-anchor="middle">nearest step per frame</text>
               <text class="s" x="141" y="500" text-anchor="middle">update() moves meshes</text>
               <text class="s" x="141" y="518" text-anchor="middle">real time, records frames</text></g>
             <g class="n"><rect x="290" y="440" width="250" height="86" rx="6"/>
@@ -321,7 +321,7 @@ td.what { min-width: 260px; }
             <text class="l" x="230" y="70">then</text>
 
             <g class="n"><rect x="20" y="40" width="200" height="70" rx="6"/>
-              <text class="t" x="120" y="62" text-anchor="middle">main() :561</text>
+              <text class="t" x="120" y="62" text-anchor="middle">main() :563</text>
               <text class="s" x="120" y="82" text-anchor="middle">WSL GPU env, X11</text>
               <text class="s" x="120" y="99" text-anchor="middle">polyscope::init()</text></g>
             <g class="n"><rect x="20" y="160" width="200" height="56" rx="6"/>
@@ -331,32 +331,32 @@ td.what { min-width: 260px; }
               <text class="t" x="380" y="69" text-anchor="middle">polyscope::show()</text>
               <text class="s" x="380" y="89" text-anchor="middle">frame loop until closed</text></g>
             <g class="n"><rect x="280" y="150" width="200" height="56" rx="6"/>
-              <text class="t" x="380" y="172" text-anchor="middle">App::ui() :524</text>
+              <text class="t" x="380" y="172" text-anchor="middle">App::ui() :526</text>
               <text class="s" x="380" y="192" text-anchor="middle">Save scene, Reload, sections</text></g>
             <g class="n"><rect x="550" y="40" width="200" height="50" rx="6"/>
-              <text class="t" x="650" y="60" text-anchor="middle">settingsUi() :309</text>
+              <text class="t" x="650" y="60" text-anchor="middle">settingsUi() :310</text>
               <text class="s" x="650" y="78" text-anchor="middle">time, gravity, fly, bite</text></g>
             <g class="n"><rect x="550" y="110" width="200" height="50" rx="6"/>
-              <text class="t" x="650" y="130" text-anchor="middle">materialsUi() :431</text>
+              <text class="t" x="650" y="130" text-anchor="middle">materialsUi() :432</text>
               <text class="s" x="650" y="148" text-anchor="middle">add / edit / delete</text></g>
             <g class="n"><rect x="550" y="180" width="200" height="50" rx="6"/>
-              <text class="t" x="650" y="200" text-anchor="middle">bodiesUi() :373</text>
+              <text class="t" x="650" y="200" text-anchor="middle">bodiesUi() :374</text>
               <text class="s" x="650" y="218" text-anchor="middle">addBody(), edit, delete</text></g>
             <g class="n"><rect x="550" y="250" width="200" height="50" rx="6"/>
-              <text class="t" x="650" y="270" text-anchor="middle">renderUi() :485</text>
+              <text class="t" x="650" y="270" text-anchor="middle">renderUi() :487</text>
               <text class="s" x="650" y="288" text-anchor="middle">renderer, Module, Play</text></g>
             <g class="n"><rect x="550" y="320" width="200" height="50" rx="6"/>
-              <text class="t" x="650" y="340" text-anchor="middle">runsUi() :495</text>
+              <text class="t" x="650" y="340" text-anchor="middle">runsUi() :497</text>
               <text class="s" x="650" y="358" text-anchor="middle">Save run, open in Blender</text></g>
             <g class="n"><rect x="800" y="110" width="180" height="56" rx="6"/>
               <text class="t" x="890" y="132" text-anchor="middle">resetPlayback() :186</text>
               <text class="s" x="890" y="152" text-anchor="middle">rebuild() meshes :53</text></g>
             <g class="n core"><rect x="800" y="247" width="180" height="56" rx="6"/>
-              <text class="t" x="890" y="269" text-anchor="middle">playRealTime() :220</text>
+              <text class="t" x="890" y="269" text-anchor="middle">playRealTime() :221</text>
               <text class="s" x="890" y="289" text-anchor="middle">stepPlayback(), update()</text></g>
             <g class="n"><rect x="800" y="320" width="180" height="56" rx="6"/>
-              <text class="t" x="890" y="342" text-anchor="middle">simulateInBlender() :270</text>
-              <text class="s" x="890" y="362" text-anchor="middle">then launchBlender() :257</text></g>
+              <text class="t" x="890" y="342" text-anchor="middle">simulateInBlender() :271</text>
+              <text class="s" x="890" y="362" text-anchor="middle">then launchBlender() :258</text></g>
             <g class="n"><rect x="20" y="300" width="200" height="76" rx="6"/>
               <text class="t" x="120" y="322" text-anchor="middle">fft_sim main()</text>
               <text class="s" x="120" y="342" text-anchor="middle">simulate.cpp:5</text>
@@ -414,11 +414,11 @@ td.what { min-width: 260px; }
               <text class="t" x="620" y="182" text-anchor="middle">sceneToJson() :168</text>
               <text class="s" x="620" y="202" text-anchor="middle">every field, 2-space JSON</text></g>
             <g class="n core"><rect x="270" y="280" width="190" height="56" rx="6"/>
-              <text class="t" x="365" y="302" text-anchor="middle">simulate() :203</text>
-              <text class="s" x="365" y="322" text-anchor="middle">saveRun() :218, writeRun() :213</text></g>
+              <text class="t" x="365" y="302" text-anchor="middle">simulate() :207</text>
+              <text class="s" x="365" y="322" text-anchor="middle">saveRun() :222, writeRun() :217</text></g>
             <g class="n core"><rect x="520" y="280" width="200" height="56" rx="6"/>
               <text class="t" x="620" y="302" text-anchor="middle">Simulation</text>
-              <text class="s" x="620" y="322" text-anchor="middle">advance(1/fps) per frame</text></g>
+              <text class="s" x="620" y="322" text-anchor="middle">advanceTo(frame time)</text></g>
             <g class="n"><rect x="780" y="280" width="200" height="56" rx="6"/>
               <text class="t" x="880" y="302" text-anchor="middle">snapshot() :188</text>
               <text class="s" x="880" y="322" text-anchor="middle">id, pose, radius, mass</text></g>
@@ -467,7 +467,7 @@ td.what { min-width: 260px; }
               <text class="t" x="716" y="64">Simulation  (Simulation.hpp/.cpp)</text>
               <text class="s" x="716" y="90">world: own copy of Scene</text>
               <text class="s" x="716" y="108">module: all | rigid | fly | ...</text>
-              <text class="s" x="716" y="126">advance(duration)</text></g>
+              <text class="s" x="716" y="126">step(), advanceTo(t), time()</text></g>
             <g class="n"><rect x="370" y="270" width="260" height="70" rx="6"/>
               <text class="t" x="500" y="296" text-anchor="middle">Material = std::variant</text>
               <text class="s" x="500" y="318" text-anchor="middle">Rigid | Fluid | Deformable</text></g>
@@ -485,16 +485,16 @@ td.what { min-width: 260px; }
       <div class="view-head"><h3>Physics engines: one Simulation</h3><p class="note">The <b>Module</b> picker in the editor, or the third argument of <code>fft_sim</code>, decides which engines run. Use it to check one engine at a time.</p></div>
       <figure>
         <div class="scroll">
-          <svg viewBox="0 0 1000 330" role="img" aria-label="The Simulation constructor validates the scene, checks the module, applies rigid materials and stops on fluid or deformable materials. Each substep of advance runs FlyController, RigidBodySolver and FruitInteraction in that order and repeats until the requested time is used up.">
+          <svg viewBox="0 0 1000 330" role="img" aria-label="The Simulation constructor validates the scene, checks the module, applies rigid materials and stops on fluid or deformable materials. Each physics step runs FlyController, RigidBodySolver and FruitInteraction in that order and repeats until the requested time is used up.">
             <defs><marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0L10 5L0 10z"/></marker></defs>
             <g class="n group"><rect x="330" y="16" width="654" height="300" rx="10"/></g>
-            <text class="t" x="346" y="42">advance(duration): substeps of dt = min(timestep, time left)</text>
+            <text class="t" x="346" y="42">step(): one physics step, always exactly dt = timestep</text>
             <path class="e" d="M296 130 H328" marker-end="url(#a2)"/>
             <path class="e" d="M540 130 H568" marker-end="url(#a2)"/>
             <path class="e" d="M760 130 H788" marker-end="url(#a2)"/>
             <path class="e" d="M878 220 V266 H445 V222" marker-end="url(#a2)"/>
             <text class="l" x="312" y="122" text-anchor="middle">then</text>
-            <text class="l" x="662" y="288" text-anchor="middle">next substep until duration is used up</text>
+            <text class="l" x="662" y="288" text-anchor="middle">advanceTo(t): repeat to the step nearest the frame time</text>
             <g class="n"><rect x="16" y="40" width="280" height="200" rx="6"/>
               <text class="t" x="32" y="66">Simulation(scene, module) :11</text>
               <text class="s" x="32" y="98">1  scene.validate()</text>
@@ -526,7 +526,7 @@ td.what { min-width: 260px; }
               <text class="s" x="878" y="199" text-anchor="middle">bite_rate, distance</text></g>
           </svg>
         </div>
-        <figcaption><code>rigid</code> runs only the middle engine; <code>fly</code> and <code>fruit</code> add theirs on top. <code>FluidSolver</code> and <code>DeformableSolver</code> are only called from the constructor, where they stop the run with "not implemented yet" instead of producing fake motion.</figcaption>
+        <figcaption><code>rigid</code> runs only the middle engine; <code>fly</code> and <code>fruit</code> add theirs on top. <code>FluidSolver</code> and <code>DeformableSolver</code> are only called from the constructor, where they stop the run with "not implemented yet" instead of producing fake motion. The output frames never change the step: a frame at time t shows the state after round(t / timestep) steps, so it can be up to half a step early or late, and frames repeat a state when timestep is longer than 1/fps. Each frame records the time it shows.</figcaption>
       </figure>
       <figure>
         <div class="scroll">
@@ -725,7 +725,7 @@ td.what { min-width: 260px; }
     <div class="group">
       <h3>Start</h3>
       <div class="tablewrap"><table>
-        <tr><td>fft_app main()</td><td class="where">apps/fruit_fly_town.cpp:561</td><td class="what">Picks the scene path (argument or <code>scenes/contact_lab.json</code>), sets the WSL GPU variables, starts Polyscope, calls <code>load()</code> and hands <code>App::ui()</code> to Polyscope's frame loop.</td></tr>
+        <tr><td>fft_app main()</td><td class="where">apps/fruit_fly_town.cpp:563</td><td class="what">Picks the scene path (argument or <code>scenes/contact_lab.json</code>), sets the WSL GPU variables, starts Polyscope, calls <code>load()</code> and hands <code>App::ui()</code> to Polyscope's frame loop.</td></tr>
         <tr><td>fft_sim main()</td><td class="where">apps/simulate.cpp:5</td><td class="what">Loads the scene, calls <code>simulate()</code> with the optional module and saves a new run folder with <code>saveRun()</code>. No window; this is what the second VS Code debug configuration runs.</td></tr>
       </table></div>
     </div>
@@ -743,10 +743,10 @@ td.what { min-width: 260px; }
     <div class="group">
       <h3>Edit in fft_app</h3>
       <div class="tablewrap"><table>
-        <tr><td>App::ui()</td><td class="where">apps/fruit_fly_town.cpp:524</td><td class="what">Draws the panel every frame: Save scene, Reload, the three edit sections, the renderer and the runs. Any edit calls <code>resetPlayback()</code>.</td></tr>
-        <tr><td>settingsUi()</td><td class="where">apps/fruit_fly_town.cpp:309</td><td class="what">Frames, FPS, timestep, gravity, ground height, fly and bite parameters.</td></tr>
-        <tr><td>bodiesUi()</td><td class="where">apps/fruit_fly_town.cpp:373</td><td class="what">Add, edit and delete bodies, including their material.</td></tr>
-        <tr><td>materialsUi()</td><td class="where">apps/fruit_fly_town.cpp:431</td><td class="what">Add, edit and delete solid, fluid and deformable materials.</td></tr>
+        <tr><td>App::ui()</td><td class="where">apps/fruit_fly_town.cpp:526</td><td class="what">Draws the panel every frame: Save scene, Reload, the three edit sections, the renderer and the runs. Any edit calls <code>resetPlayback()</code>.</td></tr>
+        <tr><td>settingsUi()</td><td class="where">apps/fruit_fly_town.cpp:310</td><td class="what">Frames, FPS, timestep, gravity, ground height, fly and bite parameters.</td></tr>
+        <tr><td>bodiesUi()</td><td class="where">apps/fruit_fly_town.cpp:374</td><td class="what">Add, edit and delete bodies, including their material.</td></tr>
+        <tr><td>materialsUi()</td><td class="where">apps/fruit_fly_town.cpp:432</td><td class="what">Add, edit and delete solid, fluid and deformable materials.</td></tr>
         <tr><td>resetPlayback(), rebuild()</td><td class="where">apps/fruit_fly_town.cpp:186, :53</td><td class="what">Throws away the running simulation and re-registers every body with Polyscope (boxes as meshes, spheres as points).</td></tr>
       </table></div>
     </div>
@@ -754,8 +754,8 @@ td.what { min-width: 260px; }
     <div class="group">
       <h3>Polyscope (debug) path</h3>
       <div class="tablewrap"><table>
-        <tr><td>renderUi(), polyscopeControls()</td><td class="where">apps/fruit_fly_town.cpp:485, :466</td><td class="what">Renderer choice, Module picker, Play / Step / Reset or the Blender button. Shows a warning when playback is slower than real time.</td></tr>
-        <tr><td>playRealTime(), stepPlayback()</td><td class="where">apps/fruit_fly_town.cpp:220, :208</td><td class="what">Shows as many frames as wall-clock time allows (scene FPS, at most 4 per screen redraw). Each frame is simulated, recorded for <b>Save run</b> and drawn. If the computer cannot keep up, playback continues in slow motion; no frame is skipped. Auto-saves at the last frame if enabled.</td></tr>
+        <tr><td>renderUi(), polyscopeControls()</td><td class="where">apps/fruit_fly_town.cpp:487, :467</td><td class="what">Renderer choice, Module picker, Play / Step / Reset or the Blender button. Shows a warning when playback is slower than real time.</td></tr>
+        <tr><td>playRealTime(), stepPlayback()</td><td class="where">apps/fruit_fly_town.cpp:221, :209</td><td class="what">Shows as many frames as wall-clock time allows (scene FPS, at most 4 per screen redraw). Each frame is simulated, recorded for <b>Save run</b> and drawn. If the computer cannot keep up, playback continues in slow motion; no frame is skipped. Auto-saves at the last frame if enabled.</td></tr>
         <tr><td>update()</td><td class="where">apps/fruit_fly_town.cpp:68</td><td class="what">Moves the Polyscope meshes and points to the new poses and radii.</td></tr>
       </table></div>
     </div>
@@ -764,7 +764,7 @@ td.what { min-width: 260px; }
       <h3>Physics</h3>
       <div class="tablewrap"><table>
         <tr><td>Simulation()</td><td class="where">src/model/Simulation.cpp:11</td><td class="what">Validates, checks the module, copies rigid material friction/restitution onto bodies, and stops on fluid or deformable use.</td></tr>
-        <tr><td>Simulation::advance()</td><td class="where">src/model/Simulation.cpp:30</td><td class="what">Splits the requested time into substeps of at most <code>timestep</code> and runs the engines in order.</td></tr>
+        <tr><td>Simulation::step(), advanceTo()</td><td class="where">src/model/Simulation.cpp:30, :42</td><td class="what"><code>step()</code> runs the engines once with exactly <code>dt = timestep</code>; steps are never shortened. <code>advanceTo(t)</code> takes whole steps up to the step nearest to time t, which is how every output frame is produced.</td></tr>
         <tr><td>FlyController::step()</td><td class="where">src/agents/FlyController.cpp:25</td><td class="what">Steers each fly toward the nearest fruit with thrust capped at <code>fly_force</code>, including gravity compensation.</td></tr>
         <tr><td>RigidBodySolver::step()</td><td class="where">src/solvers/RigidBodySolver.cpp:89</td><td class="what">Gravity and integration, one-point ground contact with restitution and friction, then sphere-sphere impulses repeated <code>solver_iterations</code> times.</td></tr>
         <tr><td>FruitInteraction::step()</td><td class="where">src/interactions/FruitInteraction.cpp:20</td><td class="what">Shrinks a fruit's radius while a fly is within reach and scales its mass to keep density constant.</td></tr>
@@ -776,11 +776,11 @@ td.what { min-width: 260px; }
     <div class="group">
       <h3>Blender (RTX) path</h3>
       <div class="tablewrap"><table>
-        <tr><td>simulateInBlender()</td><td class="where">apps/fruit_fly_town.cpp:270</td><td class="what">Simulates the whole scene, writes it to <code>runs/latest/</code> (or a new saved run with auto-save) and starts Blender on it. The scene file is not touched.</td></tr>
-        <tr><td>launchBlender()</td><td class="where">apps/fruit_fly_town.cpp:257</td><td class="what">Starts Blender in the background on a run folder with <code>std::system()</code>; output goes to the run's <code>blender.log</code>.</td></tr>
-        <tr><td>runsUi(), saveCurrentRun(), savedRuns()</td><td class="where">apps/fruit_fly_town.cpp:495, :235, :243</td><td class="what">Auto-save checkbox, <b>Save run</b>, the list of saved runs (complete folders only, newest first) and <b>Open run in Blender</b>.</td></tr>
-        <tr><td>simulate()</td><td class="where">src/io/SceneIO.cpp:203</td><td class="what">Runs the whole animation: frame 1 is the start state, then one <code>advance(1/fps)</code> and one <code>snapshot()</code> (:188) per frame.</td></tr>
-        <tr><td>saveRun()</td><td class="where">src/io/SceneIO.cpp:218</td><td class="what">Creates <code>runs/&lt;date_time&gt;/</code> and writes <code>scene.json</code> (the input) and <code>animation.json</code> (the outcome). Never overwrites an earlier run.</td></tr>
+        <tr><td>simulateInBlender()</td><td class="where">apps/fruit_fly_town.cpp:271</td><td class="what">Simulates the whole scene, writes it to <code>runs/latest/</code> (or a new saved run with auto-save) and starts Blender on it. The scene file is not touched.</td></tr>
+        <tr><td>launchBlender()</td><td class="where">apps/fruit_fly_town.cpp:258</td><td class="what">Starts Blender in the background on a run folder with <code>std::system()</code>; output goes to the run's <code>blender.log</code>.</td></tr>
+        <tr><td>runsUi(), saveCurrentRun(), savedRuns()</td><td class="where">apps/fruit_fly_town.cpp:497, :236, :244</td><td class="what">Auto-save checkbox, <b>Save run</b>, the list of saved runs (complete folders only, newest first) and <b>Open run in Blender</b>.</td></tr>
+        <tr><td>simulate()</td><td class="where">src/io/SceneIO.cpp:207</td><td class="what">Runs the whole animation: frame 1 is the start state, then for each frame <code>advanceTo((frame - 1) / fps)</code> and one <code>snapshot()</code> (:188) that records the body states and the simulated time shown.</td></tr>
+        <tr><td>saveRun()</td><td class="where">src/io/SceneIO.cpp:222</td><td class="what">Creates <code>runs/&lt;date_time&gt;/</code> and writes <code>scene.json</code> (the input) and <code>animation.json</code> (the outcome). Never overwrites an earlier run.</td></tr>
         <tr><td>blender_import.py</td><td class="where">scripts/blender_import.py:25–124</td><td class="what">Removes the default objects, builds a sphere or box per body through <code>bpy.data</code> (works with and without a window), keys every cached frame, adds ground, sun and camera, picks Cycles on CUDA and, in background mode, renders PNGs.</td></tr>
       </table></div>
     </div>

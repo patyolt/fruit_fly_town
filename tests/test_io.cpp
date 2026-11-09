@@ -58,7 +58,26 @@ int main() {
   require(fft::loadScene((first / "scene.json").string()).bodies.size() == scene.bodies.size(), "Run scene.json unreadable");
   fs::remove_all(runs);
 
-  // 6. Unfinished solvers refuse to run instead of faking results.
+  // 6. Time stepping: every step is exactly `timestep`; each frame shows the nearest step.
+  for (double timestep : {0.01, 0.05}) {  // 0.01 does not divide 1/30; 0.05 is longer than 1/30
+    fft::Scene t = scene;
+    t.timestep = timestep;
+    t.fps = 30;
+    t.frames = 31;
+    json frames = fft::simulate(t, "rigid")["frames"];
+    for (int k = 1; k <= t.frames; ++k) {
+      double frameTime = (k - 1.0) / t.fps;
+      double shown = frames[k - 1]["time"];
+      double steps = shown / timestep;
+      require(near(steps, std::round(steps), 1e-9), "Frame shows a time that is not a whole number of steps");
+      require(std::abs(shown - frameTime) <= timestep / 2 + 1e-12, "Frame does not show the nearest step");
+    }
+  }
+  fft::Simulation sim(scene);
+  sim.advanceTo(1.0);
+  require(sim.steps == std::lround(1.0 / scene.timestep) && near(sim.time(), 1.0), "advanceTo must take whole steps");
+
+  // 7. Unfinished solvers refuse to run instead of faking results.
   require(throws([&] { fft::Simulation sim(scene, "fluid"); }), "Unimplemented fluid solver must not run");
   scene.bodies[0].material = "water";
   require(throws([&] { fft::Simulation sim(scene); }), "Body with fluid material must not run silently");

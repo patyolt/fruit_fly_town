@@ -8,7 +8,8 @@ nlohmann::json sceneToJson(const Scene&);
 Scene loadScene(const std::string& path);
 void saveScene(const Scene&, const std::string& path);
 
-nlohmann::json snapshot(const Scene&, int frame);  // one animation frame
+// One animation frame; `time` is the simulated time (steps * timestep) the frame shows.
+nlohmann::json snapshot(const Scene&, int frame, double time = 0);
 nlohmann::json animationJson(const Scene&, const std::string& module, nlohmann::json frames);
 nlohmann::json simulate(const Scene&, const std::string& module = "all");  // whole animation, frames 1..N
 

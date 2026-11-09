@@ -14,8 +14,8 @@ using Material = std::variant<RigidMaterial, FluidMaterial, DeformableMaterial>;
 struct Scene {
   // Time
   int frames = 120;              // output frames, frame 1 = start state
-  int fps = 30;                  // output frames per second
-  double timestep = 1.0 / 120;   // s, largest physics substep
+  int fps = 30;                  // output frames per second (only decides which steps are shown)
+  double timestep = 1.0 / 120;   // s, every physics step has exactly this length
 
   // World
   Vec3 gravity{0, 0, -9.81};     // m/s^2

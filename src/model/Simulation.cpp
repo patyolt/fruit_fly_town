@@ -4,7 +4,7 @@
 #include "fft/solvers/DeformableSolver.hpp"
 #include "fft/solvers/FluidSolver.hpp"
 #include "fft/solvers/RigidBodySolver.hpp"
-#include <algorithm>
+#include <cmath>
 #include <set>
 #include <stdexcept>
 namespace fft {
@@ -27,16 +27,20 @@ Simulation::Simulation(Scene s, std::string m) : world(std::move(s)), module(std
   if (module == "deformable" || world.uses<DeformableMaterial>()) DeformableSolver{}.step(world, 0);
 }
 
-void Simulation::advance(double duration) {
-  bool runFly = (module == "all" || module == "fly") && world.enable_fly;
-  bool runFruit = (module == "all" || module == "fruit") && world.enable_biting;
+void Simulation::step() {
+  const double dt = world.timestep;  // never shortened: every step has the same length
+  if ((module == "all" || module == "fly") && world.enable_fly) FlyController{}.step(world, dt);
+  RigidBodySolver{}.step(world, dt);  // always runs
+  if ((module == "all" || module == "fruit") && world.enable_biting) FruitInteraction{}.step(world, dt);
+  ++steps;
+}
 
-  for (double t = 0; t < duration - 1e-12;) {
-    double dt = std::min(world.timestep, duration - t);  // last substep may be shorter
-    if (runFly) FlyController{}.step(world, dt);
-    RigidBodySolver{}.step(world, dt);                   // always runs
-    if (runFruit) FruitInteraction{}.step(world, dt);
-    t += dt;
-  }
+// The output frames (fps) never change the physics step. A frame at time `seconds` shows
+// the state after the whole number of steps whose time is closest to it. If a frame lies
+// between two steps it may show a state up to half a timestep early or late, and with
+// timestep > 1/fps some consecutive frames show the same step.
+void Simulation::advanceTo(double seconds) {
+  long target = std::lround(seconds / world.timestep);
+  while (steps < target) step();
 }
 }

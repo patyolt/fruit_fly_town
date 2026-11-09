@@ -56,6 +56,21 @@ The panel, top to bottom:
 - **Renderer**: choose *Polyscope (debug)* or *Blender (RTX)* and the **Module** (below).
 - **Runs**: Auto-save, Save run, the list of saved runs and Open run in Blender.
 
+### Time: frames, fps and timestep
+
+- **`timestep`** is the physics step. Every step has exactly this length, always; the
+  visualization never shortens or changes it.
+- **`fps`** and **`frames`** only decide which moments are shown: frame k belongs to time
+  (k − 1) / fps and shows the simulation state at the **nearest whole step**
+  (round(time / timestep) steps). A frame can therefore be up to half a step early or
+  late, and if `timestep` is longer than 1/fps some frames repeat the same step.
+- Simulated duration = (frames − 1) / fps. Physics steps ≈ duration / timestep.
+- Each saved frame records the time it actually shows (`time` in `animation.json`), and
+  the Polyscope panel shows the current step number and simulated time.
+
+For frames that land exactly on steps, pick a timestep that divides 1/fps (for 30 fps:
+1/60, 1/120, 1/240).
+
 ### Polyscope mode (fast debug view)
 
 Renderer **Polyscope (debug)**, then **Play** / **Pause**, **Step** (one frame) or
@@ -65,7 +80,7 @@ Playback is real time: a 30 fps scene shows 30 frames per second, whatever the s
 refresh rate. If simulating a frame takes longer than 1/FPS, the panel says *Slower than
 real time* and playback continues in slow motion: every frame is still simulated and
 shown, nothing is skipped, and the physics result is the same because the simulation
-always uses fixed timesteps.
+always uses the same fixed timestep.
 
 ### Blender mode (RTX render)
 
