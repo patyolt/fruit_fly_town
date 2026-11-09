@@ -1,7 +1,10 @@
 #include "fft/io/SceneIO.hpp"
 #include "fft/model/Simulation.hpp"
+#include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
+#include <sstream>
 #include <stdexcept>
 namespace fft {
 using json = nlohmann::json;
@@ -126,13 +129,28 @@ json snapshot(const Scene& s, int frame) {
   return {{"frame", frame}, {"bodies", bodies}};
 }
 
-void simulateToFile(const Scene& scene, const std::string& output, const std::string& module) {
+json animationJson(const Scene& s, const std::string& module, json frames) {
+  return {{"schema_version", 1}, {"fps", s.fps}, {"module", module}, {"frames", std::move(frames)}};
+}
+
+json simulate(const Scene& scene, const std::string& module) {
   Simulation sim(scene, module);
   json frames = json::array({snapshot(sim.world, 1)});
   for (int frame = 2; frame <= sim.world.frames; ++frame) {
     sim.advance(1.0 / sim.world.fps);
     frames.push_back(snapshot(sim.world, frame));
   }
-  write(output, json{{"schema_version", 1}, {"fps", sim.world.fps}, {"module", module}, {"frames", frames}}.dump());
+  return animationJson(scene, module, frames);
+}
+
+std::string saveRun(const Scene& initial, const json& animation, const std::string& runsDir) {
+  std::time_t now = std::time(nullptr);
+  std::ostringstream stamp;
+  stamp << std::put_time(std::localtime(&now), "%Y-%m-%d_%H-%M-%S");
+  std::filesystem::path dir = std::filesystem::path(runsDir) / stamp.str();
+  for (int n = 2; std::filesystem::exists(dir); ++n) dir = std::filesystem::path(runsDir) / (stamp.str() + "_" + std::to_string(n));
+  write((dir / "scene.json").string(), sceneToJson(initial).dump(2) + "\n");
+  write((dir / "animation.json").string(), animation.dump());
+  return dir.string();
 }
 }

@@ -21,8 +21,7 @@
       "request": "launch",
       "program": "${workspaceFolder}/build/dev/fft_sim",
       "args": [
-        "${workspaceFolder}/scenes/contact_lab.json",
-        "${workspaceFolder}/runs/debug-animation.json"
+        "${workspaceFolder}/scenes/contact_lab.json"
       ],
       "cwd": "${workspaceFolder}",
       "preLaunchTask": "FFT: Build and test",

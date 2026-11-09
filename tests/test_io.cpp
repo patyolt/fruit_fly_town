@@ -1,6 +1,7 @@
 #include "check.hpp"
 #include "fft/io/SceneIO.hpp"
 #include "fft/model/Simulation.hpp"
+#include <filesystem>
 int main() {
   using nlohmann::json;
   json j = {{"schema_version", 1}, {"bodies", json::array({{{"id", "a"}, {"position", {0, 0, 2}}}})}};
@@ -22,6 +23,17 @@ int main() {
 
   scene.bodies[0].shape = "box"; scene.bodies[0].size = {1, 2, 3}; scene.fps = 24;
   require(fft::sceneToJson(fft::parseScene(fft::sceneToJson(scene))) == fft::sceneToJson(scene), "Save/load round trip changed data");
+
+  auto animation = fft::simulate(scene, "rigid");
+  require(int(animation["frames"].size()) == scene.frames, "simulate() must return every frame");
+  auto runs = std::filesystem::temp_directory_path() / "fft_test_runs";
+  std::filesystem::remove_all(runs);
+  std::filesystem::path first = fft::saveRun(scene, animation, runs.string());
+  std::filesystem::path second = fft::saveRun(scene, animation, runs.string());
+  require(first != second, "A new run must never overwrite an earlier one");
+  require(std::filesystem::exists(first / "scene.json") && std::filesystem::exists(first / "animation.json"), "Run folder incomplete");
+  require(fft::loadScene((first / "scene.json").string()).bodies.size() == scene.bodies.size(), "Run scene.json unreadable");
+  std::filesystem::remove_all(runs);
 
   bool fails = false;
   try { fft::Simulation sim(scene, "fluid"); } catch (...) { fails = true; }

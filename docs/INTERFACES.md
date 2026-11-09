@@ -23,6 +23,13 @@ material references are rejected by `Scene::validate()`.
 `schema_version`, `fps`, `module`, `frames`. Each frame has `frame` and `bodies` with
 id, position, rotation, radius and mass. C++ substeps exactly to every frame boundary.
 
+## Runs
+
+`saveRun()` writes each run to a new folder `runs/<YYYY-MM-DD_HH-MM-SS>/` (suffix `_2`,
+`_3`, … within the same second) holding `scene.json` (the input) and `animation.json`
+(the outcome). `fft_sim`, the Polyscope view (at the last frame) and the Blender button
+all save runs this way; only the editor's Save button writes the scene file itself.
+
 ## Modules
 
 Each engine is a class with `step(Scene&, double dt)` in its own header/source pair;

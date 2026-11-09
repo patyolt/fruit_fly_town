@@ -118,6 +118,7 @@ struct App {
   fft::Scene scene;                // the edited initial state
   std::vector<Vec3> euler;         // per-body rotation shown in the editor (degrees)
   std::optional<fft::Simulation> sim;
+  nlohmann::json recorded;         // frames played in Polyscope, saved as a run at the last frame
   int frame = 1, renderer = 0;
   bool playing = false, blenderBackground = false;
   std::string module = "all";  // debug: run one physics engine at a time
@@ -130,6 +131,10 @@ struct App {
     resetPlayback();
   }
   void resetPlayback() { sim.reset(); playing = false; frame = 1; rebuild(scene); }
+  void startSim() {
+    sim.emplace(scene, module);
+    recorded = nlohmann::json::array({fft::snapshot(sim->world, 1)});
+  }
 
   void addBody(const std::string& kind, const std::string& shape) {
     fft::Body b;
@@ -255,37 +260,39 @@ struct App {
     if (combo("Module", module, {"all", "rigid", "fly", "fruit", "fluid", "deformable"})) resetPlayback();
     if (renderer == 0) {
       if (ImGui::Button(playing ? "Pause" : "Play")) {
-        if (!sim) sim.emplace(scene, module);
+        if (!sim) startSim();
         playing = !playing;
       }
       ImGui::SameLine(); bool step = ImGui::Button("Step");
       ImGui::SameLine(); if (ImGui::Button("Reset")) resetPlayback();
       if ((playing || step) && frame < scene.frames) {
-        if (!sim) sim.emplace(scene, module);
+        if (!sim) startSim();
         sim->advance(1.0 / scene.fps);
         ++frame;
+        recorded.push_back(fft::snapshot(sim->world, frame));
         update(sim->world);
+        if (frame == scene.frames)
+          status = "Saved run to " + fft::saveRun(scene, fft::animationJson(scene, module, recorded), runs.string());
       }
       if (frame >= scene.frames) playing = false;
-      ImGui::Text("Frame %d / %d", frame, scene.frames);
+      ImGui::Text("Frame %d / %d (saved as a run at the last frame)", frame, scene.frames);
     } else {
       ImGui::Checkbox("Render in background (no Blender window)", &blenderBackground);
       if (ImGui::Button("Simulate and open in Blender")) runBlender();
-      ImGui::TextWrapped("Blender log: %s", (runs / "blender.log").c_str());
     }
   }
 
+  // Simulates into a new run folder and opens it in Blender. The scene file is not touched.
   void runBlender() {
-    fs::path cache = runs / "animation.json", script = root / "scripts" / "blender_import.py";
-    fft::saveScene(scene, scenePath.string());
-    fft::simulateToFile(scene, cache.string(), module);
+    fs::path dir = fft::saveRun(scene, fft::simulate(scene, module), runs.string());
     std::string cmd = "WAYLAND_DISPLAY= " + quote(blenderBinary());
     cmd += blenderBackground ? " --background" : " --gpu-backend opengl";
-    cmd += " --python-exit-code 1 --python " + quote(script) + " -- " + quote(scenePath) + " " + quote(cache);
-    if (blenderBackground) cmd += " --render " + quote(runs / "render");
-    cmd += " > " + quote(runs / "blender.log") + " 2>&1 &";
+    cmd += " --python-exit-code 1 --python " + quote(root / "scripts" / "blender_import.py");
+    cmd += " -- " + quote(dir / "scene.json") + " " + quote(dir / "animation.json");
+    if (blenderBackground) cmd += " --render " + quote(dir / "render");
+    cmd += " > " + quote(dir / "blender.log") + " 2>&1 &";
     if (std::system(cmd.c_str()) != 0) throw std::runtime_error("Could not start Blender");
-    status = blenderBackground ? "Rendering frames to " + (runs / "render").string() : "Blender started";
+    status = "Saved run to " + dir.string() + (blenderBackground ? "; rendering frames into render/" : "; Blender started");
   }
 
   void ui() {

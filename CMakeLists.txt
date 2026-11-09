@@ -23,6 +23,7 @@ target_link_libraries(fft_core PUBLIC Eigen3::Eigen nlohmann_json::nlohmann_json
 target_compile_options(fft_core PRIVATE -Wall -Wextra -Wpedantic)
 add_executable(fft_sim apps/simulate.cpp)
 target_link_libraries(fft_sim PRIVATE fft_core)
+target_compile_definitions(fft_sim PRIVATE FFT_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 if(FFT_BUILD_VIEWER)
   find_package(glfw3 3.4 REQUIRED)
   # Same Polyscope source snapshot as PBS26. Defining glfw first prevents its older vendored GLFW.
