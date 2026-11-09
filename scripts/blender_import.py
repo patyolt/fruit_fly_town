@@ -65,8 +65,10 @@ scene.frame_start, scene.frame_end = 1, cache['frames'][-1]['frame']
 scene.frame_set(1)
 scene.render.resolution_x, scene.render.resolution_y = 1280, 720
 
-# Cycles on the NVIDIA GPU when available, otherwise EEVEE. CUDA first: OptiX fails (7804) under this WSL driver.
-scene.render.engine = 'BLENDER_EEVEE_NEXT' if 'BLENDER_EEVEE_NEXT' in {e.identifier for e in bpy.types.RenderSettings.bl_rna.properties['engine'].enum_items} else 'BLENDER_EEVEE'
+# Render engine: Cycles on the NVIDIA GPU when available, otherwise EEVEE.
+# CUDA is tried first because OptiX fails (error 7804) under this WSL driver.
+engines = {e.identifier for e in bpy.types.RenderSettings.bl_rna.properties['engine'].enum_items}
+scene.render.engine = 'BLENDER_EEVEE_NEXT' if 'BLENDER_EEVEE_NEXT' in engines else 'BLENDER_EEVEE'
 prefs = bpy.context.preferences.addons['cycles'].preferences
 for backend in ('CUDA', 'OPTIX'):
     try:

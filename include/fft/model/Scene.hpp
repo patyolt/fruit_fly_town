@@ -8,17 +8,39 @@
 #include <vector>
 namespace fft {
 using Material = std::variant<RigidMaterial, FluidMaterial, DeformableMaterial>;
+
+// Everything a simulation needs. Values below are only defaults: the scene JSON
+// overrides any field it contains (see parseScene in src/io/SceneIO.cpp).
 struct Scene {
-  int fps = 30, frames = 120, solver_iterations = 8;
-  double timestep = 1.0 / 120, ground_z = 0, fly_force = 2, bite_rate = .06, bite_distance = .15;
-  Vec3 gravity{0, 0, -9.81};
-  bool enable_fly = true, enable_biting = true;
-  std::map<std::string, Material> materials;
+  // Time
+  int frames = 120;              // output frames, frame 1 = start state
+  int fps = 30;                  // output frames per second
+  double timestep = 1.0 / 120;   // s, largest physics substep
+
+  // World
+  Vec3 gravity{0, 0, -9.81};     // m/s^2
+  double ground_z = 0;           // m, height of the infinite ground plane
+  int solver_iterations = 8;     // sphere-sphere contact passes per substep
+
+  // Flies and fruit
+  bool enable_fly = true;
+  double fly_force = 2;          // N, maximum fly thrust
+  bool enable_biting = true;
+  double bite_rate = .06;        // m/s, fruit radius lost while bitten
+  double bite_distance = .15;    // m, extra reach beyond fruit + fly radius
+
+  std::map<std::string, Material> materials;  // by name, referenced from Body::material
   std::vector<Body> bodies;
-  void validate() const;  // throws std::runtime_error
-  template <class M> bool uses() const {  // does any body use a material of type M?
-    for (const auto& b : bodies)
-      if (auto it = materials.find(b.material); it != materials.end() && std::holds_alternative<M>(it->second)) return true;
+
+  void validate() const;  // throws std::runtime_error with a readable message
+
+  // Does any body use a material of type M (e.g. FluidMaterial)?
+  template <class M>
+  bool uses() const {
+    for (const auto& b : bodies) {
+      auto it = materials.find(b.material);
+      if (it != materials.end() && std::holds_alternative<M>(it->second)) return true;
+    }
     return false;
   }
 };

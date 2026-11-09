@@ -2,7 +2,9 @@
 #include <cmath>
 namespace fft {
 bool FluidMaterial::valid() const {
-  return std::isfinite(rest_density) && rest_density > 0 && std::isfinite(viscosity) && viscosity >= 0 &&
-         std::isfinite(smoothing_radius) && smoothing_radius > 0 && iterations > 0;
+  bool densityOk = std::isfinite(rest_density) && rest_density > 0;
+  bool viscosityOk = std::isfinite(viscosity) && viscosity >= 0;
+  bool kernelOk = std::isfinite(smoothing_radius) && smoothing_radius > 0;
+  return densityOk && viscosityOk && kernelOk && iterations > 0;
 }
 }

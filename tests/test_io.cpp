@@ -2,43 +2,64 @@
 #include "fft/io/SceneIO.hpp"
 #include "fft/model/Simulation.hpp"
 #include <filesystem>
+
+using nlohmann::json;
+namespace fs = std::filesystem;
+
+// True if constructing the thing throws (invalid input must be rejected, not run).
+template <class F>
+bool throws(F f) {
+  try {
+    f();
+  } catch (...) {
+    return true;
+  }
+  return false;
+}
+
 int main() {
-  using nlohmann::json;
+  // 1. Minimal scene: only id and position, everything else from defaults.
   json j = {{"schema_version", 1}, {"bodies", json::array({{{"id", "a"}, {"position", {0, 0, 2}}}})}};
   auto scene = fft::parseScene(j);
   require(scene.bodies.size() == 1, "Scene lost body");
-  require(fft::snapshot(scene, 1)["bodies"][0]["id"] == "a", "Cache lost body ID");
+  require(fft::snapshot(scene, 1)["bodies"][0]["id"] == "a", "Animation lost body ID");
 
-  auto rejects = [](const json& bad) { try { fft::parseScene(bad); } catch (...) { return true; } return false; };
-  json bad = j; bad["settings"] = {{"timestep", 0}};
-  require(rejects(bad), "Zero timestep accepted");
-  bad = j; bad["bodies"][0]["material"] = "missing";
-  require(rejects(bad), "Unknown material accepted");
+  // 2. Invalid input is rejected.
+  json bad = j;
+  bad["settings"] = {{"timestep", 0}};
+  require(throws([&] { fft::parseScene(bad); }), "Zero timestep accepted");
+  bad = j;
+  bad["bodies"][0]["material"] = "missing";
+  require(throws([&] { fft::parseScene(bad); }), "Unknown material accepted");
 
+  // 3. Materials are read and a solid material sets the body's friction.
   j["physical_materials"] = {{"wood", {{"type", "RIGID"}, {"friction", .9}}}, {"water", {{"type", "FLUID"}}}};
   j["bodies"][0]["material"] = "wood";
   scene = fft::parseScene(j);
   require(scene.materials.size() == 2, "Material registry lost entry");
   require(near(fft::Simulation(scene).world.bodies[0].friction, .9), "Rigid material must set body friction");
 
-  scene.bodies[0].shape = "box"; scene.bodies[0].size = {1, 2, 3}; scene.fps = 24;
-  require(fft::sceneToJson(fft::parseScene(fft::sceneToJson(scene))) == fft::sceneToJson(scene), "Save/load round trip changed data");
+  // 4. Save and load give back exactly the same scene.
+  scene.bodies[0].shape = "box";
+  scene.bodies[0].size = {1, 2, 3};
+  scene.fps = 24;
+  json saved = fft::sceneToJson(scene);
+  require(fft::sceneToJson(fft::parseScene(saved)) == saved, "Save/load round trip changed data");
 
+  // 5. Runs: every frame is simulated and each run gets its own folder.
   auto animation = fft::simulate(scene, "rigid");
   require(int(animation["frames"].size()) == scene.frames, "simulate() must return every frame");
-  auto runs = std::filesystem::temp_directory_path() / "fft_test_runs";
-  std::filesystem::remove_all(runs);
-  std::filesystem::path first = fft::saveRun(scene, animation, runs.string());
-  std::filesystem::path second = fft::saveRun(scene, animation, runs.string());
+  fs::path runs = fs::temp_directory_path() / "fft_test_runs";
+  fs::remove_all(runs);
+  fs::path first = fft::saveRun(scene, animation, runs.string());
+  fs::path second = fft::saveRun(scene, animation, runs.string());
   require(first != second, "A new run must never overwrite an earlier one");
-  require(std::filesystem::exists(first / "scene.json") && std::filesystem::exists(first / "animation.json"), "Run folder incomplete");
+  require(fs::exists(first / "scene.json") && fs::exists(first / "animation.json"), "Run folder incomplete");
   require(fft::loadScene((first / "scene.json").string()).bodies.size() == scene.bodies.size(), "Run scene.json unreadable");
-  std::filesystem::remove_all(runs);
+  fs::remove_all(runs);
 
-  bool fails = false;
-  try { fft::Simulation sim(scene, "fluid"); } catch (...) { fails = true; }
-  require(fails, "Unimplemented fluid solver must not produce fake physics");
-  scene.bodies[0].material = "water"; fails = false;
-  try { fft::Simulation sim(scene); } catch (...) { fails = true; }
-  require(fails, "Body with fluid material must not run silently");
+  // 6. Unfinished solvers refuse to run instead of faking results.
+  require(throws([&] { fft::Simulation sim(scene, "fluid"); }), "Unimplemented fluid solver must not run");
+  scene.bodies[0].material = "water";
+  require(throws([&] { fft::Simulation sim(scene); }), "Body with fluid material must not run silently");
 }

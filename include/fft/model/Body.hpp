@@ -4,15 +4,27 @@
 #include <string>
 namespace fft {
 using Vec3 = Eigen::Vector3d;
+
+// One simulated object. Defaults apply when the scene JSON leaves a field out.
 struct Body {
-  std::string id, kind = "rigid", shape = "sphere";  // kind: rigid|fruit|fly, shape: sphere|box
-  std::string material;                              // optional key into Scene::materials
-  Vec3 position = Vec3::Zero(), velocity = Vec3::Zero(), angular_velocity = Vec3::Zero();
-  Vec3 size = Vec3::Ones();  // full box dimensions
+  std::string id;               // unique name, also used in the animation output
+  std::string kind = "rigid";   // rigid | fruit | fly
+  std::string shape = "sphere"; // sphere | box
+  std::string material;         // optional name in Scene::materials
+
+  Vec3 position = Vec3::Zero();                                   // m, centre of mass
   Eigen::Quaterniond rotation = Eigen::Quaterniond::Identity();
-  double radius = .25, mass = 1, friction = .5, restitution = .2;
-  bool fixed = false;
+  Vec3 velocity = Vec3::Zero();                                   // m/s
+  Vec3 angular_velocity = Vec3::Zero();                           // rad/s
+
+  Vec3 size = Vec3::Ones();     // m, full box dimensions (boxes only)
+  double radius = .25;          // m (spheres only)
+  double mass = 1;              // kg
+  double friction = .5;
+  double restitution = .2;      // 0 = no bounce, 1 = perfectly elastic
+  bool fixed = false;           // fixed bodies never move
+
   double inverseMass() const { return fixed ? 0 : 1 / mass; }
-  Eigen::Matrix3d inverseInertia() const;
+  Eigen::Matrix3d inverseInertia() const;  // world space
 };
 }
