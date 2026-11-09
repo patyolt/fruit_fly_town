@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "settings": {
+    "frames": 90,
+    "fps": 30,
+    "timestep": 0.008333333333333333,
+    "gravity": [
+      0,
+      0,
+      -9.81
+    ],
+    "ground_z": 0,
+    "solver_iterations": 8,
+    "enable_fly": true,
+    "enable_biting": true,
+    "fly_force": 2,
+    "bite_rate": 0.06
+  },
+  "bodies": [
+    {
+      "id": "fruit-1",
+      "name": "Fruit",
+      "kind": "fruit",
+      "shape": "sphere",
+      "position": [
+        0,
+        0,
+        2
+      ],
+      "radius": 0.3,
+      "mass": 0.5,
+      "restitution": 0.45
+    },
+    {
+      "id": "plank-1",
+      "name": "Plank",
+      "kind": "rigid",
+      "shape": "box",
+      "position": [
+        2,
+        0,
+        1
+      ],
+      "size": [
+        1.8,
+        0.3,
+        0.15
+      ],
+      "mass": 1,
+      "restitution": 0.1
+    },
+    {
+      "id": "fly-1",
+      "name": "Fly",
+      "kind": "fly",
+      "shape": "sphere",
+      "position": [
+        -1,
+        0,
+        1.5
+      ],
+      "radius": 0.08,
+      "mass": 0.03
+    }
+  ]
+}

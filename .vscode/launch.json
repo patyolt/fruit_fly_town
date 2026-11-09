@@ -1,0 +1,33 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Fruit Fly Town: Polyscope debug lab",
+      "type": "cppdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/build/dev/fft_debug",
+      "args": [
+        "${workspaceFolder}/scenes/contact_lab.json"
+      ],
+      "cwd": "${workspaceFolder}",
+      "preLaunchTask": "FFT: Build and test",
+      "MIMode": "gdb",
+      "miDebuggerPath": "/usr/bin/gdb",
+      "externalConsole": false
+    },
+    {
+      "name": "Fruit Fly Town: Headless simulation",
+      "type": "cppdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/build/dev/fft_sim",
+      "args": [
+        "${workspaceFolder}/scenes/contact_lab.json",
+        "${workspaceFolder}/runs/debug-animation.json"
+      ],
+      "cwd": "${workspaceFolder}",
+      "preLaunchTask": "FFT: Build and test",
+      "MIMode": "gdb",
+      "miDebuggerPath": "/usr/bin/gdb"
+    }
+  ]
+}

@@ -1,0 +1,137 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Fruit Fly Town scene v1",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "bodies"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "settings": {
+      "type": "object",
+      "properties": {
+        "fps": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 240
+        },
+        "frames": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000
+        },
+        "timestep": {
+          "type": "number",
+          "minimum": 1e-06,
+          "maximum": 0.1
+        },
+        "gravity": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "number"
+          }
+        }
+      }
+    },
+    "bodies": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "position"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "material": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "rigid",
+              "fruit",
+              "fly"
+            ]
+          },
+          "shape": {
+            "enum": [
+              "box",
+              "sphere"
+            ]
+          },
+          "position": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 3,
+            "items": {
+              "type": "number"
+            }
+          },
+          "velocity": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 3,
+            "items": {
+              "type": "number"
+            }
+          },
+          "angular_velocity": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 3,
+            "items": {
+              "type": "number"
+            }
+          },
+          "size": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 3,
+            "items": {
+              "type": "number"
+            }
+          },
+          "rotation": {
+            "type": "array",
+            "minItems": 4,
+            "maxItems": 4,
+            "items": {
+              "type": "number"
+            }
+          },
+          "mass": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "radius": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "fixed": {
+            "type": "boolean"
+          },
+          "friction": {
+            "type": "number",
+            "minimum": 0
+          },
+          "restitution": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        }
+      }
+    },
+    "physical_materials": {
+      "type": "object"
+    }
+  }
+}

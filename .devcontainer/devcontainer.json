@@ -1,0 +1,28 @@
+{
+  "name": "Fruit Fly Town \u2014 Linux C++ development",
+  "build": {
+    "dockerfile": "../Dockerfile",
+    "context": "..",
+    "target": "dev"
+  },
+  "remoteUser": "dev",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-vscode.cpptools",
+        "ms-vscode.cmake-tools"
+      ],
+      "settings": {
+        "cmake.configureOnOpen": false
+      }
+    }
+  },
+  "mounts": [
+    "source=fft-ccache,target=/home/dev/.cache/ccache,type=volume",
+    "source=fft-devcontainer-build,target=/workspaces/fruit-fly-town/build,type=volume"
+  ],
+  "postCreateCommand": "bash scripts/build.sh headless",
+  "overrideCommand": true,
+  "workspaceFolder": "/workspaces/fruit-fly-town",
+  "workspaceMount": "source=${localWorkspaceFolder},target=/workspaces/fruit-fly-town,type=bind"
+}

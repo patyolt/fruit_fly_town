@@ -1,0 +1,26 @@
+services:
+  dev:
+    build:
+      context: .
+      target: dev
+    working_dir: /workspaces/fruit-fly-town
+    volumes:
+      - .:/workspaces/fruit-fly-town
+      - build:/workspaces/fruit-fly-town/build
+      - ccache:/home/dev/.cache/ccache
+    command: bash scripts/build.sh headless
+  render:
+    profiles: [render]
+    build:
+      context: .
+      target: blender
+    gpus: all
+    environment:
+      FFT_VALIDATION_TAG: docker-
+    working_dir: /workspaces/fruit-fly-town
+    volumes:
+      - .:/workspaces/fruit-fly-town
+    command: blender --background scenes/contact_lab.blend --python-exit-code 1 --python scripts/smoke_blender.py
+volumes:
+  build:
+  ccache:

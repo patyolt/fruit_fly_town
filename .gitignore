@@ -1,0 +1,13 @@
+build/
+runs/
+!runs/.gitkeep
+*.blend1
+*.blend2
+__pycache__/
+*.pyc
+.env
+
+imgui.ini
+.polyscope.ini
+core
+core.*
