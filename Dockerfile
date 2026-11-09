@@ -8,14 +8,3 @@ RUN mkdir -p /workspaces/fruit-fly-town/build /home/dev/.cache/ccache && chown -
 USER dev
 WORKDIR /workspaces/fruit-fly-town
 CMD ["bash"]
-
-FROM dev AS blender
-USER root
-ARG BLENDER_VERSION=5.2.3
-RUN curl -fL --retry 2 https://download.blender.org/release/Blender5.2/blender-${BLENDER_VERSION}-linux-x64.tar.xz -o /tmp/blender.tar.xz \
- && echo "78486c018b4443efe5e75ab54c290ed8c15abafd249b862c2c9ce2530a918eec  /tmp/blender.tar.xz" | sha256sum -c - \
- && tar -xf /tmp/blender.tar.xz -C /opt && rm /tmp/blender.tar.xz \
- && ln -s /opt/blender-${BLENDER_VERSION}-linux-x64/blender /usr/local/bin/blender
-USER dev
-ENV NVIDIA_VISIBLE_DEVICES=all NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics
-CMD ["blender"]

@@ -29,18 +29,6 @@
         "cwd": "${workspaceFolder}"
       },
       "problemMatcher": []
-    },
-    {
-      "label": "FFT: Blender",
-      "type": "process",
-      "command": "bash",
-      "args": [
-        "${workspaceFolder}/scripts/open_blender.sh"
-      ],
-      "options": {
-        "cwd": "${workspaceFolder}"
-      },
-      "problemMatcher": []
     }
   ]
 }

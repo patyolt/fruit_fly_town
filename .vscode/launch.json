@@ -2,10 +2,10 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "Fruit Fly Town: Polyscope debug lab",
+      "name": "Fruit Fly Town: editor",
       "type": "cppdbg",
       "request": "launch",
-      "program": "${workspaceFolder}/build/dev/fft_debug",
+      "program": "${workspaceFolder}/build/dev/fft_app",
       "args": [
         "${workspaceFolder}/scenes/contact_lab.json"
       ],

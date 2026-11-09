@@ -6,8 +6,8 @@ Polyscope source snapshot: course submodule commit
 `0c3dd68b9851417e6b2b976d347adc3250026122` (v2.6.1), including its vendored dependencies.
 The snapshot is checked in as source, with upstream license files retained, rather
 than depending on machine-specific submodule pointers. Existing course files are not
-modified by this project. The debug viewer follows PBS26's Eigen + Polyscope + ImGui
-approach. The new simulation and Blender interface are separate project code.
+modified by this project. The `fft_app` editor follows PBS26's Eigen + Polyscope + ImGui
+approach. The simulation, editor and Blender import script are separate project code.
 
 Build dependencies come from Ubuntu 26.04 packages. Blender 5.2.3 LTS is pinned with a
 SHA-256 checksum. Review licenses under `third_party/polyscope/` when redistributing.

@@ -1,95 +1,74 @@
 # Fruit Fly Town
 
-Semester project, Group R. Linux/WSL C++ physics with Blender scene authoring and
-Cycles GPU rendering. Based on the PBS26 framework's Eigen/Polyscope/ImGui workflow.
+Semester project, Group R. Linux/WSL C++ physics, based on the PBS26 framework's
+Eigen/Polyscope/ImGui workflow. Pipeline: the scene is set up in C++ (`fft_app`) →
+C++ engines compute the motion → render with Polyscope (debug) or Blender Cycles (RTX).
 
-## Start on this computer
-
-Project: `~/fruit-fly-town` in Ubuntu WSL (not a Windows-mounted build).
+## Start
 
 ```bash
 cd ~/eth/fruit-fly-town
-~/.local/bin/fruit-fly-town
+bash scripts/build.sh                 # build + tests
+build/dev/fft_app                     # opens scenes/contact_lab.json
+build/dev/fft_app scenes/town_blockout.json
 ```
 
-In Blender: press **N** in the 3D viewport and choose **Fruit Fly Town**.
-The launcher selects the working X11/OpenGL backend under WSL; see `docs/LOCAL_SETUP.md`.
-The saved `scenes/contact_lab.blend` is a working example with cached motion.
-Use normal Blender tools for geometry, placement, cameras, lights and visual materials.
-Use the **Physics** tab for C++ body settings and the **Material** tab for physical
-parameters. Simulation duration and FPS come from the timeline and Output properties.
-Set initial poses at **frame 1**. Simulated objects must be unparented, use box/sphere
-colliders, and must not also have Blender's rigid-body solver enabled.
+`~/.local/bin/fruit-fly-town` and the desktop entry also start `fft_app`.
 
-Buttons: **Build C++ engines**, **Export C++ scene**, **Simulate in C++ and load result**,
-**Load simulated animation**, **Open Polyscope debug viewer**, **Configure RTX / Cycles**.
-Build/simulate jobs run in the background; their log is `runs/blender/task.log`.
-Re-simulation replaces transform keyframes on explicitly opted-in objects; unrelated
-animation is preserved. Save a copy before hand-editing imported simulation channels.
-Scene timing uses metres, kilograms, seconds, Z up, and quaternions in w,x,y,z order.
+In the **fft_app** window:
 
-## Scope: environment + validated baseline, not the completed semester project
+- **Settings**: frames, FPS, timestep, gravity, ground, fly/bite parameters.
+- **Materials**: add solid, fluid or deformable materials and edit their parameters.
+- **Bodies**: add box/sphere/fruit/fly; edit material, pose, size, mass, velocities; delete.
+- **Save / Reload** write or re-read the scene JSON.
+- **Module** (debug): run `all` engines or just `rigid`, `fly`, `fruit`, `fluid`,
+  `deformable` to check one physics engine at a time.
+- **Renderer**
+  - *Polyscope (debug)*: Play / Step / Reset the simulation live in the same window.
+  - *Blender (RTX)*: saves the scene, simulates to `runs/animation.json` and opens
+    Blender with the result as keyframes (`scripts/blender_import.py`, Cycles on the
+    NVIDIA GPU). Tick *Render in background* to render PNG frames to `runs/render/`
+    without a window. Log: `runs/blender.log`. Blender: `$BLENDER_BIN`, else `~/.local/bin/blender`.
 
-Working now: gravity, rotation integration, ground contacts, sphere/sphere normal
-impulses, bounded-thrust fruit-seeking flies, proximity-triggered fruit shrinking,
-scene/cache interchange, C ABI, debug viewer and Blender import/render.
-Not implemented: robust box-box/sphere-box contact, persistent contact manifolds,
-stable plank stacks, full frictional sequential impulses, PBF, deformable bodies,
-two-way fluid coupling, cohesion or learned control. Fluid/deformable modes fail
-explicitly. The 30-plank blockout is scene scaffolding, not a validated collapse demo.
-See `docs/STATUS.md` and `docs/PROJECT_PLAN.md` before assigning work.
+Units: metres, kilograms, seconds, Z up, quaternions w,x,y,z. Rotations are edited as
+XYZ Euler angles in degrees.
 
-## C++ development and testing
+## Scope
+
+Working: gravity, rotation integration, ground contacts, sphere/sphere normal impulses,
+bounded-thrust fruit-seeking flies, proximity-triggered fruit shrinking, materials,
+scene/animation JSON, C API. Not implemented: box-box/sphere-box contact, manifolds,
+stacking, friction impulses, fluids (PBF), deformables. The fluid/deformable engines
+fail with an explicit error instead of faking results. `town_blockout.json` (30 planks)
+is scene scaffolding until box contacts exist. See `docs/STATUS.md` and `docs/PROJECT_PLAN.md`.
+
+## Command line and C
 
 ```bash
-bash scripts/build.sh                 # build viewer, CLI, C ABI and tests
-build/dev/fft_debug scenes/contact_lab.json
-build/dev/fft_sim scenes/contact_lab.json runs/animation.json all
-build/dev/fft_c_example rigid scenes/contact_lab.json runs/from-c.json
-python3 scripts/smoke_c_api.py
-bash scripts/build.sh sanitize        # headless ASan/UBSan tests
+build/dev/fft_sim scenes/contact_lab.json runs/animation.json [module]   # headless
+build/dev/fft_c_example rigid scenes/contact_lab.json runs/rigid.json    # from plain C
+bash scripts/build.sh sanitize        # ASan/UBSan tests
 ```
 
-Open this folder in **VS Code connected to WSL**. F5 runs the Polyscope lab;
-the second launch configuration debugs the headless simulation. Ctrl+Shift+B builds
-and tests. These are plain process tasks, without the earlier CMake task-provider issue.
-Every solver/material has its own `.hpp` and `.cpp`. `include/fft/c_api.h` is callable
-from a C program; no C++ class ABI crosses that boundary. Choose `rigid`, `fly`, `fruit`
-or `all`; unfinished `fluid`/`deformable` modules return descriptive errors.
+Every engine is callable from C through `include/fft/c_api.h`
+(`fft_run_module(module, scene, animation, error, capacity)`, library
+`build/dev/libfruit_fly_town.so`).
+
+VS Code (connected to WSL): F5 runs `fft_app`, Ctrl+Shift+B builds and tests.
 
 ## New teammate
 
-Clone/copy the complete repository including `third_party/`, then on Ubuntu 26.04/WSL:
-
 ```bash
-bash scripts/bootstrap_wsl.sh
-~/.local/bin/blender -b --python scripts/enable_addon.py
+bash scripts/bootstrap_wsl.sh         # apt packages, Blender 5.2.3, build
 ```
 
-Blender 5.2.3 LTS is downloaded from blender.org with a pinned SHA-256. The development
-add-on is linked into the user's Blender scripts directory; changes appear after a
-Blender restart or add-on reload. `scripts/install_addon.py` does not overwrite unrelated
-add-on folders. The add-on link points at the checkout, so keep that checkout in place.
-
-## Docker
-
-```bash
-docker compose run --rm dev
-# Optional GPU renderer (NVIDIA runtime required):
-docker compose --profile render run --rm render
-```
-
-The portable dev container has the same toolchain and headless tests. Blender GUI and
-the debug viewer use native WSLg on this computer. GPU rendering uses Cycles: OptiX is
-preferred, CUDA is the explicit fallback when WSL cannot initialize OptiX; no silent
-CPU fallback. See `runs/blender/validation.json` for the locally verified backend.
+Docker (same toolchain, headless build/tests): `docker compose run --rm dev`.
 
 ## Repository map
 
-`src/solvers/` physics; `src/materials/` constitutive parameters; `src/agents/` fly
-control; `src/interactions/` bites/coupling; `src/model/` orchestration;
-`src/io/` versioned interchange; `blender_addon/` authoring and visualization;
-`tests/` independent regression suites; `docs/` interfaces, scope and workstreams.
-
-No physics time integration is performed in Blender Python. Blender Python serializes
-geometry/settings, invokes the C++ executable and imports its results.
+One class per `.hpp/.cpp` pair so people can work in parallel:
+`src/solvers/` RigidBody/Fluid/Deformable solvers; `src/materials/` Rigid/Fluid/Deformable
+materials; `src/agents/` fly control; `src/interactions/` bites; `src/model/` scene and
+simulation loop; `src/io/` JSON; `src/c_api.cpp` C API; `apps/` executables
+(`fruit_fly_town.cpp` = editor); `scripts/blender_import.py` Blender renderer;
+`tests/` one regression suite per module; `docs/` interfaces and plan.

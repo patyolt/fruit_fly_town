@@ -1,56 +1,138 @@
 #include "fft/io/SceneIO.hpp"
 #include "fft/model/Simulation.hpp"
-#include <fstream>
 #include <filesystem>
+#include <fstream>
 #include <stdexcept>
 namespace fft {
+using json = nlohmann::json;
 namespace {
-Vec3 vector(const nlohmann::json& j) { if(!j.is_array() || j.size()!=3) throw std::runtime_error("Expected vector of three numbers"); return {j.at(0).get<double>(),j.at(1).get<double>(),j.at(2).get<double>()}; }
+Vec3 vec(const json& j) {
+  if (!j.is_array() || j.size() != 3) throw std::runtime_error("Expected a vector of three numbers");
+  return {j[0].get<double>(), j[1].get<double>(), j[2].get<double>()};
 }
-Scene parseScene(const nlohmann::json& j) {
-  Scene s; s.schema_version=j.at("schema_version");
-  auto p=j.value("settings",nlohmann::json::object());
-  s.frames=p.value("frames",120); s.fps=p.value("fps",30); s.timestep=p.value("timestep",1./120); s.ground_z=p.value("ground_z",0.); s.solver_iterations=p.value("solver_iterations",8);
-  s.gravity=vector(p.value("gravity",nlohmann::json::array({0,0,-9.81})));
-  s.enable_fly=p.value("enable_fly",true); s.enable_biting=p.value("enable_biting",true); s.enable_fluid=p.value("enable_fluid",false); s.enable_deformable=p.value("enable_deformable",false);
-  s.fly_force=p.value("fly_force",2.); s.bite_rate=p.value("bite_rate",.06); s.bite_distance=p.value("bite_distance",.15);
-  if(j.contains("physical_materials")) for(const auto& [name,m]:j.at("physical_materials").items()) {
-    const std::string type=m.value("type","RIGID");
-    if(type=="RIGID") { RigidMaterial v; v.density=m.value("density",700.); v.friction=m.value("friction",.5); v.restitution=m.value("restitution",.2); s.materials[name]=v; }
-    else if(type=="FLUID") { FluidMaterial v; v.rest_density=m.value("density",1000.); v.viscosity=m.value("viscosity",.01); v.smoothing_radius=m.value("smoothing_radius",.1); s.materials[name]=v; }
-    else if(type=="DEFORMABLE") { DeformableMaterial v; v.density=m.value("density",1000.); v.stiffness=m.value("stiffness",1000.); v.damping=m.value("damping",.1); s.materials[name]=v; }
-    else throw std::runtime_error("Unknown physical material type: "+type);
-  }
-  for(const auto& o:j.at("bodies")) {
-    Body b; b.material=o.value("material",std::string{}); b.id=o.at("id"); b.name=o.value("name",b.id); b.kind=o.value("kind","rigid"); b.shape=o.value("shape","sphere");
-    b.position=vector(o.at("position")); b.velocity=vector(o.value("velocity",nlohmann::json::array({0,0,0}))); b.angular_velocity=vector(o.value("angular_velocity",nlohmann::json::array({0,0,0}))); b.size=vector(o.value("size",nlohmann::json::array({1,1,1})));
-    auto q=o.value("rotation",nlohmann::json::array({1,0,0,0}));
-    if(q.size()!=4) throw std::runtime_error("Rotation must contain w,x,y,z");
-    b.rotation=Eigen::Quaterniond(q.at(0).get<double>(),q.at(1).get<double>(),q.at(2).get<double>(),q.at(3).get<double>());
-    b.mass=o.value("mass",1.); b.radius=o.value("radius",.25); b.friction=o.value("friction",.5); b.restitution=o.value("restitution",.2); b.fixed=o.value("fixed",false);
-    if(!b.material.empty() && s.materials.contains(b.material)) {
-      s.enable_fluid |= std::holds_alternative<FluidMaterial>(s.materials.at(b.material));
-      s.enable_deformable |= std::holds_alternative<DeformableMaterial>(s.materials.at(b.material));
+json arr(const Vec3& v) { return {v.x(), v.y(), v.z()}; }
+json quat(const Eigen::Quaterniond& q) { return {q.w(), q.x(), q.y(), q.z()}; }
+void write(const std::string& path, const std::string& text) {
+  auto parent = std::filesystem::path(path).parent_path();
+  if (!parent.empty()) std::filesystem::create_directories(parent);
+  std::ofstream f(path);
+  if (!(f << text)) throw std::runtime_error("Cannot write " + path);
+}
+}
+
+Scene parseScene(const json& j) {
+  Scene s;
+  json p = j.value("settings", json::object());
+  s.frames = p.value("frames", s.frames);
+  s.fps = p.value("fps", s.fps);
+  s.timestep = p.value("timestep", s.timestep);
+  s.ground_z = p.value("ground_z", s.ground_z);
+  s.solver_iterations = p.value("solver_iterations", s.solver_iterations);
+  if (p.contains("gravity")) s.gravity = vec(p["gravity"]);
+  s.enable_fly = p.value("enable_fly", s.enable_fly);
+  s.enable_biting = p.value("enable_biting", s.enable_biting);
+  s.fly_force = p.value("fly_force", s.fly_force);
+  s.bite_rate = p.value("bite_rate", s.bite_rate);
+  s.bite_distance = p.value("bite_distance", s.bite_distance);
+  json materials = j.value("physical_materials", json::object());
+  for (const auto& [name, m] : materials.items()) {
+    std::string type = m.value("type", "RIGID");
+    if (type == "RIGID") {
+      RigidMaterial r;
+      r.density = m.value("density", r.density); r.friction = m.value("friction", r.friction); r.restitution = m.value("restitution", r.restitution);
+      s.materials[name] = r;
+    } else if (type == "FLUID") {
+      FluidMaterial f;
+      f.rest_density = m.value("density", f.rest_density); f.viscosity = m.value("viscosity", f.viscosity);
+      f.smoothing_radius = m.value("smoothing_radius", f.smoothing_radius); f.iterations = m.value("iterations", f.iterations);
+      s.materials[name] = f;
+    } else if (type == "DEFORMABLE") {
+      DeformableMaterial d;
+      d.density = m.value("density", d.density); d.stiffness = m.value("stiffness", d.stiffness); d.damping = m.value("damping", d.damping);
+      s.materials[name] = d;
+    } else {
+      throw std::runtime_error("Unknown material type: " + type);
     }
+  }
+  for (const auto& o : j.at("bodies")) {
+    Body b;
+    b.id = o.at("id");
+    b.material = o.value("material", b.material);
+    b.kind = o.value("kind", b.kind);
+    b.shape = o.value("shape", b.shape);
+    b.position = vec(o.at("position"));
+    if (o.contains("velocity")) b.velocity = vec(o["velocity"]);
+    if (o.contains("angular_velocity")) b.angular_velocity = vec(o["angular_velocity"]);
+    if (o.contains("size")) b.size = vec(o["size"]);
+    if (o.contains("rotation")) {
+      const auto& q = o["rotation"];
+      if (q.size() != 4) throw std::runtime_error("Rotation must be w,x,y,z");
+      b.rotation = Eigen::Quaterniond(q[0].get<double>(), q[1].get<double>(), q[2].get<double>(), q[3].get<double>());
+    }
+    b.radius = o.value("radius", b.radius);
+    b.mass = o.value("mass", b.mass);
+    b.friction = o.value("friction", b.friction);
+    b.restitution = o.value("restitution", b.restitution);
+    b.fixed = o.value("fixed", b.fixed);
     s.bodies.push_back(b);
   }
-  s.validate(); for(auto& b:s.bodies) b.rotation.normalize(); return s;
+  s.validate();
+  for (auto& b : s.bodies) b.rotation.normalize();
+  return s;
 }
-Scene loadScene(const std::string& path) { std::ifstream f(path); if(!f) throw std::runtime_error("Cannot read scene: "+path); nlohmann::json j; f>>j; return parseScene(j); }
-nlohmann::json snapshot(const Scene& s,int frame) {
-  nlohmann::json bodies=nlohmann::json::array();
-  for(const auto& b:s.bodies) bodies.push_back({{"id",b.id},{"position",{b.position.x(),b.position.y(),b.position.z()}},{"rotation",{b.rotation.w(),b.rotation.x(),b.rotation.y(),b.rotation.z()}},{"radius",b.radius},{"mass",b.mass}});
-  return {{"frame",frame},{"bodies",bodies}};
+
+json sceneToJson(const Scene& s) {
+  json settings = {{"frames", s.frames}, {"fps", s.fps}, {"timestep", s.timestep}, {"gravity", arr(s.gravity)},
+                   {"ground_z", s.ground_z}, {"solver_iterations", s.solver_iterations},
+                   {"enable_fly", s.enable_fly}, {"enable_biting", s.enable_biting},
+                   {"fly_force", s.fly_force}, {"bite_rate", s.bite_rate}, {"bite_distance", s.bite_distance}};
+  json materials = json::object();
+  for (const auto& [name, m] : s.materials) {
+    if (auto* r = std::get_if<RigidMaterial>(&m))
+      materials[name] = {{"type", "RIGID"}, {"density", r->density}, {"friction", r->friction}, {"restitution", r->restitution}};
+    else if (auto* f = std::get_if<FluidMaterial>(&m))
+      materials[name] = {{"type", "FLUID"}, {"density", f->rest_density}, {"viscosity", f->viscosity},
+                         {"smoothing_radius", f->smoothing_radius}, {"iterations", f->iterations}};
+    else if (auto* d = std::get_if<DeformableMaterial>(&m))
+      materials[name] = {{"type", "DEFORMABLE"}, {"density", d->density}, {"stiffness", d->stiffness}, {"damping", d->damping}};
+  }
+  json bodies = json::array();
+  for (const auto& b : s.bodies) {
+    json o = {{"id", b.id}, {"kind", b.kind}, {"shape", b.shape}, {"position", arr(b.position)},
+              {"rotation", quat(b.rotation)}, {"size", arr(b.size)}, {"radius", b.radius}, {"mass", b.mass},
+              {"fixed", b.fixed}, {"friction", b.friction}, {"restitution", b.restitution},
+              {"velocity", arr(b.velocity)}, {"angular_velocity", arr(b.angular_velocity)}};
+    if (!b.material.empty()) o["material"] = b.material;
+    bodies.push_back(o);
+  }
+  return {{"schema_version", 1}, {"settings", settings}, {"physical_materials", materials}, {"bodies", bodies}};
 }
-void simulateToFile(const std::string& scene,const std::string& output,const std::string& module) {
-  if(std::filesystem::weakly_canonical(scene)==std::filesystem::weakly_canonical(output)) throw std::runtime_error("Scene and cache paths must differ");
-  Simulation sim(loadScene(scene),module);
-  nlohmann::json result={{"schema_version",1},{"fps",sim.world.fps},{"module",module},{"capabilities",{{"ground_contact",true},{"sphere_sphere",true},{"box_box",false},{"sphere_box",false},{"pbf",false},{"deformable",false}}},{"frames",nlohmann::json::array()}};
-  result["frames"].push_back(snapshot(sim.world,1));
-  for(int frame=2;frame<=sim.world.frames;++frame) { sim.advance(1./sim.world.fps); result["frames"].push_back(snapshot(sim.world,frame)); }
-  auto target=std::filesystem::path(output); if(target.has_parent_path()) std::filesystem::create_directories(target.parent_path());
-  auto temporary=target; temporary+=".tmp";
-  { std::ofstream f(temporary); if(!f) throw std::runtime_error("Cannot write cache: "+output); f<<result.dump(); if(!f) throw std::runtime_error("Cache write failed"); }
-  std::filesystem::rename(temporary,target);
+
+Scene loadScene(const std::string& path) {
+  std::ifstream f(path);
+  if (!f) throw std::runtime_error("Cannot read scene: " + path);
+  return parseScene(json::parse(f));
+}
+
+void saveScene(const Scene& s, const std::string& path) {
+  s.validate();
+  write(path, sceneToJson(s).dump(2) + "\n");
+}
+
+json snapshot(const Scene& s, int frame) {
+  json bodies = json::array();
+  for (const auto& b : s.bodies)
+    bodies.push_back({{"id", b.id}, {"position", arr(b.position)}, {"rotation", quat(b.rotation)}, {"radius", b.radius}, {"mass", b.mass}});
+  return {{"frame", frame}, {"bodies", bodies}};
+}
+
+void simulateToFile(const Scene& scene, const std::string& output, const std::string& module) {
+  Simulation sim(scene, module);
+  json frames = json::array({snapshot(sim.world, 1)});
+  for (int frame = 2; frame <= sim.world.frames; ++frame) {
+    sim.advance(1.0 / sim.world.fps);
+    frames.push_back(snapshot(sim.world, frame));
+  }
+  write(output, json{{"schema_version", 1}, {"fps", sim.world.fps}, {"module", module}, {"frames", frames}}.dump());
 }
 }

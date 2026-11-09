@@ -11,11 +11,11 @@ demonstrate this integrated minimum. Final presentation: 15 December.
    `tests/test_rigid.cpp`. Start with box-ground and sphere-box, then SAT box-box,
    persistent manifolds, warm starting and friction. Validate a resting stack before
    building the town. This is the critical path.
-2. **Scene, flies and fruit**: `src/agents/`, `src/interactions/`, `scene_tools.py` and
+2. **Scene, flies and fruit**: `src/agents/`, `src/interactions/`, `apps/fruit_fly_town.cpp` and
    fly/fruit tests. Use the frozen body interface; develop steering/biting independently
-   of box contact work. Author the town, trees and fruit spawners in Blender.
+   of box contact work. Author the town, trees and fruit spawners in `fft_app` / scene JSON.
 3. **Optional fluid** after the minimum is stable: `src/solvers/FluidSolver.cpp`,
-   `FluidMaterial.cpp`, new particle state/tests and a particle-cache bridge. Start
+   `src/materials/FluidMaterial.cpp`, particle state/tests and a particle-cache bridge. Start
    with a fixed basin. Two-way rigid coupling is a separate bonus.
 
 Desired scene: 2–3 buildings, trees/spawners, 3–5 flies, 100–300 planks, fountain with
@@ -25,8 +25,8 @@ available for comparison even if learning is added.
 
 ## Integration rules
 
-- Add collision helpers as separate files rather than growing SceneIO or Blender code.
-- Keep physics in C++. Visual wing animation and materials can remain in Blender.
+- Add collision helpers as separate files rather than growing SceneIO or the editor.
+- Keep physics in C++. Blender is only a renderer; visual-only touches belong in `scripts/blender_import.py`.
 - Agree on additions to `docs/INTERFACES.md` before changing the shared scene/cache schema.
 - Give each feature deterministic test scenes and diagnostics; do not validate by video alone.
 - Preserve the same initial conditions when comparing solver variants.

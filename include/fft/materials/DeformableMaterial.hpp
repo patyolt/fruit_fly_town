@@ -1,2 +1,8 @@
 #pragma once
-namespace fft { class DeformableMaterial { public: double density=1000, stiffness=1000, damping=.1; bool valid() const; }; }
+namespace fft {
+// Mass-spring / Projective Dynamics parameters (deformable fruit).
+struct DeformableMaterial {
+  double density = 1000, stiffness = 1000, damping = .1;
+  bool valid() const;
+};
+}
