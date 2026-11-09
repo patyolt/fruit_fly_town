@@ -19,30 +19,54 @@ In the **fft_app** window:
 - **Settings**: frames, FPS, timestep, gravity, ground, fly/bite parameters.
 - **Materials**: add solid, fluid or deformable materials and edit their parameters.
 - **Bodies**: add box/sphere/fruit/fly; edit material, pose, size, mass, velocities; delete.
-- **Save / Reload** write or re-read the scene JSON. Nothing else changes that file.
-- **Module** (debug): run `all` engines or just `rigid`, `fly`, `fruit`, `fluid`,
-  `deformable` to check one physics engine at a time.
+- **Save scene / Reload** write or re-read the scene JSON. Nothing else changes that file.
 - **Renderer**
-  - *Polyscope (debug)*: Play / Step / Reset the simulation live in the same window.
-    When playback reaches the last frame, the run is saved (see below).
-  - *Blender (RTX)*: simulates, saves the run, and opens Blender on it with the result
-    as keyframes (`scripts/blender_import.py`, Cycles on the NVIDIA GPU). Tick
-    *Render in background* to render PNG frames into the run's `render/` folder without
-    a window. Blender: `$BLENDER_BIN`, else `~/.local/bin/blender`.
+  - **Module** (debug): run `all` engines or just `rigid`, `fly`, `fruit`, `fluid`,
+    `deformable` to check one physics engine at a time.
+  - *Polyscope (debug)*: **Play** / **Step** / **Reset** the simulation live in the same
+    window. Playback runs at the scene's FPS in real time (see below).
+  - *Blender (RTX)*: **Simulate and open in Blender** simulates the whole scene and opens
+    Blender with the result as keyframes (`scripts/blender_import.py`, Cycles on the
+    NVIDIA GPU). Blender: `$BLENDER_BIN`, else `~/.local/bin/blender`.
+- **Runs**
+  - **Save run** saves the latest simulation (what you played in Polyscope, or the last
+    Blender simulation) as a new run folder. Nothing is saved unless you press it,
+    unless **Auto-save runs** is ticked: then every finished run is saved automatically.
+  - **Run** list + **Open run in Blender** opens any saved run in Blender without
+    simulating again.
+  - **Blender: render PNG frames in the background** renders frames into the run's
+    `render/` folder instead of opening a Blender window.
+
+### Is Polyscope real time?
+
+Yes. Playback shows the scene's frames at its FPS in wall-clock time (a 30 fps scene
+shows 30 frames per second, whatever the screen refresh rate). If simulating a frame
+takes longer than 1/FPS, the panel says *Slower than real time* and playback continues
+in slow motion: every frame is still simulated and shown, nothing is skipped, and the
+physics result is the same because the simulation always uses fixed timesteps.
 
 ## Saved runs
 
-Every finished run is kept in its own folder; earlier runs are never overwritten:
+Each saved run gets its own folder; earlier runs are never overwritten:
 
 ```
 runs/2026-11-09_20-53-26/
-  scene.json       exact starting scene used (load it with fft_app to rerun)
+  scene.json       exact starting scene used (open it with fft_app to rerun)
   animation.json   the outcome: every frame's poses, radii and masses
-  render/          PNG frames (Blender, background render only)
-  blender.log      Blender output (Blender runs only)
+  render/          PNG frames (Blender background render only)
+  blender.log      Blender output (after opening the run in Blender)
 ```
 
-`runs/` is local and ignored by git; copy a run elsewhere to share it.
+Without auto-save, **Simulate and open in Blender** writes to `runs/latest/`, which the
+next Blender simulation overwrites; press **Save run** to keep it. `fft_sim` always saves
+a run. `runs/` is local and ignored by git; copy a run elsewhere to share it.
+
+To open a saved run in Blender from a terminal instead:
+
+```bash
+WAYLAND_DISPLAY= ~/.local/bin/blender --factory-startup --gpu-backend opengl \
+  --python scripts/blender_import.py -- runs/<run>/scene.json runs/<run>/animation.json
+```
 
 Units: metres, kilograms, seconds, Z up, quaternions w,x,y,z. Rotations are edited as
 XYZ Euler angles in degrees.

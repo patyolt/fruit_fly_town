@@ -27,8 +27,11 @@ id, position, rotation, radius and mass. C++ substeps exactly to every frame bou
 
 `saveRun()` writes each run to a new folder `runs/<YYYY-MM-DD_HH-MM-SS>/` (suffix `_2`,
 `_3`, … within the same second) holding `scene.json` (the input) and `animation.json`
-(the outcome). `fft_sim`, the Polyscope view (at the last frame) and the Blender button
-all save runs this way; only the editor's Save button writes the scene file itself.
+(the outcome); `writeRun()` writes the same two files into a given folder. Files are
+flushed to disk with `fsync` so a WSL shutdown right after saving cannot leave them empty.
+In `fft_app` runs are saved only by **Save run** or with **Auto-save runs** ticked; the
+Blender button otherwise writes to `runs/latest/`. `fft_sim` always saves. Only **Save
+scene** writes the scene file itself.
 
 ## Modules
 

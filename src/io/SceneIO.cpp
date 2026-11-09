@@ -1,5 +1,7 @@
 #include "fft/io/SceneIO.hpp"
 #include "fft/model/Simulation.hpp"
+#include <fcntl.h>
+#include <unistd.h>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -29,7 +31,17 @@ void writeText(const std::string& path, const std::string& text) {
   auto parent = fs::path(path).parent_path();
   if (!parent.empty()) fs::create_directories(parent);
   std::ofstream file(path);
-  if (!(file << text)) throw std::runtime_error("Cannot write " + path);
+  file << text;
+  file.close();
+  if (!file) throw std::runtime_error("Cannot write " + path);
+
+  // Force the data onto the disk now. Without this, a WSL shutdown or crash shortly after
+  // saving leaves the file empty (this happened to three runs on 9 November).
+  int fd = ::open(path.c_str(), O_RDONLY);
+  if (fd >= 0) {
+    ::fsync(fd);
+    ::close(fd);
+  }
 }
 
 // ---------------------------------------------------------------- JSON -> Scene
@@ -198,6 +210,11 @@ json simulate(const Scene& scene, const std::string& module) {
   return animationJson(scene, module, frames);
 }
 
+void writeRun(const Scene& initial, const json& animation, const std::string& dir) {
+  writeText((fs::path(dir) / "scene.json").string(), sceneToJson(initial).dump(2) + "\n");
+  writeText((fs::path(dir) / "animation.json").string(), animation.dump());
+}
+
 std::string saveRun(const Scene& initial, const json& animation, const std::string& runsDir) {
   std::time_t now = std::time(nullptr);
   std::ostringstream stamp;
@@ -207,8 +224,7 @@ std::string saveRun(const Scene& initial, const json& animation, const std::stri
   fs::path dir = fs::path(runsDir) / stamp.str();
   for (int n = 2; fs::exists(dir); ++n) dir = fs::path(runsDir) / (stamp.str() + "_" + std::to_string(n));
 
-  writeText((dir / "scene.json").string(), sceneToJson(initial).dump(2) + "\n");
-  writeText((dir / "animation.json").string(), animation.dump());
+  writeRun(initial, animation, dir.string());
   return dir.string();
 }
 }

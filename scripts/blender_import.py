@@ -1,22 +1,30 @@
-"""Build a Blender scene from a C++ scene + animation cache. Started by fft_app.
+"""Build a Blender scene from one saved run (scene.json + animation.json). Started by fft_app.
 
-blender --python scripts/blender_import.py -- scene.json animation.json [--render OUTDIR]
-Blender only renders here; the scene is authored and simulated in C++.
+blender --factory-startup --python scripts/blender_import.py -- scene.json animation.json [--render OUTDIR]
+
+Blender only renders here; the scene is authored and simulated in C++. Objects are created
+through bpy.data rather than bpy.ops, so the script works both with a Blender window and in
+--background mode (operators need a UI context that does not exist yet at startup).
 """
 import json
 import sys
+
+import bmesh
 import bpy
 from mathutils import Vector
 
 args = sys.argv[sys.argv.index('--') + 1:]
-scene_data = json.load(open(args[0]))
-cache = json.load(open(args[1]))
+with open(args[0]) as f:
+    scene_data = json.load(f)
+with open(args[1]) as f:
+    cache = json.load(f)
 render_dir = args[args.index('--render') + 1] if '--render' in args else None
 
 COLORS = {'fruit': (.8, .08, .025), 'fly': (.08, .12, .18), 'rigid': (.36, .15, .045)}
 
-bpy.ops.wm.read_factory_settings(use_empty=True)
-scene = bpy.context.scene
+scene = bpy.data.scenes[0]
+for obj in list(bpy.data.objects):  # remove the default cube, camera and light
+    bpy.data.objects.remove(obj, do_unlink=True)
 
 
 def material(name, color):
@@ -25,19 +33,37 @@ def material(name, color):
     return m
 
 
+def mesh(name, build):
+    """New mesh filled by build(bm), e.g. a bmesh.ops.create_* call."""
+    data = bpy.data.meshes.new(name)
+    bm = bmesh.new()
+    build(bm)
+    bm.to_mesh(data)
+    bm.free()
+    return data
+
+
+def add_object(name, data):
+    obj = bpy.data.objects.new(name, data)
+    scene.collection.objects.link(obj)
+    return obj
+
+
+# One object per body: unit sphere (scaled by the cached radius) or unit cube (scaled by size).
 objects = {}
 for b in scene_data['bodies']:
     if b['shape'] == 'sphere':
-        bpy.ops.mesh.primitive_uv_sphere_add(segments=32, ring_count=16, radius=1)
-        bpy.ops.object.shade_smooth()
+        data = mesh(b['id'], lambda bm: bmesh.ops.create_uvsphere(bm, u_segments=32, v_segments=16, radius=1))
+        for polygon in data.polygons:
+            polygon.use_smooth = True
     else:
-        bpy.ops.mesh.primitive_cube_add(size=1)
-    obj = bpy.context.object
-    obj.name = b['id']
+        data = mesh(b['id'], lambda bm: bmesh.ops.create_cube(bm, size=1))
+    data.materials.append(material('FFT ' + b['kind'], COLORS.get(b['kind'], COLORS['rigid'])))
+    obj = add_object(b['id'], data)
     obj.rotation_mode = 'QUATERNION'
-    obj.data.materials.append(material('FFT ' + b['kind'], COLORS.get(b['kind'], COLORS['rigid'])))
     objects[b['id']] = (obj, b)
 
+# Key every cached frame.
 for state in cache['frames']:
     for s in state['bodies']:
         obj, b = objects[s['id']]
@@ -47,19 +73,25 @@ for state in cache['frames']:
         for path in ('location', 'rotation_quaternion', 'scale'):
             obj.keyframe_insert(path, frame=state['frame'])
 
+# Ground, sun, camera, sky.
 ground_z = scene_data.get('settings', {}).get('ground_z', 0)
-bpy.ops.mesh.primitive_plane_add(size=200, location=(0, 0, ground_z))
-bpy.context.object.data.materials.append(material('FFT ground', (.12, .16, .1)))
+ground = add_object('Ground', mesh('Ground', lambda bm: bmesh.ops.create_grid(bm, x_segments=1, y_segments=1, size=100)))
+ground.location.z = ground_z
+ground.data.materials.append(material('FFT ground', (.12, .16, .1)))
 
-bpy.ops.object.light_add(type='SUN', rotation=(.6, .2, .8))
-bpy.context.object.data.energy = 3
-bpy.ops.object.camera_add(location=(6, -8, 5))
-camera = bpy.context.object
+sun = add_object('Sun', bpy.data.lights.new('Sun', 'SUN'))
+sun.data.energy = 3
+sun.rotation_euler = (.6, .2, .8)
+
+camera = add_object('Camera', bpy.data.cameras.new('Camera'))
+camera.location = (6, -8, 5)
 camera.rotation_euler = (Vector((.5, 0, 1)) - camera.location).to_track_quat('-Z', 'Y').to_euler()
 scene.camera = camera
+
 scene.world = bpy.data.worlds.new('FFT world')
 scene.world.color = (.18, .22, .3)
 
+# Timeline and output size.
 scene.render.fps = cache['fps']
 scene.frame_start, scene.frame_end = 1, cache['frames'][-1]['frame']
 scene.frame_set(1)
@@ -85,6 +117,7 @@ for backend in ('CUDA', 'OPTIX'):
     except (TypeError, RuntimeError):
         pass
 
+print('FFT: loaded', len(objects), 'bodies,', len(cache['frames']), 'frames')
 if render_dir:
     scene.render.filepath = render_dir.rstrip('/') + '/frame_'
     bpy.ops.render.render(animation=True)

@@ -217,7 +217,7 @@ td.what { min-width: 260px; }
       <div class="view-head"><h3>Run path</h3><p class="note">From starting an app to frames in Polyscope or Blender.</p></div>
       <figure>
         <div class="scroll">
-          <svg viewBox="0 0 1000 640" role="img" aria-label="Both apps load the scene JSON into a Scene struct. fft_app edits it and either plays it live in Polyscope, saving the run at the last frame, or simulates it, saves a new run folder and opens Blender on it. fft_sim simulates and saves a run folder directly.">
+          <svg viewBox="0 0 1000 640" role="img" aria-label="Both apps load the scene JSON into a Scene struct. fft_app edits it and either plays it live in Polyscope in real time, or simulates it and opens Blender on the result. Runs are saved only with Save run or auto-save; fft_sim always saves a run folder.">
             <defs>
               <marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0L10 5L0 10z"/></marker>
               <marker id="a1h" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah hot" d="M0 0L10 5L0 10z"/></marker>
@@ -247,8 +247,8 @@ td.what { min-width: 260px; }
             <text class="l" x="148" y="412">Renderer: Polyscope</text>
             <text class="l" x="368" y="412">Renderer: Blender</text>
             <text class="l" x="600" y="470">calls</text>
-            <text class="l" x="818" y="412">saveRun()</text>
-            <text class="l" x="560" y="550" text-anchor="middle">last frame → saveRun()</text>
+            <text class="l" x="818" y="412">writes</text>
+            <text class="l" x="560" y="550" text-anchor="middle">Save run (or auto-save)</text>
             <text class="l" x="423" y="550">std::system()</text>
             <text class="l" x="818" y="550">reads</text>
             <g class="n"><rect x="150" y="16" width="240" height="52" rx="6"/>
@@ -276,15 +276,15 @@ td.what { min-width: 260px; }
               <text class="t" x="141" y="462" text-anchor="middle">Polyscope (debug)</text>
               <text class="s" x="141" y="482" text-anchor="middle">advance(1/fps) on Play/Step</text>
               <text class="s" x="141" y="500" text-anchor="middle">update() moves meshes</text>
-              <text class="s" x="141" y="518" text-anchor="middle">records every frame</text></g>
+              <text class="s" x="141" y="518" text-anchor="middle">real time, records frames</text></g>
             <g class="n"><rect x="290" y="440" width="250" height="86" rx="6"/>
               <text class="t" x="415" y="462" text-anchor="middle">Blender (RTX)</text>
-              <text class="s" x="415" y="482" text-anchor="middle">runBlender()</text>
-              <text class="s" x="415" y="500" text-anchor="middle">simulate(), saveRun(),</text>
+              <text class="s" x="415" y="482" text-anchor="middle">simulateInBlender()</text>
+              <text class="s" x="415" y="500" text-anchor="middle">simulate(), write run,</text>
               <text class="s" x="415" y="518" text-anchor="middle">then start Blender</text></g>
             <g class="n file"><rect x="700" y="440" width="220" height="52" rx="6"/>
-              <text class="t" x="810" y="461" text-anchor="middle">runs/&lt;date_time&gt;/</text>
-              <text class="s" x="810" y="480" text-anchor="middle">scene.json + animation.json</text></g>
+              <text class="t" x="810" y="461" text-anchor="middle">runs/&lt;run&gt;/</text>
+              <text class="s" x="810" y="480" text-anchor="middle">saved run or runs/latest/</text></g>
             <g class="n ext"><rect x="290" y="566" width="330" height="60" rx="6"/>
               <text class="t" x="455" y="589" text-anchor="middle">blender_import.py (Blender process)</text>
               <text class="s" x="455" y="610" text-anchor="middle">objects + keyframes · Cycles on CUDA</text></g>
@@ -293,7 +293,7 @@ td.what { min-width: 260px; }
               <text class="s" x="131" y="610" text-anchor="middle">or &lt;run&gt;/render/*.png</text></g>
           </svg>
         </div>
-        <figcaption>Every finished run gets its own folder <code>runs/&lt;date_time&gt;/</code> with the exact starting scene and the outcome, so earlier runs are never overwritten. Polyscope saves when playback reaches the last frame; the Blender button and <code>fft_sim</code> save before anything is shown. Only the editor's Save button writes <code>contact_lab.json</code>. Blender only ever reads a finished run, so all physics stays in C++.</figcaption>
+        <figcaption>Polyscope plays in real time at the scene's FPS and records the frames; nothing is written unless you press <b>Save run</b> or tick <b>Auto-save runs</b>. The Blender button simulates the whole scene and writes it to <code>runs/latest/</code> (or straight to a new run folder with auto-save) before opening Blender. A saved run is a folder <code>runs/&lt;date_time&gt;/</code> with the exact starting scene and the outcome, and can be reopened in Blender from the run list. Only <b>Save scene</b> writes <code>contact_lab.json</code>. Blender only ever reads finished files, so all physics stays in C++.</figcaption>
       </figure>
     </div>
 
@@ -302,7 +302,7 @@ td.what { min-width: 260px; }
       <div class="view-head"><h3>App: fft_app and fft_sim</h3><p class="note"><code>apps/fruit_fly_town.cpp</code> is one <code>App</code> struct plus drawing helpers. Polyscope owns the frame loop and calls <code>App::ui()</code> once per drawn frame.</p></div>
       <figure>
         <div class="scroll">
-          <svg viewBox="0 0 1000 400" role="img" aria-label="fft_app main starts Polyscope and loads the scene. Every frame App::ui calls settingsUi, materialsUi, bodiesUi, renderUi and the Save and Reload buttons. Edits call resetPlayback and rebuild. renderUi either advances a Simulation and calls update, or calls runBlender.">
+          <svg viewBox="0 0 1000 400" role="img" aria-label="fft_app main starts Polyscope and loads the scene. Every frame App::ui draws Save scene and Reload, then settingsUi, materialsUi, bodiesUi, renderUi and runsUi. Edits call resetPlayback and rebuild. renderUi either plays in real time with playRealTime or calls simulateInBlender.">
             <defs><marker id="b1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0L10 5L0 10z"/></marker></defs>
             <path class="e" d="M120 110 V158" marker-end="url(#b1)"/>
             <path class="e" d="M220 75 H268" marker-end="url(#b1)"/>
@@ -321,42 +321,42 @@ td.what { min-width: 260px; }
             <text class="l" x="230" y="70">then</text>
 
             <g class="n"><rect x="20" y="40" width="200" height="70" rx="6"/>
-              <text class="t" x="120" y="62" text-anchor="middle">main() :462</text>
+              <text class="t" x="120" y="62" text-anchor="middle">main() :561</text>
               <text class="s" x="120" y="82" text-anchor="middle">WSL GPU env, X11</text>
               <text class="s" x="120" y="99" text-anchor="middle">polyscope::init()</text></g>
             <g class="n"><rect x="20" y="160" width="200" height="56" rx="6"/>
-              <text class="t" x="120" y="182" text-anchor="middle">App::load() :168</text>
+              <text class="t" x="120" y="182" text-anchor="middle">App::load() :178</text>
               <text class="s" x="120" y="202" text-anchor="middle">loadScene(), Euler angles</text></g>
             <g class="n ext"><rect x="270" y="47" width="220" height="56" rx="6"/>
               <text class="t" x="380" y="69" text-anchor="middle">polyscope::show()</text>
               <text class="s" x="380" y="89" text-anchor="middle">frame loop until closed</text></g>
             <g class="n"><rect x="280" y="150" width="200" height="56" rx="6"/>
-              <text class="t" x="380" y="172" text-anchor="middle">App::ui() :426</text>
-              <text class="s" x="380" y="192" text-anchor="middle">every frame</text></g>
+              <text class="t" x="380" y="172" text-anchor="middle">App::ui() :524</text>
+              <text class="s" x="380" y="192" text-anchor="middle">Save scene, Reload, sections</text></g>
             <g class="n"><rect x="550" y="40" width="200" height="50" rx="6"/>
-              <text class="t" x="650" y="60" text-anchor="middle">settingsUi() :226</text>
+              <text class="t" x="650" y="60" text-anchor="middle">settingsUi() :309</text>
               <text class="s" x="650" y="78" text-anchor="middle">time, gravity, fly, bite</text></g>
             <g class="n"><rect x="550" y="110" width="200" height="50" rx="6"/>
-              <text class="t" x="650" y="130" text-anchor="middle">materialsUi() :348</text>
+              <text class="t" x="650" y="130" text-anchor="middle">materialsUi() :431</text>
               <text class="s" x="650" y="148" text-anchor="middle">add / edit / delete</text></g>
             <g class="n"><rect x="550" y="180" width="200" height="50" rx="6"/>
-              <text class="t" x="650" y="200" text-anchor="middle">bodiesUi() :290</text>
+              <text class="t" x="650" y="200" text-anchor="middle">bodiesUi() :373</text>
               <text class="s" x="650" y="218" text-anchor="middle">addBody(), edit, delete</text></g>
             <g class="n"><rect x="550" y="250" width="200" height="50" rx="6"/>
-              <text class="t" x="650" y="270" text-anchor="middle">renderUi() :383</text>
+              <text class="t" x="650" y="270" text-anchor="middle">renderUi() :485</text>
               <text class="s" x="650" y="288" text-anchor="middle">renderer, Module, Play</text></g>
             <g class="n"><rect x="550" y="320" width="200" height="50" rx="6"/>
-              <text class="t" x="650" y="340" text-anchor="middle">Save / Reload :430</text>
-              <text class="s" x="650" y="358" text-anchor="middle">saveScene() / load()</text></g>
+              <text class="t" x="650" y="340" text-anchor="middle">runsUi() :495</text>
+              <text class="s" x="650" y="358" text-anchor="middle">Save run, open in Blender</text></g>
             <g class="n"><rect x="800" y="110" width="180" height="56" rx="6"/>
-              <text class="t" x="890" y="132" text-anchor="middle">resetPlayback() :176</text>
-              <text class="s" x="890" y="152" text-anchor="middle">rebuild() meshes :52</text></g>
+              <text class="t" x="890" y="132" text-anchor="middle">resetPlayback() :186</text>
+              <text class="s" x="890" y="152" text-anchor="middle">rebuild() meshes :53</text></g>
             <g class="n core"><rect x="800" y="247" width="180" height="56" rx="6"/>
-              <text class="t" x="890" y="269" text-anchor="middle">stepPlayback() :189</text>
-              <text class="s" x="890" y="289" text-anchor="middle">update(), record frame</text></g>
+              <text class="t" x="890" y="269" text-anchor="middle">playRealTime() :220</text>
+              <text class="s" x="890" y="289" text-anchor="middle">stepPlayback(), update()</text></g>
             <g class="n"><rect x="800" y="320" width="180" height="56" rx="6"/>
-              <text class="t" x="890" y="342" text-anchor="middle">runBlender() :410</text>
-              <text class="s" x="890" y="362" text-anchor="middle">saveRun(), start Blender</text></g>
+              <text class="t" x="890" y="342" text-anchor="middle">simulateInBlender() :270</text>
+              <text class="s" x="890" y="362" text-anchor="middle">then launchBlender() :257</text></g>
             <g class="n"><rect x="20" y="300" width="200" height="76" rx="6"/>
               <text class="t" x="120" y="322" text-anchor="middle">fft_sim main()</text>
               <text class="s" x="120" y="342" text-anchor="middle">simulate.cpp:5</text>
@@ -396,10 +396,10 @@ td.what { min-width: 260px; }
               <text class="t" x="115" y="302" text-anchor="middle">runs/&lt;date_time&gt;/</text>
               <text class="s" x="115" y="322" text-anchor="middle">scene + animation.json</text></g>
             <g class="n"><rect x="270" y="40" width="190" height="56" rx="6"/>
-              <text class="t" x="365" y="62" text-anchor="middle">loadScene() :164</text>
+              <text class="t" x="365" y="62" text-anchor="middle">loadScene() :176</text>
               <text class="s" x="365" y="82" text-anchor="middle">open + json::parse</text></g>
             <g class="n"><rect x="520" y="40" width="200" height="56" rx="6"/>
-              <text class="t" x="620" y="62" text-anchor="middle">parseScene() :145</text>
+              <text class="t" x="620" y="62" text-anchor="middle">parseScene() :157</text>
               <text class="s" x="620" y="82" text-anchor="middle">settings, materials, bodies</text></g>
             <g class="n"><rect x="780" y="30" width="200" height="56" rx="6"/>
               <text class="t" x="880" y="52" text-anchor="middle">Scene::validate()</text>
@@ -408,23 +408,23 @@ td.what { min-width: 260px; }
               <text class="t" x="880" y="182" text-anchor="middle">Scene</text>
               <text class="s" x="880" y="202" text-anchor="middle">see Model</text></g>
             <g class="n"><rect x="270" y="160" width="190" height="56" rx="6"/>
-              <text class="t" x="365" y="182" text-anchor="middle">saveScene() :170</text>
+              <text class="t" x="365" y="182" text-anchor="middle">saveScene() :182</text>
               <text class="s" x="365" y="202" text-anchor="middle">validate(), then write</text></g>
             <g class="n"><rect x="520" y="160" width="200" height="56" rx="6"/>
-              <text class="t" x="620" y="182" text-anchor="middle">sceneToJson() :156</text>
+              <text class="t" x="620" y="182" text-anchor="middle">sceneToJson() :168</text>
               <text class="s" x="620" y="202" text-anchor="middle">every field, 2-space JSON</text></g>
             <g class="n core"><rect x="270" y="280" width="190" height="56" rx="6"/>
-              <text class="t" x="365" y="302" text-anchor="middle">simulate() :191</text>
-              <text class="s" x="365" y="322" text-anchor="middle">frames 1..N, saveRun() :201</text></g>
+              <text class="t" x="365" y="302" text-anchor="middle">simulate() :203</text>
+              <text class="s" x="365" y="322" text-anchor="middle">saveRun() :218, writeRun() :213</text></g>
             <g class="n core"><rect x="520" y="280" width="200" height="56" rx="6"/>
               <text class="t" x="620" y="302" text-anchor="middle">Simulation</text>
               <text class="s" x="620" y="322" text-anchor="middle">advance(1/fps) per frame</text></g>
             <g class="n"><rect x="780" y="280" width="200" height="56" rx="6"/>
-              <text class="t" x="880" y="302" text-anchor="middle">snapshot() :176</text>
+              <text class="t" x="880" y="302" text-anchor="middle">snapshot() :188</text>
               <text class="s" x="880" y="322" text-anchor="middle">id, pose, radius, mass</text></g>
           </svg>
         </div>
-        <figcaption>Small helpers in the same file: <code>vec()</code> reads a 3-number array, <code>arr()</code>/<code>quat()</code> write vectors and w,x,y,z quaternions, <code>write()</code> creates the folder and writes text, <code>animationJson()</code> (:187) wraps recorded frames. <code>saveRun()</code> names each folder by date and time and adds <code>_2</code>, <code>_3</code> if two runs finish in the same second. A field missing from the scene JSON keeps its default from <code>Scene.hpp</code>/<code>Body.hpp</code>.</figcaption>
+        <figcaption>Small helpers in the same file: <code>vec()</code> reads a 3-number array, <code>arr()</code>/<code>quat()</code> write vectors and w,x,y,z quaternions, <code>write()</code> creates the folder and writes text, <code>animationJson()</code> (:199) wraps recorded frames. <code>saveRun()</code> names each folder by date and time and adds <code>_2</code>, <code>_3</code> if two runs finish in the same second. A field missing from the scene JSON keeps its default from <code>Scene.hpp</code>/<code>Body.hpp</code>.</figcaption>
       </figure>
     </div>
 
@@ -623,7 +623,7 @@ td.what { min-width: 260px; }
 
     <!-- BLENDER -->
     <div class="view" id="view-blender" hidden>
-      <div class="view-head"><h3>Blender: scripts/blender_import.py</h3><p class="note">Runs inside a separate Blender process started by <code>runBlender()</code>. It does no physics; it turns the two JSON files into keyframed objects and renders them.</p></div>
+      <div class="view-head"><h3>Blender: scripts/blender_import.py</h3><p class="note">Runs inside a separate Blender process started by <code>launchBlender()</code>. It does no physics; it turns the two JSON files into keyframed objects and renders them.</p></div>
       <figure>
         <div class="scroll">
           <svg viewBox="0 0 1000 300" role="img" aria-label="blender_import.py resets Blender, builds one object per body from the scene JSON, keys every frame from animation.json, adds ground, light, camera and world, selects Cycles on the GPU and then either leaves the window open or renders PNG frames.">
@@ -646,21 +646,21 @@ td.what { min-width: 260px; }
               <text class="t" x="120" y="201" text-anchor="middle">&lt;run&gt;/animation.json</text>
               <text class="s" x="120" y="220" text-anchor="middle">fps, frames[]</text></g>
             <g class="n"><rect x="280" y="20" width="300" height="40" rx="6"/>
-              <text class="t" x="430" y="45" text-anchor="middle">empty Blender scene  :18</text></g>
+              <text class="t" x="430" y="45" text-anchor="middle">remove default objects  :26</text></g>
             <g class="n"><rect x="280" y="72" width="300" height="40" rx="6"/>
-              <text class="t" x="430" y="97" text-anchor="middle">sphere or box per body, color by kind  :29</text></g>
+              <text class="t" x="430" y="97" text-anchor="middle">sphere or box per body, color by kind  :54</text></g>
             <g class="n"><rect x="280" y="124" width="300" height="40" rx="6"/>
-              <text class="t" x="430" y="149" text-anchor="middle">keyframe every cached frame  :41</text></g>
+              <text class="t" x="430" y="149" text-anchor="middle">keyframe every cached frame  :67</text></g>
             <g class="n"><rect x="280" y="176" width="300" height="40" rx="6"/>
-              <text class="t" x="430" y="201" text-anchor="middle">ground, sun, camera, world  :50</text></g>
+              <text class="t" x="430" y="201" text-anchor="middle">ground, sun, camera, world  :77</text></g>
             <g class="n ext"><rect x="280" y="228" width="300" height="40" rx="6"/>
-              <text class="t" x="430" y="253" text-anchor="middle">Cycles on CUDA/OptiX, else EEVEE  :70</text></g>
+              <text class="t" x="430" y="253" text-anchor="middle">Cycles on CUDA/OptiX, else EEVEE  :102</text></g>
             <g class="n file"><rect x="640" y="92" width="320" height="56" rx="6"/>
               <text class="t" x="800" y="114" text-anchor="middle">Blender window (default)</text>
               <text class="s" x="800" y="134" text-anchor="middle">scrub, adjust, render by hand</text></g>
             <g class="n file"><rect x="640" y="190" width="320" height="56" rx="6"/>
               <text class="t" x="800" y="212" text-anchor="middle">--render: &lt;run&gt;/render/*.png</text>
-              <text class="s" x="800" y="232" text-anchor="middle">"Render in background" ticked  :88</text></g>
+              <text class="s" x="800" y="232" text-anchor="middle">"Render in background" ticked  :121</text></g>
           </svg>
         </div>
         <figcaption>Spheres are unit spheres scaled by the cached radius each frame, so shrinking fruit shows up in the render. CUDA is tried before OptiX because OptiX fails with error 7804 under this WSL driver.</figcaption>
@@ -725,7 +725,7 @@ td.what { min-width: 260px; }
     <div class="group">
       <h3>Start</h3>
       <div class="tablewrap"><table>
-        <tr><td>fft_app main()</td><td class="where">apps/fruit_fly_town.cpp:462</td><td class="what">Picks the scene path (argument or <code>scenes/contact_lab.json</code>), sets the WSL GPU variables, starts Polyscope, calls <code>load()</code> and hands <code>App::ui()</code> to Polyscope's frame loop.</td></tr>
+        <tr><td>fft_app main()</td><td class="where">apps/fruit_fly_town.cpp:561</td><td class="what">Picks the scene path (argument or <code>scenes/contact_lab.json</code>), sets the WSL GPU variables, starts Polyscope, calls <code>load()</code> and hands <code>App::ui()</code> to Polyscope's frame loop.</td></tr>
         <tr><td>fft_sim main()</td><td class="where">apps/simulate.cpp:5</td><td class="what">Loads the scene, calls <code>simulate()</code> with the optional module and saves a new run folder with <code>saveRun()</code>. No window; this is what the second VS Code debug configuration runs.</td></tr>
       </table></div>
     </div>
@@ -733,30 +733,30 @@ td.what { min-width: 260px; }
     <div class="group">
       <h3>Load and save the scene</h3>
       <div class="tablewrap"><table>
-        <tr><td>loadScene()</td><td class="where">src/io/SceneIO.cpp:164</td><td class="what">Opens the JSON file and passes it to <code>parseScene()</code>.</td></tr>
-        <tr><td>parseScene()</td><td class="where">src/io/SceneIO.cpp:145</td><td class="what">Reads <code>settings</code>, <code>physical_materials</code> and <code>bodies</code>. Any missing field keeps its default from <code>Scene.hpp</code> or <code>Body.hpp</code>.</td></tr>
+        <tr><td>loadScene()</td><td class="where">src/io/SceneIO.cpp:176</td><td class="what">Opens the JSON file and passes it to <code>parseScene()</code>.</td></tr>
+        <tr><td>parseScene()</td><td class="where">src/io/SceneIO.cpp:157</td><td class="what">Reads <code>settings</code>, <code>physical_materials</code> and <code>bodies</code>. Any missing field keeps its default from <code>Scene.hpp</code> or <code>Body.hpp</code>.</td></tr>
         <tr><td>Scene::validate()</td><td class="where">src/model/Scene.cpp:31</td><td class="what">Rejects bad timing, unknown materials, duplicate IDs and non-physical values with a readable error.</td></tr>
-        <tr><td>saveScene(), sceneToJson()</td><td class="where">src/io/SceneIO.cpp:170, :156</td><td class="what">Validate, then write every field back to the scene JSON.</td></tr>
+        <tr><td>saveScene(), sceneToJson()</td><td class="where">src/io/SceneIO.cpp:182, :168</td><td class="what">Validate, then write every field back to the scene JSON.</td></tr>
       </table></div>
     </div>
 
     <div class="group">
       <h3>Edit in fft_app</h3>
       <div class="tablewrap"><table>
-        <tr><td>App::ui()</td><td class="where">apps/fruit_fly_town.cpp:426</td><td class="what">Draws the panel every frame: Save, Reload, the three edit sections and the renderer. Any edit calls <code>resetPlayback()</code>.</td></tr>
-        <tr><td>settingsUi()</td><td class="where">apps/fruit_fly_town.cpp:226</td><td class="what">Frames, FPS, timestep, gravity, ground height, fly and bite parameters.</td></tr>
-        <tr><td>bodiesUi()</td><td class="where">apps/fruit_fly_town.cpp:290</td><td class="what">Add, edit and delete bodies, including their material.</td></tr>
-        <tr><td>materialsUi()</td><td class="where">apps/fruit_fly_town.cpp:348</td><td class="what">Add, edit and delete solid, fluid and deformable materials.</td></tr>
-        <tr><td>resetPlayback(), rebuild()</td><td class="where">apps/fruit_fly_town.cpp:176, :52</td><td class="what">Throws away the running simulation and re-registers every body with Polyscope (boxes as meshes, spheres as points).</td></tr>
+        <tr><td>App::ui()</td><td class="where">apps/fruit_fly_town.cpp:524</td><td class="what">Draws the panel every frame: Save scene, Reload, the three edit sections, the renderer and the runs. Any edit calls <code>resetPlayback()</code>.</td></tr>
+        <tr><td>settingsUi()</td><td class="where">apps/fruit_fly_town.cpp:309</td><td class="what">Frames, FPS, timestep, gravity, ground height, fly and bite parameters.</td></tr>
+        <tr><td>bodiesUi()</td><td class="where">apps/fruit_fly_town.cpp:373</td><td class="what">Add, edit and delete bodies, including their material.</td></tr>
+        <tr><td>materialsUi()</td><td class="where">apps/fruit_fly_town.cpp:431</td><td class="what">Add, edit and delete solid, fluid and deformable materials.</td></tr>
+        <tr><td>resetPlayback(), rebuild()</td><td class="where">apps/fruit_fly_town.cpp:186, :53</td><td class="what">Throws away the running simulation and re-registers every body with Polyscope (boxes as meshes, spheres as points).</td></tr>
       </table></div>
     </div>
 
     <div class="group">
       <h3>Polyscope (debug) path</h3>
       <div class="tablewrap"><table>
-        <tr><td>renderUi()</td><td class="where">apps/fruit_fly_town.cpp:383</td><td class="what">Renderer choice, Module picker, Play / Step / Reset. Creates the <code>Simulation</code> on first Play or Step.</td></tr>
-        <tr><td>stepPlayback()</td><td class="where">apps/fruit_fly_town.cpp:189</td><td class="what">Advances one output frame per drawn frame while playing and records it. At the last frame the recording is saved as a new run.</td></tr>
-        <tr><td>update()</td><td class="where">apps/fruit_fly_town.cpp:67</td><td class="what">Moves the Polyscope meshes and points to the new poses and radii.</td></tr>
+        <tr><td>renderUi(), polyscopeControls()</td><td class="where">apps/fruit_fly_town.cpp:485, :466</td><td class="what">Renderer choice, Module picker, Play / Step / Reset or the Blender button. Shows a warning when playback is slower than real time.</td></tr>
+        <tr><td>playRealTime(), stepPlayback()</td><td class="where">apps/fruit_fly_town.cpp:220, :208</td><td class="what">Shows as many frames as wall-clock time allows (scene FPS, at most 4 per screen redraw). Each frame is simulated, recorded for <b>Save run</b> and drawn. If the computer cannot keep up, playback continues in slow motion; no frame is skipped. Auto-saves at the last frame if enabled.</td></tr>
+        <tr><td>update()</td><td class="where">apps/fruit_fly_town.cpp:68</td><td class="what">Moves the Polyscope meshes and points to the new poses and radii.</td></tr>
       </table></div>
     </div>
 
@@ -776,10 +776,12 @@ td.what { min-width: 260px; }
     <div class="group">
       <h3>Blender (RTX) path</h3>
       <div class="tablewrap"><table>
-        <tr><td>runBlender()</td><td class="where">apps/fruit_fly_town.cpp:410</td><td class="what">Simulates, saves a new run folder, then starts Blender on that run with <code>std::system()</code>. Blender output goes to the run's <code>blender.log</code>. The scene file is not touched.</td></tr>
-        <tr><td>simulate()</td><td class="where">src/io/SceneIO.cpp:191</td><td class="what">Runs the whole animation: frame 1 is the start state, then one <code>advance(1/fps)</code> and one <code>snapshot()</code> (:176) per frame.</td></tr>
-        <tr><td>saveRun()</td><td class="where">src/io/SceneIO.cpp:201</td><td class="what">Creates <code>runs/&lt;date_time&gt;/</code> and writes <code>scene.json</code> (the input) and <code>animation.json</code> (the outcome). Never overwrites an earlier run.</td></tr>
-        <tr><td>blender_import.py</td><td class="where">scripts/blender_import.py:18–90</td><td class="what">Empties Blender, builds a sphere or box per body, keys every cached frame, adds ground, sun and camera, picks Cycles on CUDA and, in background mode, renders PNGs.</td></tr>
+        <tr><td>simulateInBlender()</td><td class="where">apps/fruit_fly_town.cpp:270</td><td class="what">Simulates the whole scene, writes it to <code>runs/latest/</code> (or a new saved run with auto-save) and starts Blender on it. The scene file is not touched.</td></tr>
+        <tr><td>launchBlender()</td><td class="where">apps/fruit_fly_town.cpp:257</td><td class="what">Starts Blender in the background on a run folder with <code>std::system()</code>; output goes to the run's <code>blender.log</code>.</td></tr>
+        <tr><td>runsUi(), saveCurrentRun(), savedRuns()</td><td class="where">apps/fruit_fly_town.cpp:495, :235, :243</td><td class="what">Auto-save checkbox, <b>Save run</b>, the list of saved runs (complete folders only, newest first) and <b>Open run in Blender</b>.</td></tr>
+        <tr><td>simulate()</td><td class="where">src/io/SceneIO.cpp:203</td><td class="what">Runs the whole animation: frame 1 is the start state, then one <code>advance(1/fps)</code> and one <code>snapshot()</code> (:188) per frame.</td></tr>
+        <tr><td>saveRun()</td><td class="where">src/io/SceneIO.cpp:218</td><td class="what">Creates <code>runs/&lt;date_time&gt;/</code> and writes <code>scene.json</code> (the input) and <code>animation.json</code> (the outcome). Never overwrites an earlier run.</td></tr>
+        <tr><td>blender_import.py</td><td class="where">scripts/blender_import.py:25–124</td><td class="what">Removes the default objects, builds a sphere or box per body through <code>bpy.data</code> (works with and without a window), keys every cached frame, adds ground, sun and camera, picks Cycles on CUDA and, in background mode, renders PNGs.</td></tr>
       </table></div>
     </div>
   </section>

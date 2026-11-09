@@ -12,7 +12,10 @@ nlohmann::json snapshot(const Scene&, int frame);  // one animation frame
 nlohmann::json animationJson(const Scene&, const std::string& module, nlohmann::json frames);
 nlohmann::json simulate(const Scene&, const std::string& module = "all");  // whole animation, frames 1..N
 
-// Saves one run into a new folder <runsDir>/<YYYY-MM-DD_HH-MM-SS>/ with the exact input
-// (scene.json) and its outcome (animation.json). Never overwrites an earlier run.
+// Writes a run into dir: the exact input (scene.json) and its outcome (animation.json).
+void writeRun(const Scene& initial, const nlohmann::json& animation, const std::string& dir);
+
+// Saves a run into a new folder <runsDir>/<YYYY-MM-DD_HH-MM-SS>/ and returns its path.
+// Never overwrites an earlier run.
 std::string saveRun(const Scene& initial, const nlohmann::json& animation, const std::string& runsDir);
 }

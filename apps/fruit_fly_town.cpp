@@ -5,6 +5,7 @@
 #include <polyscope/point_cloud.h>
 #include <polyscope/surface_mesh.h>
 #include <imgui.h>
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -152,18 +153,27 @@ struct App {
 
   // Polyscope playback
   std::optional<fft::Simulation> sim;  // created on the first Play or Step
-  nlohmann::json recorded;             // frames played so far, saved as a run at the last frame
   int frame = 1;
   bool playing = false;
+  double framesDue = 0;         // real-time pacing: output frames that should have been shown
+  bool behindRealTime = false;  // the simulation cannot keep up with the scene's fps
 
-  // Renderer choice
+  // The current run: the latest simulation outcome, kept until "Save run" (or auto-save).
+  fft::Scene runScene;
+  std::string runModule;
+  nlohmann::json runFrames = nlohmann::json::array();
+  bool runSaved = false;
+  bool autoSave = false;
+
+  // Renderer and Blender
   int renderer = 0;              // 0 = Polyscope, 1 = Blender
-  bool blenderBackground = false;
   std::string module = "all";    // debug: run one physics engine at a time
+  bool blenderBackground = false;
+  std::string selectedRun;       // folder name under runs/ chosen in the run list
 
   std::string status;            // last message shown at the bottom of the panel
 
-  // ----- scene and playback state
+  // ----- scene and playback
 
   void load() {
     scene = fft::loadScene(scenePath.string());
@@ -172,30 +182,103 @@ struct App {
     resetPlayback();
   }
 
-  // Forget the running simulation and redraw the start state.
+  // Forget the running simulation and redraw the start state. The last run stays savable.
   void resetPlayback() {
     sim.reset();
     playing = false;
     frame = 1;
+    framesDue = 0;
+    behindRealTime = false;
     rebuild(scene);
+  }
+
+  void startRun(nlohmann::json frames) {
+    runScene = scene;
+    runModule = module;
+    runFrames = std::move(frames);
+    runSaved = false;
   }
 
   void startSim() {
     sim.emplace(scene, module);
-    recorded = nlohmann::json::array({fft::snapshot(sim->world, 1)});
+    startRun(nlohmann::json::array({fft::snapshot(sim->world, 1)}));
   }
 
-  // Advance one output frame, draw it, and save the run once the last frame is reached.
+  // Advance one output frame, draw it, and auto-save at the last frame if enabled.
   void stepPlayback() {
     if (!sim) startSim();
     sim->advance(1.0 / scene.fps);
     ++frame;
-    recorded.push_back(fft::snapshot(sim->world, frame));
+    runFrames.push_back(fft::snapshot(sim->world, frame));
     update(sim->world);
-    if (frame == scene.frames) {
-      std::string dir = fft::saveRun(scene, fft::animationJson(scene, module, recorded), runs.string());
-      status = "Saved run to " + dir;
+    if (frame == scene.frames && autoSave) saveCurrentRun();
+  }
+
+  // Play at the scene's fps in wall-clock time. If simulating a frame takes longer than
+  // 1/fps, playback falls behind: every frame is still simulated and shown (slow motion),
+  // nothing is skipped and the physics result is the same.
+  void playRealTime() {
+    constexpr int maxFramesPerDraw = 4;  // keeps the window responsive when behind
+    framesDue += ImGui::GetIO().DeltaTime * scene.fps;
+    int shown = 0;
+    while (framesDue >= 1 && frame < scene.frames && shown < maxFramesPerDraw) {
+      stepPlayback();
+      framesDue -= 1;
+      ++shown;
     }
+    behindRealTime = framesDue >= 1 && frame < scene.frames;
+    if (behindRealTime) framesDue = 0;  // continue in slow motion instead of rushing to catch up
+  }
+
+  // ----- runs on disk
+
+  std::string saveCurrentRun() {
+    std::string dir = fft::saveRun(runScene, fft::animationJson(runScene, runModule, runFrames), runs.string());
+    runSaved = true;
+    status = "Saved run to " + dir;
+    return dir;
+  }
+
+  // Run folders under runs/ that have both files, newest first.
+  std::vector<std::string> savedRuns() const {
+    std::vector<std::string> names;
+    if (!fs::exists(runs)) return names;
+    for (const auto& entry : fs::directory_iterator(runs)) {
+      fs::path dir = entry.path();
+      bool complete = fs::exists(dir / "scene.json") && fs::file_size(dir / "scene.json") > 0 &&
+                      fs::exists(dir / "animation.json") && fs::file_size(dir / "animation.json") > 0;
+      if (entry.is_directory() && complete) names.push_back(dir.filename().string());
+    }
+    std::sort(names.rbegin(), names.rend());
+    return names;
+  }
+
+  // Start Blender on a run folder, in the background so the editor stays usable.
+  void launchBlender(const fs::path& dir) {
+    std::string cmd = "WAYLAND_DISPLAY= " + quote(blenderBinary());  // X11: Wayland crashes under WSLg
+    cmd += blenderBackground ? " --background" : " --gpu-backend opengl";
+    cmd += " --factory-startup --python-exit-code 1 --python " + quote(root / "scripts" / "blender_import.py");
+    cmd += " -- " + quote(dir / "scene.json") + " " + quote(dir / "animation.json");
+    if (blenderBackground) cmd += " --render " + quote(dir / "render");
+    cmd += " > " + quote(dir / "blender.log") + " 2>&1 &";
+    if (std::system(cmd.c_str()) != 0) throw std::runtime_error("Could not start Blender");
+    status += blenderBackground ? "\nRendering frames into " + (dir / "render").string() : "\nBlender started";
+  }
+
+  // Simulate the whole scene and open it in Blender. Without auto-save the files go to
+  // runs/latest/, which the next Blender simulation overwrites; "Save run" keeps them.
+  void simulateInBlender() {
+    startRun(fft::simulate(scene, module)["frames"]);
+    fs::path dir;
+    if (autoSave) {
+      dir = saveCurrentRun();
+    } else {
+      dir = runs / "latest";
+      fs::remove_all(dir);
+      fft::writeRun(runScene, fft::animationJson(runScene, runModule, runFrames), dir.string());
+      status = "Simulated into runs/latest (not saved)";
+    }
+    launchBlender(dir);
   }
 
   void addBody(const std::string& kind, const std::string& shape) {
@@ -380,18 +463,7 @@ struct App {
     }
   }
 
-  void renderUi() {
-    ImGui::RadioButton("Polyscope (debug)", &renderer, 0);
-    ImGui::SameLine();
-    ImGui::RadioButton("Blender (RTX)", &renderer, 1);
-    if (combo("Module", module, {"all", "rigid", "fly", "fruit", "fluid", "deformable"})) resetPlayback();
-
-    if (renderer == 1) {
-      ImGui::Checkbox("Render in background (no Blender window)", &blenderBackground);
-      if (ImGui::Button("Simulate and open in Blender")) runBlender();
-      return;
-    }
-
+  void polyscopeControls() {
     if (ImGui::Button(playing ? "Pause" : "Play")) {
       if (!sim) startSim();
       playing = !playing;
@@ -401,25 +473,51 @@ struct App {
     ImGui::SameLine();
     if (ImGui::Button("Reset")) resetPlayback();
 
-    if ((playing || step) && frame < scene.frames) stepPlayback();
+    if (step && frame < scene.frames) stepPlayback();
+    if (playing) playRealTime();
     if (frame >= scene.frames) playing = false;
-    ImGui::Text("Frame %d / %d (saved as a run at the last frame)", frame, scene.frames);
+
+    ImGui::Text("Frame %d / %d  (%.1f s of %.1f s)", frame, scene.frames, (frame - 1.0) / scene.fps,
+                (scene.frames - 1.0) / scene.fps);
+    if (playing && behindRealTime) ImGui::TextColored({1, .6f, .2f, 1}, "Slower than real time: playing in slow motion");
   }
 
-  // Simulates into a new run folder and opens it in Blender. The scene file is not touched.
-  void runBlender() {
-    fs::path dir = fft::saveRun(scene, fft::simulate(scene, module), runs.string());
+  void renderUi() {
+    ImGui::RadioButton("Polyscope (debug)", &renderer, 0);
+    ImGui::SameLine();
+    ImGui::RadioButton("Blender (RTX)", &renderer, 1);
+    if (combo("Module", module, {"all", "rigid", "fly", "fruit", "fluid", "deformable"})) resetPlayback();
 
-    std::string cmd = "WAYLAND_DISPLAY= " + quote(blenderBinary());  // X11: Wayland crashes under WSLg
-    cmd += blenderBackground ? " --background" : " --gpu-backend opengl";
-    cmd += " --python-exit-code 1 --python " + quote(root / "scripts" / "blender_import.py");
-    cmd += " -- " + quote(dir / "scene.json") + " " + quote(dir / "animation.json");
-    if (blenderBackground) cmd += " --render " + quote(dir / "render");
-    cmd += " > " + quote(dir / "blender.log") + " 2>&1 &";  // run in the background
-    if (std::system(cmd.c_str()) != 0) throw std::runtime_error("Could not start Blender");
+    if (renderer == 0) polyscopeControls();
+    else if (ImGui::Button("Simulate and open in Blender")) simulateInBlender();
+  }
 
-    status = "Saved run to " + dir.string();
-    status += blenderBackground ? "; rendering frames into render/" : "; Blender started";
+  void runsUi() {
+    ImGui::Checkbox("Auto-save runs", &autoSave);
+    ImGui::SameLine();
+    ImGui::TextDisabled("(otherwise only Save run saves)");
+
+    bool haveRun = runFrames.size() > 1;
+    ImGui::BeginDisabled(!haveRun || runSaved);
+    std::string saveLabel = runSaved ? "Run saved" : "Save run (" + std::to_string(runFrames.size()) + " frames)";
+    if (ImGui::Button(saveLabel.c_str())) saveCurrentRun();
+    ImGui::EndDisabled();
+
+    // Pick any saved run (or runs/latest) and open it in Blender without simulating again.
+    if (ImGui::BeginCombo("Run", selectedRun.empty() ? "(choose a saved run)" : selectedRun.c_str())) {
+      for (const auto& name : savedRuns()) {
+        std::string label = name == "latest" ? "latest (not saved)" : name;
+        if (ImGui::Selectable(label.c_str(), name == selectedRun)) selectedRun = name;
+      }
+      ImGui::EndCombo();
+    }
+    ImGui::BeginDisabled(selectedRun.empty());
+    if (ImGui::Button("Open run in Blender")) {
+      status = "Opening " + selectedRun;
+      launchBlender(runs / selectedRun);
+    }
+    ImGui::EndDisabled();
+    ImGui::Checkbox("Blender: render PNG frames in the background (no window)", &blenderBackground);
   }
 
   // Called by Polyscope once per drawn frame.
@@ -427,9 +525,9 @@ struct App {
     ImGui::PushItemWidth(220);
     ImGui::TextWrapped("Scene: %s", scenePath.c_str());
     try {
-      if (ImGui::Button("Save")) {
+      if (ImGui::Button("Save scene")) {
         fft::saveScene(scene, scenePath.string());
-        status = "Saved";
+        status = "Saved scene";
       }
       ImGui::SameLine();
       if (ImGui::Button("Reload")) {
@@ -446,9 +544,10 @@ struct App {
         status.clear();
       }
 
-      ImGui::Separator();
-      ImGui::TextUnformatted("Renderer");
+      ImGui::SeparatorText("Renderer");
       renderUi();
+      ImGui::SeparatorText("Runs");
+      runsUi();
     } catch (const std::exception& e) {
       status = e.what();
       playing = false;
