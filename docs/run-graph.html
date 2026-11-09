@@ -1,0 +1,803 @@
+<title>Fruit Fly Town Run Graph</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one reading column; module map on top, one submodule view at a time below, reference tables last. */
+:root {
+  --bg: #f6f7f4;
+  --card: #ffffff;
+  --fg: #1c2420;
+  --muted: #5d6a63;
+  --line: #b9c3bc;
+  --accent: #b5431c;      /* fruit red: the shared simulation core */
+  --accent-soft: #fbece5;
+  --ext: #2f6f8f;         /* outside libraries and programs */
+  --sans: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #131815; --card: #1b221e; --fg: #e3e9e5; --muted: #9aa8a0; --line: #3a4640;
+    --accent: #f0875a; --accent-soft: #2c1d16; --ext: #7fbad6; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #131815; --card: #1b221e; --fg: #e3e9e5; --muted: #9aa8a0; --line: #3a4640;
+  --accent: #f0875a; --accent-soft: #2c1d16; --ext: #7fbad6; color-scheme: dark;
+}
+body {
+  background: var(--bg); color: var(--fg); font: 15px/1.6 var(--sans);
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 64px;
+}
+main { max-width: 1040px; margin: 0 auto; display: grid; gap: 44px; }
+header { display: grid; gap: 8px; max-width: 72ch; }
+h1 { font-size: 30px; line-height: 1.2; font-weight: 600; margin: 0; text-wrap: balance; }
+h2 { font-size: 20px; font-weight: 600; margin: 0; text-wrap: balance; }
+h3 { font-size: 13px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 0; }
+p { margin: 0; }
+.lede, .note { color: var(--muted); }
+.note { font-size: 14px; max-width: 75ch; }
+code, .path { font-family: var(--mono); font-size: 13px; }
+section { display: grid; gap: 14px; min-width: 0; }
+figure { margin: 0; display: grid; gap: 10px; min-width: 0; }
+.scroll { overflow-x: auto; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+svg { display: block; width: 100%; height: auto; min-width: 780px; color: var(--fg); }
+figcaption { color: var(--muted); font-size: 14px; max-width: 78ch; }
+.legend { display: flex; flex-wrap: wrap; gap: 18px; font-size: 13px; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 8px; }
+.sw { width: 22px; height: 12px; border-radius: 3px; border: 1.5px solid var(--line); background: var(--card); }
+.sw.core { border-color: var(--accent); background: var(--accent-soft); border-width: 2px; }
+.sw.ext { border-color: var(--ext); }
+.sw.file { border-style: dashed; background: transparent; }
+
+/* tabs */
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+.tabs a {
+  font: 500 14px var(--sans); color: var(--fg); text-decoration: none;
+  padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--card);
+}
+.tabs a:hover { border-color: var(--accent); }
+.tabs a[aria-current="true"] { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+.tabs a:focus-visible, .map a:focus-visible rect { outline: 2px solid var(--accent); outline-offset: 2px; }
+.view { display: grid; gap: 18px; }
+.view-head { display: grid; gap: 4px; max-width: 78ch; }
+
+/* SVG parts (styled from here so both themes work) */
+.n rect { fill: var(--card); stroke: var(--line); stroke-width: 1.3; }
+.n.core rect { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+.n.ext rect { stroke: var(--ext); stroke-width: 1.6; }
+.n.file rect { fill: var(--bg); stroke-dasharray: 5 4; }
+.n.group > rect { fill: none; stroke: var(--line); stroke-dasharray: 2 4; }
+.map a { cursor: pointer; }
+.map a:hover rect { stroke: var(--accent); stroke-width: 2.4; }
+.t { font: 600 13px var(--sans); fill: var(--fg); }
+.s { font: 11.5px var(--mono); fill: var(--muted); }
+.e { fill: none; stroke: var(--muted); stroke-width: 1.4; }
+.e.dash { stroke-dasharray: 5 4; }
+.e.hot { stroke: var(--accent); stroke-width: 1.8; }
+.l { font: 500 11.5px var(--sans); fill: var(--muted); paint-order: stroke; stroke: var(--card); stroke-width: 5px; stroke-linejoin: round; }
+.ah { fill: var(--muted); }
+.ah.hot { fill: var(--accent); }
+
+/* Reference tables */
+.ref { display: grid; gap: 22px; }
+.group { display: grid; gap: 8px; min-width: 0; }
+.tablewrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+td { text-align: left; vertical-align: top; padding: 9px 14px; border-top: 1px solid var(--line); }
+tr:first-child td { border-top: 0; }
+td:first-child { white-space: nowrap; font-family: var(--mono); font-size: 13px; font-weight: 500; }
+td.where { white-space: nowrap; font-family: var(--mono); font-size: 12.5px; color: var(--muted); }
+td.what { min-width: 260px; }
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+</style>
+
+<main>
+  <header>
+    <h1>Fruit Fly Town run graph</h1>
+    <p class="lede">Every part of the code a simulation needs, how the parts connect, and what happens during a run. Click a box in the module map to open that submodule. Paths are relative to <span class="path">~/eth/fruit-fly-town</span>.</p>
+  </header>
+
+  <!-- ============ MODULE MAP ============ -->
+  <section>
+    <h2>Module map</h2>
+    <div class="legend" aria-hidden="true">
+      <span><i class="sw"></i>project code</span>
+      <span><i class="sw core"></i>simulation core</span>
+      <span><i class="sw ext"></i>outside library or program</span>
+      <span><i class="sw file"></i>file on disk</span>
+    </div>
+    <figure>
+      <div class="scroll">
+        <svg class="map" viewBox="0 0 1000 560" role="img" aria-label="Module map: fft_app and fft_sim call SceneIO; fft_app also steps Simulation directly, draws with Polyscope and starts Blender. SceneIO reads and writes the JSON files and runs Simulation. Simulation steps FlyController, the solvers and FruitInteraction, which all read and write the Scene. Scene holds Bodies built on Eigen and Materials.">
+          <defs>
+            <marker id="m0" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0L10 5L0 10z"/></marker>
+            <marker id="m0h" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah hot" d="M0 0L10 5L0 10z"/></marker>
+          </defs>
+          <!-- edges -->
+          <path class="e dash" d="M370 40 V20 H860 V38" marker-end="url(#m0)"/>
+          <path class="e" d="M330 96 V120 H130 V148" marker-end="url(#m0)"/>
+          <path class="e" d="M400 96 V120 H580 V148" marker-end="url(#m0)"/>
+          <path class="e hot" d="M370 96 V258" marker-end="url(#m0h)"/>
+          <path class="e" d="M640 96 V148" marker-end="url(#m0)"/>
+          <path class="e" d="M860 96 V148" marker-end="url(#m0)"/>
+          <path class="e" d="M710 178 H758" marker-end="url(#m0)"/>
+          <path class="e hot" d="M590 206 V232 H420 V258" marker-end="url(#m0h)"/>
+          <path class="e" d="M680 206 V232 H860 V258" marker-end="url(#m0)"/>
+          <path class="e hot" d="M330 316 V342 H130 V368" marker-end="url(#m0h)"/>
+          <path class="e hot" d="M370 316 V368" marker-end="url(#m0h)"/>
+          <path class="e hot" d="M410 316 V342 H610 V368" marker-end="url(#m0h)"/>
+          <path class="e" d="M130 426 V454 H330 V478" marker-end="url(#m0)"/>
+          <path class="e" d="M370 426 V478" marker-end="url(#m0)"/>
+          <path class="e" d="M610 426 V454 H410 V478" marker-end="url(#m0)"/>
+          <path class="e" d="M480 508 H508" marker-end="url(#m0)"/>
+          <path class="e" d="M260 508 H232" marker-end="url(#m0)"/>
+          <!-- labels -->
+          <text class="l" x="615" y="16" text-anchor="middle">starts with std::system()</text>
+          <text class="l" x="230" y="116" text-anchor="middle">draws with</text>
+          <text class="l" x="490" y="116" text-anchor="middle">load / save / simulate</text>
+          <text class="l" x="378" y="210">steps live</text>
+          <text class="l" x="868" y="126">reads</text>
+          <text class="l" x="734" y="170" text-anchor="middle">r/w</text>
+          <text class="l" x="505" y="228" text-anchor="middle">runs</text>
+          <text class="l" x="770" y="228" text-anchor="middle">parse / dump</text>
+          <text class="l" x="370" y="338" text-anchor="middle">step(scene, dt) each substep</text>
+          <text class="l" x="370" y="458" text-anchor="middle">read and write bodies</text>
+
+          <!-- nodes -->
+          <a href="#apps" aria-label="Open the app submodule"><g class="n"><rect x="255" y="40" width="230" height="56" rx="6"/>
+            <text class="t" x="370" y="62" text-anchor="middle">fft_app (editor)</text>
+            <text class="s" x="370" y="82" text-anchor="middle">apps/fruit_fly_town.cpp</text></g></a>
+          <a href="#apps" aria-label="Open the app submodule"><g class="n"><rect x="540" y="40" width="200" height="56" rx="6"/>
+            <text class="t" x="640" y="62" text-anchor="middle">fft_sim (no window)</text>
+            <text class="s" x="640" y="82" text-anchor="middle">apps/simulate.cpp</text></g></a>
+          <a href="#blender" aria-label="Open the Blender submodule"><g class="n ext"><rect x="760" y="40" width="200" height="56" rx="6"/>
+            <text class="t" x="860" y="62" text-anchor="middle">Blender 5.2 process</text>
+            <text class="s" x="860" y="82" text-anchor="middle">blender_import.py</text></g></a>
+          <a href="#apps" aria-label="Open the app submodule"><g class="n ext"><rect x="25" y="150" width="210" height="56" rx="6"/>
+            <text class="t" x="130" y="172" text-anchor="middle">Polyscope · ImGui · GLFW</text>
+            <text class="s" x="130" y="192" text-anchor="middle">third_party/polyscope</text></g></a>
+          <a href="#io" aria-label="Open the scene I/O submodule"><g class="n"><rect x="510" y="150" width="200" height="56" rx="6"/>
+            <text class="t" x="610" y="172" text-anchor="middle">SceneIO</text>
+            <text class="s" x="610" y="192" text-anchor="middle">src/io/</text></g></a>
+          <a href="#io" aria-label="Open the scene I/O submodule"><g class="n file"><rect x="760" y="150" width="200" height="56" rx="6"/>
+            <text class="t" x="860" y="172" text-anchor="middle">scene + animation JSON</text>
+            <text class="s" x="860" y="192" text-anchor="middle">scenes/ · runs/</text></g></a>
+          <a href="#physics" aria-label="Open the physics submodule"><g class="n core"><rect x="260" y="260" width="220" height="56" rx="6"/>
+            <text class="t" x="370" y="282" text-anchor="middle">Simulation</text>
+            <text class="s" x="370" y="302" text-anchor="middle">src/model/Simulation.cpp</text></g></a>
+          <a href="#io" aria-label="Open the scene I/O submodule"><g class="n ext"><rect x="760" y="260" width="200" height="56" rx="6"/>
+            <text class="t" x="860" y="282" text-anchor="middle">nlohmann/json</text>
+            <text class="s" x="860" y="302" text-anchor="middle">system package</text></g></a>
+          <a href="#physics" aria-label="Open the physics submodule"><g class="n core"><rect x="30" y="370" width="200" height="56" rx="6"/>
+            <text class="t" x="130" y="392" text-anchor="middle">FlyController</text>
+            <text class="s" x="130" y="412" text-anchor="middle">src/agents/</text></g></a>
+          <a href="#physics" aria-label="Open the physics submodule"><g class="n core"><rect x="260" y="370" width="220" height="56" rx="6"/>
+            <text class="t" x="370" y="392" text-anchor="middle">Rigid · Fluid · Deformable</text>
+            <text class="s" x="370" y="412" text-anchor="middle">src/solvers/</text></g></a>
+          <a href="#physics" aria-label="Open the physics submodule"><g class="n core"><rect x="505" y="370" width="210" height="56" rx="6"/>
+            <text class="t" x="610" y="392" text-anchor="middle">FruitInteraction</text>
+            <text class="s" x="610" y="412" text-anchor="middle">src/interactions/</text></g></a>
+          <a href="#model" aria-label="Open the model submodule"><g class="n"><rect x="260" y="480" width="220" height="56" rx="6"/>
+            <text class="t" x="370" y="502" text-anchor="middle">Scene · Body</text>
+            <text class="s" x="370" y="522" text-anchor="middle">src/model/</text></g></a>
+          <a href="#materials" aria-label="Open the materials submodule"><g class="n"><rect x="510" y="480" width="200" height="56" rx="6"/>
+            <text class="t" x="610" y="502" text-anchor="middle">Materials</text>
+            <text class="s" x="610" y="522" text-anchor="middle">src/materials/</text></g></a>
+          <a href="#model" aria-label="Open the model submodule"><g class="n ext"><rect x="30" y="480" width="200" height="56" rx="6"/>
+            <text class="t" x="130" y="502" text-anchor="middle">Eigen 3.4</text>
+            <text class="s" x="130" y="522" text-anchor="middle">vectors, quaternions</text></g></a>
+          <a href="#build" aria-label="Open the build submodule"><g class="n"><rect x="760" y="480" width="200" height="56" rx="6"/>
+            <text class="t" x="860" y="502" text-anchor="middle">Build and tests</text>
+            <text class="s" x="860" y="522" text-anchor="middle">CMake · tests/</text></g></a>
+        </svg>
+      </div>
+      <figcaption>Arrows point from the caller to what it uses. The red edges carry the physics: both the live Polyscope view and the Blender path end up in <code>Simulation</code>, which runs the engines on the shared <code>Scene</code>. Physics code never includes Polyscope, ImGui or Blender.</figcaption>
+    </figure>
+  </section>
+
+  <!-- ============ SUBMODULE VIEWS ============ -->
+  <section id="views">
+    <h2>Submodules</h2>
+    <nav class="tabs" aria-label="Submodule views">
+      <a href="#run">Run path</a>
+      <a href="#apps">App</a>
+      <a href="#io">Scene I/O</a>
+      <a href="#model">Model</a>
+      <a href="#physics">Physics engines</a>
+      <a href="#materials">Materials</a>
+      <a href="#blender">Blender</a>
+      <a href="#build">Build and tests</a>
+    </nav>
+
+    <!-- RUN PATH -->
+    <div class="view" id="view-run">
+      <div class="view-head"><h3>Run path</h3><p class="note">From starting an app to frames in Polyscope or Blender.</p></div>
+      <figure>
+        <div class="scroll">
+          <svg viewBox="0 0 1000 640" role="img" aria-label="Both apps load the scene JSON into a Scene struct. fft_app edits it and either plays it live in Polyscope or saves it, simulates it with simulateToFile and opens Blender on the resulting animation.json. fft_sim calls simulateToFile directly.">
+            <defs>
+              <marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0L10 5L0 10z"/></marker>
+              <marker id="a1h" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah hot" d="M0 0L10 5L0 10z"/></marker>
+            </defs>
+            <path class="e" d="M270 68 V90 H420 V110" marker-end="url(#a1)"/>
+            <path class="e" d="M730 68 V90 H580 V110" marker-end="url(#a1)"/>
+            <path class="e" d="M216 138 H328" marker-end="url(#a1)"/>
+            <path class="e" d="M500 164 V206" marker-end="url(#a1)"/>
+            <path class="e" d="M420 260 V286 H220 V310" marker-end="url(#a1)"/>
+            <path class="e hot" d="M580 260 V286 H780 V310" marker-end="url(#a1h)"/>
+            <path class="e dash" d="M80 312 V240 H116 V166" marker-end="url(#a1)"/>
+            <path class="e" d="M140 376 V438" marker-end="url(#a1)"/>
+            <path class="e" d="M360 376 V438" marker-end="url(#a1)"/>
+            <path class="e hot" d="M540 476 H700 V378" marker-end="url(#a1h)"/>
+            <path class="e" d="M810 376 V438" marker-end="url(#a1)"/>
+            <path class="e" d="M415 526 V564" marker-end="url(#a1)"/>
+            <path class="e" d="M810 492 V596 H622" marker-end="url(#a1)"/>
+            <path class="e" d="M290 596 H248" marker-end="url(#a1)"/>
+            <text class="l" x="300" y="86">path or default scene</text>
+            <text class="l" x="632" y="86">argv[1]</text>
+            <text class="l" x="272" y="132" text-anchor="middle">read</text>
+            <text class="l" x="510" y="190">returns Scene</text>
+            <text class="l" x="236" y="280">fft_app</text>
+            <text class="l" x="700" y="280">fft_sim</text>
+            <text class="l" x="124" y="214">Save → saveScene()</text>
+            <text class="l" x="148" y="412">Renderer: Polyscope</text>
+            <text class="l" x="368" y="412">Renderer: Blender</text>
+            <text class="l" x="600" y="470">calls</text>
+            <text class="l" x="818" y="412">writes</text>
+            <text class="l" x="423" y="550">std::system()</text>
+            <text class="l" x="818" y="550">reads</text>
+            <g class="n"><rect x="150" y="16" width="240" height="52" rx="6"/>
+              <text class="t" x="270" y="37" text-anchor="middle">fft_app</text>
+              <text class="s" x="270" y="56" text-anchor="middle">main() · fruit_fly_town.cpp</text></g>
+            <g class="n"><rect x="610" y="16" width="240" height="52" rx="6"/>
+              <text class="t" x="730" y="37" text-anchor="middle">fft_sim (no window)</text>
+              <text class="s" x="730" y="56" text-anchor="middle">main() · simulate.cpp</text></g>
+            <g class="n file"><rect x="16" y="112" width="200" height="52" rx="6"/>
+              <text class="t" x="116" y="133" text-anchor="middle">contact_lab.json</text>
+              <text class="s" x="116" y="152" text-anchor="middle">scenes/ · the scene</text></g>
+            <g class="n"><rect x="330" y="112" width="340" height="52" rx="6"/>
+              <text class="t" x="500" y="133" text-anchor="middle">loadScene → parseScene → validate</text>
+              <text class="s" x="500" y="152" text-anchor="middle">SceneIO.cpp · Scene.cpp</text></g>
+            <g class="n"><rect x="330" y="208" width="340" height="52" rx="6"/>
+              <text class="t" x="500" y="229" text-anchor="middle">Scene (in memory)</text>
+              <text class="s" x="500" y="248" text-anchor="middle">gaps filled from Scene.hpp defaults</text></g>
+            <g class="n"><rect x="40" y="312" width="360" height="64" rx="6"/>
+              <text class="t" x="220" y="337" text-anchor="middle">Editor: App::ui() every frame</text>
+              <text class="s" x="220" y="358" text-anchor="middle">Settings · Materials · Bodies edit Scene</text></g>
+            <g class="n core"><rect x="590" y="312" width="380" height="64" rx="6"/>
+              <text class="t" x="780" y="337" text-anchor="middle">simulateToFile(scene, out, module)</text>
+              <text class="s" x="780" y="358" text-anchor="middle">Simulation, advance(1/fps) per frame</text></g>
+            <g class="n core"><rect x="16" y="440" width="250" height="86" rx="6"/>
+              <text class="t" x="141" y="462" text-anchor="middle">Polyscope (debug)</text>
+              <text class="s" x="141" y="482" text-anchor="middle">Simulation(scene, module)</text>
+              <text class="s" x="141" y="500" text-anchor="middle">advance(1/fps) on Play/Step</text>
+              <text class="s" x="141" y="518" text-anchor="middle">update() moves meshes</text></g>
+            <g class="n"><rect x="290" y="440" width="250" height="86" rx="6"/>
+              <text class="t" x="415" y="462" text-anchor="middle">Blender (RTX)</text>
+              <text class="s" x="415" y="482" text-anchor="middle">runBlender()</text>
+              <text class="s" x="415" y="500" text-anchor="middle">saveScene(), then</text>
+              <text class="s" x="415" y="518" text-anchor="middle">simulateToFile()</text></g>
+            <g class="n file"><rect x="700" y="440" width="220" height="52" rx="6"/>
+              <text class="t" x="810" y="461" text-anchor="middle">runs/animation.json</text>
+              <text class="s" x="810" y="480" text-anchor="middle">per frame: id, pose, radius</text></g>
+            <g class="n ext"><rect x="290" y="566" width="330" height="60" rx="6"/>
+              <text class="t" x="455" y="589" text-anchor="middle">blender_import.py (Blender process)</text>
+              <text class="s" x="455" y="610" text-anchor="middle">objects + keyframes · Cycles on CUDA</text></g>
+            <g class="n file"><rect x="16" y="566" width="230" height="60" rx="6"/>
+              <text class="t" x="131" y="589" text-anchor="middle">Blender window</text>
+              <text class="s" x="131" y="610" text-anchor="middle">or runs/render/frame_*.png</text></g>
+          </svg>
+        </div>
+        <figcaption>Polyscope steps a <code>Simulation</code> live and never writes a file. Blender only ever sees the finished <code>animation.json</code>, so all physics stays in C++. The red path is the same code in both apps: <code>fft_sim</code> is the Blender path without the window.</figcaption>
+      </figure>
+    </div>
+
+    <!-- APP -->
+    <div class="view" id="view-apps" hidden>
+      <div class="view-head"><h3>App: fft_app and fft_sim</h3><p class="note"><code>apps/fruit_fly_town.cpp</code> is one <code>App</code> struct plus drawing helpers. Polyscope owns the frame loop and calls <code>App::ui()</code> once per drawn frame.</p></div>
+      <figure>
+        <div class="scroll">
+          <svg viewBox="0 0 1000 400" role="img" aria-label="fft_app main starts Polyscope and loads the scene. Every frame App::ui calls settingsUi, materialsUi, bodiesUi, renderUi and the Save and Reload buttons. Edits call resetPlayback and rebuild. renderUi either advances a Simulation and calls update, or calls runBlender.">
+            <defs><marker id="b1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0L10 5L0 10z"/></marker></defs>
+            <path class="e" d="M120 110 V158" marker-end="url(#b1)"/>
+            <path class="e" d="M220 75 H268" marker-end="url(#b1)"/>
+            <path class="e" d="M380 103 V148" marker-end="url(#b1)"/>
+            <path class="e" d="M480 178 H520 V65 H548" marker-end="url(#b1)"/>
+            <path class="e" d="M520 135 H548" marker-end="url(#b1)"/>
+            <path class="e" d="M520 178 V205 H548" marker-end="url(#b1)"/>
+            <path class="e" d="M520 205 V275 H548" marker-end="url(#b1)"/>
+            <path class="e" d="M520 275 V345 H548" marker-end="url(#b1)"/>
+            <path class="e" d="M750 65 H775 V138 H798" marker-end="url(#b1)"/>
+            <path class="e" d="M750 135 H775"/>
+            <path class="e" d="M750 205 H775 V138"/>
+            <path class="e" d="M750 275 H798" marker-end="url(#b1)"/>
+            <path class="e" d="M750 275 H775 V348 H798" marker-end="url(#b1)"/>
+            <text class="l" x="787" y="110" text-anchor="middle">any edit</text>
+            <text class="l" x="230" y="70">then</text>
+
+            <g class="n"><rect x="20" y="40" width="200" height="70" rx="6"/>
+              <text class="t" x="120" y="62" text-anchor="middle">main() :314</text>
+              <text class="s" x="120" y="82" text-anchor="middle">WSL GPU env, X11</text>
+              <text class="s" x="120" y="99" text-anchor="middle">polyscope::init()</text></g>
+            <g class="n"><rect x="20" y="160" width="200" height="56" rx="6"/>
+              <text class="t" x="120" y="182" text-anchor="middle">App::load() :126</text>
+              <text class="s" x="120" y="202" text-anchor="middle">loadScene(), Euler angles</text></g>
+            <g class="n ext"><rect x="270" y="47" width="220" height="56" rx="6"/>
+              <text class="t" x="380" y="69" text-anchor="middle">polyscope::show()</text>
+              <text class="s" x="380" y="89" text-anchor="middle">frame loop until closed</text></g>
+            <g class="n"><rect x="280" y="150" width="200" height="56" rx="6"/>
+              <text class="t" x="380" y="172" text-anchor="middle">App::ui() :291</text>
+              <text class="s" x="380" y="192" text-anchor="middle">every frame</text></g>
+            <g class="n"><rect x="550" y="40" width="200" height="50" rx="6"/>
+              <text class="t" x="650" y="60" text-anchor="middle">settingsUi() :149</text>
+              <text class="s" x="650" y="78" text-anchor="middle">time, gravity, fly, bite</text></g>
+            <g class="n"><rect x="550" y="110" width="200" height="50" rx="6"/>
+              <text class="t" x="650" y="130" text-anchor="middle">materialsUi() :208</text>
+              <text class="s" x="650" y="148" text-anchor="middle">add / edit / delete</text></g>
+            <g class="n"><rect x="550" y="180" width="200" height="50" rx="6"/>
+              <text class="t" x="650" y="200" text-anchor="middle">bodiesUi() :164</text>
+              <text class="s" x="650" y="218" text-anchor="middle">addBody(), edit, delete</text></g>
+            <g class="n"><rect x="550" y="250" width="200" height="50" rx="6"/>
+              <text class="t" x="650" y="270" text-anchor="middle">renderUi() :252</text>
+              <text class="s" x="650" y="288" text-anchor="middle">renderer, Module, Play</text></g>
+            <g class="n"><rect x="550" y="320" width="200" height="50" rx="6"/>
+              <text class="t" x="650" y="340" text-anchor="middle">Save / Reload :295</text>
+              <text class="s" x="650" y="358" text-anchor="middle">saveScene() / load()</text></g>
+            <g class="n"><rect x="800" y="110" width="180" height="56" rx="6"/>
+              <text class="t" x="890" y="132" text-anchor="middle">resetPlayback() :132</text>
+              <text class="s" x="890" y="152" text-anchor="middle">rebuild() meshes :43</text></g>
+            <g class="n core"><rect x="800" y="247" width="180" height="56" rx="6"/>
+              <text class="t" x="890" y="269" text-anchor="middle">sim-&gt;advance() :265</text>
+              <text class="s" x="890" y="289" text-anchor="middle">then update() :58</text></g>
+            <g class="n"><rect x="800" y="320" width="180" height="56" rx="6"/>
+              <text class="t" x="890" y="342" text-anchor="middle">runBlender() :278</text>
+              <text class="s" x="890" y="362" text-anchor="middle">save, simulate, start</text></g>
+            <g class="n"><rect x="20" y="300" width="200" height="76" rx="6"/>
+              <text class="t" x="120" y="322" text-anchor="middle">fft_sim main()</text>
+              <text class="s" x="120" y="342" text-anchor="middle">simulate.cpp:4</text>
+              <text class="s" x="120" y="360" text-anchor="middle">loadScene → simulateToFile</text></g>
+          </svg>
+        </div>
+        <figcaption>Numbers are line numbers in <code>apps/fruit_fly_town.cpp</code>. Helpers at the top of that file: <code>boxVertices()</code>/<code>boxFaces()</code> turn a box body into 8 vertices and 12 triangles, <code>color()</code> picks a color per kind, <code>toEuler()</code>/<code>fromEuler()</code> convert rotations for the editor, <code>blenderBinary()</code> finds Blender. <code>fft_sim</code> has no UI: it loads, simulates and writes one file.</figcaption>
+      </figure>
+    </div>
+
+    <!-- SCENE I/O -->
+    <div class="view" id="view-io" hidden>
+      <div class="view-head"><h3>Scene I/O: src/io/SceneIO.cpp</h3><p class="note">The only code that touches files. It converts between JSON (via nlohmann/json) and the in-memory <code>Scene</code>, and runs a whole animation for file output.</p></div>
+      <figure>
+        <div class="scroll">
+          <svg viewBox="0 0 1000 360" role="img" aria-label="loadScene reads the scene JSON and calls parseScene, which builds a Scene and validates it. saveScene calls sceneToJson and writes the scene JSON. simulateToFile runs a Simulation, calls snapshot every frame and writes animation.json.">
+            <defs><marker id="c1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0L10 5L0 10z"/></marker>
+            <marker id="c1h" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah hot" d="M0 0L10 5L0 10z"/></marker></defs>
+            <path class="e" d="M210 68 H268" marker-end="url(#c1)"/>
+            <path class="e" d="M460 68 H518" marker-end="url(#c1)"/>
+            <path class="e" d="M720 56 H778" marker-end="url(#c1)"/>
+            <path class="e" d="M720 82 H748 V188 H778" marker-end="url(#c1)"/>
+            <path class="e" d="M460 188 H518" marker-end="url(#c1)"/>
+            <path class="e dash" d="M270 188 H115 V98" marker-end="url(#c1)"/>
+            <path class="e hot" d="M460 308 H518" marker-end="url(#c1h)"/>
+            <path class="e" d="M720 308 H778" marker-end="url(#c1)"/>
+            <path class="e dash" d="M270 308 H212" marker-end="url(#c1)"/>
+            <text class="l" x="239" y="62" text-anchor="middle">reads</text>
+            <text class="l" x="190" y="182" text-anchor="middle">writes</text>
+            <text class="l" x="241" y="302" text-anchor="middle">writes</text>
+            <text class="l" x="762" y="142">returns</text>
+
+            <g class="n file"><rect x="20" y="40" width="190" height="56" rx="6"/>
+              <text class="t" x="115" y="62" text-anchor="middle">scene JSON</text>
+              <text class="s" x="115" y="82" text-anchor="middle">scenes/contact_lab.json</text></g>
+            <g class="n file"><rect x="20" y="280" width="190" height="56" rx="6"/>
+              <text class="t" x="115" y="302" text-anchor="middle">runs/animation.json</text>
+              <text class="s" x="115" y="322" text-anchor="middle">fps, module, frames[]</text></g>
+            <g class="n"><rect x="270" y="40" width="190" height="56" rx="6"/>
+              <text class="t" x="365" y="62" text-anchor="middle">loadScene() :111</text>
+              <text class="s" x="365" y="82" text-anchor="middle">open + json::parse</text></g>
+            <g class="n"><rect x="520" y="40" width="200" height="56" rx="6"/>
+              <text class="t" x="620" y="62" text-anchor="middle">parseScene() :23</text>
+              <text class="s" x="620" y="82" text-anchor="middle">settings, materials, bodies</text></g>
+            <g class="n"><rect x="780" y="30" width="200" height="56" rx="6"/>
+              <text class="t" x="880" y="52" text-anchor="middle">Scene::validate()</text>
+              <text class="s" x="880" y="72" text-anchor="middle">src/model/Scene.cpp:10</text></g>
+            <g class="n"><rect x="780" y="160" width="200" height="56" rx="6"/>
+              <text class="t" x="880" y="182" text-anchor="middle">Scene</text>
+              <text class="s" x="880" y="202" text-anchor="middle">see Model</text></g>
+            <g class="n"><rect x="270" y="160" width="190" height="56" rx="6"/>
+              <text class="t" x="365" y="182" text-anchor="middle">saveScene() :117</text>
+              <text class="s" x="365" y="202" text-anchor="middle">validate(), then write</text></g>
+            <g class="n"><rect x="520" y="160" width="200" height="56" rx="6"/>
+              <text class="t" x="620" y="182" text-anchor="middle">sceneToJson() :84</text>
+              <text class="s" x="620" y="202" text-anchor="middle">every field, 2-space JSON</text></g>
+            <g class="n core"><rect x="270" y="280" width="190" height="56" rx="6"/>
+              <text class="t" x="365" y="302" text-anchor="middle">simulateToFile() :129</text>
+              <text class="s" x="365" y="322" text-anchor="middle">frames 1..N</text></g>
+            <g class="n core"><rect x="520" y="280" width="200" height="56" rx="6"/>
+              <text class="t" x="620" y="302" text-anchor="middle">Simulation</text>
+              <text class="s" x="620" y="322" text-anchor="middle">advance(1/fps) per frame</text></g>
+            <g class="n"><rect x="780" y="280" width="200" height="56" rx="6"/>
+              <text class="t" x="880" y="302" text-anchor="middle">snapshot() :122</text>
+              <text class="s" x="880" y="322" text-anchor="middle">id, pose, radius, mass</text></g>
+          </svg>
+        </div>
+        <figcaption>Small helpers in the same file: <code>vec()</code> reads a 3-number array, <code>arr()</code>/<code>quat()</code> write vectors and w,x,y,z quaternions, <code>write()</code> creates the folder and writes text. A field missing from the scene JSON keeps its default from <code>Scene.hpp</code>/<code>Body.hpp</code>.</figcaption>
+      </figure>
+    </div>
+
+    <!-- MODEL -->
+    <div class="view" id="view-model" hidden>
+      <div class="view-head"><h3>Model: src/model/</h3><p class="note">The data every engine works on. <code>Simulation</code> owns a copy of the <code>Scene</code>; the engines change its bodies in place.</p></div>
+      <figure>
+        <div class="scroll">
+          <svg viewBox="0 0 1000 370" role="img" aria-label="Simulation owns a Scene. Scene holds a vector of Bodies and a map of named Materials. Body uses Eigen types and names its material by key.">
+            <defs><marker id="d1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0L10 5L0 10z"/></marker></defs>
+            <path class="e" d="M370 100 H302" marker-end="url(#d1)"/>
+            <path class="e" d="M500 220 V268" marker-end="url(#d1)"/>
+            <path class="e" d="M700 95 H632" marker-end="url(#d1)"/>
+            <path class="e" d="M170 190 V268" marker-end="url(#d1)"/>
+            <path class="e dash" d="M300 165 H335 V305 H368" marker-end="url(#d1)"/>
+            <text class="l" x="336" y="92" text-anchor="middle">bodies</text>
+            <text class="l" x="508" y="248">materials</text>
+            <text class="l" x="666" y="87" text-anchor="middle">world</text>
+            <text class="l" x="178" y="232">uses</text>
+            <text class="l" x="343" y="250">material name</text>
+
+            <g class="n"><rect x="40" y="40" width="260" height="150" rx="6"/>
+              <text class="t" x="56" y="64">Body  (Body.hpp / .cpp)</text>
+              <text class="s" x="56" y="90">id, kind, shape, material</text>
+              <text class="s" x="56" y="108">position, rotation</text>
+              <text class="s" x="56" y="126">velocity, angular_velocity</text>
+              <text class="s" x="56" y="144">size, radius, mass, fixed</text>
+              <text class="s" x="56" y="162">friction, restitution</text>
+              <text class="s" x="56" y="180">inverseMass(), inverseInertia()</text></g>
+            <g class="n"><rect x="370" y="40" width="260" height="180" rx="6"/>
+              <text class="t" x="386" y="64">Scene  (Scene.hpp / .cpp)</text>
+              <text class="s" x="386" y="90">fps, frames, timestep</text>
+              <text class="s" x="386" y="108">gravity, ground_z</text>
+              <text class="s" x="386" y="126">solver_iterations</text>
+              <text class="s" x="386" y="144">enable_fly, enable_biting</text>
+              <text class="s" x="386" y="162">fly_force, bite_rate, bite_distance</text>
+              <text class="s" x="386" y="180">materials, bodies</text>
+              <text class="s" x="386" y="198">validate(), uses&lt;M&gt;()</text></g>
+            <g class="n core"><rect x="700" y="40" width="260" height="110" rx="6"/>
+              <text class="t" x="716" y="64">Simulation  (Simulation.hpp/.cpp)</text>
+              <text class="s" x="716" y="90">world: own copy of Scene</text>
+              <text class="s" x="716" y="108">module: all | rigid | fly | ...</text>
+              <text class="s" x="716" y="126">advance(duration)</text></g>
+            <g class="n"><rect x="370" y="270" width="260" height="70" rx="6"/>
+              <text class="t" x="500" y="296" text-anchor="middle">Material = std::variant</text>
+              <text class="s" x="500" y="318" text-anchor="middle">Rigid | Fluid | Deformable</text></g>
+            <g class="n ext"><rect x="40" y="270" width="260" height="70" rx="6"/>
+              <text class="t" x="170" y="296" text-anchor="middle">Eigen</text>
+              <text class="s" x="170" y="318" text-anchor="middle">Vector3d, Quaterniond, Matrix3d</text></g>
+          </svg>
+        </div>
+        <figcaption><code>Body::inverseInertia()</code> (Body.cpp:3) builds the world-space inverse inertia from shape, size or radius, mass and rotation every time it is called, so a fruit that shrinks gets the right inertia automatically. Fixed bodies return zero for both inverse mass and inertia. <code>Scene::validate()</code> (Scene.cpp:10) rejects bad timing, unknown material names, duplicate IDs and non-physical values.</figcaption>
+      </figure>
+    </div>
+
+    <!-- PHYSICS -->
+    <div class="view" id="view-physics" hidden>
+      <div class="view-head"><h3>Physics engines: one Simulation</h3><p class="note">The <b>Module</b> picker in the editor, or the third argument of <code>fft_sim</code>, decides which engines run. Use it to check one engine at a time.</p></div>
+      <figure>
+        <div class="scroll">
+          <svg viewBox="0 0 1000 330" role="img" aria-label="The Simulation constructor validates the scene, checks the module, applies rigid materials and stops on fluid or deformable materials. Each substep of advance runs FlyController, RigidBodySolver and FruitInteraction in that order and repeats until the requested time is used up.">
+            <defs><marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0L10 5L0 10z"/></marker></defs>
+            <g class="n group"><rect x="330" y="16" width="654" height="300" rx="10"/></g>
+            <text class="t" x="346" y="42">advance(duration): substeps of dt = min(timestep, time left)</text>
+            <path class="e" d="M296 130 H328" marker-end="url(#a2)"/>
+            <path class="e" d="M540 130 H568" marker-end="url(#a2)"/>
+            <path class="e" d="M760 130 H788" marker-end="url(#a2)"/>
+            <path class="e" d="M878 220 V266 H445 V222" marker-end="url(#a2)"/>
+            <text class="l" x="312" y="122" text-anchor="middle">then</text>
+            <text class="l" x="662" y="288" text-anchor="middle">next substep until duration is used up</text>
+            <g class="n"><rect x="16" y="40" width="280" height="200" rx="6"/>
+              <text class="t" x="32" y="66">Simulation(scene, module) :10</text>
+              <text class="s" x="32" y="98">1  scene.validate()</text>
+              <text class="s" x="32" y="124">2  module name must be known</text>
+              <text class="s" x="32" y="150">3  rigid material sets body</text>
+              <text class="s" x="32" y="168">   friction + restitution</text>
+              <text class="s" x="32" y="194">4  fluid / deformable used</text>
+              <text class="s" x="32" y="212">   → that solver throws</text></g>
+            <g class="n core"><rect x="350" y="70" width="190" height="150" rx="6"/>
+              <text class="t" x="445" y="93" text-anchor="middle">FlyController</text>
+              <text class="s" x="445" y="113" text-anchor="middle">module all | fly</text>
+              <text class="s" x="445" y="129" text-anchor="middle">and enable_fly</text>
+              <text class="s" x="445" y="155" text-anchor="middle">seek nearest fruit</text>
+              <text class="s" x="445" y="173" text-anchor="middle">thrust ≤ fly_force</text>
+              <text class="s" x="445" y="199" text-anchor="middle">reads gravity</text></g>
+            <g class="n core"><rect x="570" y="70" width="190" height="150" rx="6"/>
+              <text class="t" x="665" y="93" text-anchor="middle">RigidBodySolver</text>
+              <text class="s" x="665" y="113" text-anchor="middle">always runs</text>
+              <text class="s" x="665" y="139" text-anchor="middle">gravity, integrate</text>
+              <text class="s" x="665" y="157" text-anchor="middle">ground contact</text>
+              <text class="s" x="665" y="175" text-anchor="middle">sphere pairs</text>
+              <text class="s" x="665" y="199" text-anchor="middle">ground_z, iterations</text></g>
+            <g class="n core"><rect x="790" y="70" width="176" height="150" rx="6"/>
+              <text class="t" x="878" y="93" text-anchor="middle">FruitInteraction</text>
+              <text class="s" x="878" y="113" text-anchor="middle">module all | fruit</text>
+              <text class="s" x="878" y="129" text-anchor="middle">and enable_biting</text>
+              <text class="s" x="878" y="155" text-anchor="middle">fly in reach →</text>
+              <text class="s" x="878" y="173" text-anchor="middle">shrink radius, mass</text>
+              <text class="s" x="878" y="199" text-anchor="middle">bite_rate, distance</text></g>
+          </svg>
+        </div>
+        <figcaption><code>rigid</code> runs only the middle engine; <code>fly</code> and <code>fruit</code> add theirs on top. <code>FluidSolver</code> and <code>DeformableSolver</code> are only called from the constructor, where they stop the run with "not implemented yet" instead of producing fake motion.</figcaption>
+      </figure>
+      <figure>
+        <div class="scroll">
+          <svg viewBox="0 0 1000 250" role="img" aria-label="RigidBodySolver::step applies gravity, integrates, finds the ground contact point, applies a normal impulse and a friction impulse for each body, then resolves sphere-sphere pairs solver_iterations times. Impulses go through a helper that uses Body inverse mass and inverse inertia.">
+            <defs><marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0L10 5L0 10z"/></marker></defs>
+            <text class="t" x="20" y="36">RigidBodySolver::step()  src/solvers/RigidBodySolver.cpp:11, for each body that is not fixed:</text>
+            <path class="e" d="M190 95 H210" marker-end="url(#a3)"/>
+            <path class="e" d="M382 95 H402" marker-end="url(#a3)"/>
+            <path class="e" d="M574 95 H594" marker-end="url(#a3)"/>
+            <path class="e" d="M766 95 H786" marker-end="url(#a3)"/>
+            <path class="e" d="M382 202 H402" marker-end="url(#a3)"/>
+            <path class="e" d="M681 130 V150 H830 V170" marker-end="url(#a3)"/>
+            <path class="e" d="M873 130 V170" marker-end="url(#a3)"/>
+            <path class="e" d="M489 172 V150 H818" />
+            <text class="t" x="20" y="166">then, all sphere pairs,</text>
+            <text class="t" x="20" y="184">solver_iterations times:</text>
+            <g class="n"><rect x="20" y="60" width="170" height="70" rx="6"/>
+              <text class="t" x="105" y="86" text-anchor="middle">gravity</text>
+              <text class="s" x="105" y="108" text-anchor="middle">v += g · dt</text></g>
+            <g class="n"><rect x="212" y="60" width="170" height="70" rx="6"/>
+              <text class="t" x="297" y="86" text-anchor="middle">integrate</text>
+              <text class="s" x="297" y="108" text-anchor="middle">position, rotation</text></g>
+            <g class="n"><rect x="404" y="60" width="170" height="70" rx="6"/>
+              <text class="t" x="489" y="86" text-anchor="middle">ground contact</text>
+              <text class="s" x="489" y="108" text-anchor="middle">lowest point vs ground_z</text></g>
+            <g class="n"><rect x="596" y="60" width="170" height="70" rx="6"/>
+              <text class="t" x="681" y="86" text-anchor="middle">normal impulse</text>
+              <text class="s" x="681" y="108" text-anchor="middle">bounce if vn &lt; −0.2</text></g>
+            <g class="n"><rect x="788" y="60" width="170" height="70" rx="6"/>
+              <text class="t" x="873" y="86" text-anchor="middle">friction impulse</text>
+              <text class="s" x="873" y="108" text-anchor="middle">≤ friction · j</text></g>
+            <g class="n"><rect x="212" y="172" width="170" height="60" rx="6"/>
+              <text class="t" x="297" y="196" text-anchor="middle">push apart</text>
+              <text class="s" x="297" y="216" text-anchor="middle">by inverse mass</text></g>
+            <g class="n"><rect x="404" y="172" width="170" height="60" rx="6"/>
+              <text class="t" x="489" y="196" text-anchor="middle">pair impulse</text>
+              <text class="s" x="489" y="216" text-anchor="middle">min restitution</text></g>
+            <g class="n"><rect x="788" y="172" width="170" height="60" rx="6"/>
+              <text class="t" x="873" y="196" text-anchor="middle">impulse() :6</text>
+              <text class="s" x="873" y="216" text-anchor="middle">Body inverse mass, inertia</text></g>
+          </svg>
+        </div>
+        <figcaption>This is the file the box-box work goes into: box contacts with the ground use only the single lowest corner, and boxes never collide with each other or with spheres yet. Sphere pairs change only linear velocity; they have no friction.</figcaption>
+      </figure>
+    </div>
+
+    <!-- MATERIALS -->
+    <div class="view" id="view-materials" hidden>
+      <div class="view-head"><h3>Materials: src/materials/</h3><p class="note">One small struct per material type, each with a <code>valid()</code> check. A body points at a material by name.</p></div>
+      <figure>
+        <div class="scroll">
+          <svg viewBox="0 0 1000 330" role="img" aria-label="RigidMaterial, FluidMaterial and DeformableMaterial are stored in Scene::materials. SceneIO reads and writes them, Scene::validate checks them, the Simulation constructor applies rigid materials and stops on fluid or deformable ones, and the editor's materials panel edits them.">
+            <defs><marker id="f1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0L10 5L0 10z"/></marker></defs>
+            <path class="e" d="M280 65 H320 V155 H358" marker-end="url(#f1)"/>
+            <path class="e" d="M280 155 H320"/>
+            <path class="e" d="M280 245 H320 V155"/>
+            <path class="e" d="M600 155 H640 V48 H678" marker-end="url(#f1)"/>
+            <path class="e" d="M640 124 H678" marker-end="url(#f1)"/>
+            <path class="e" d="M640 155 V202 H678" marker-end="url(#f1)"/>
+            <path class="e" d="M640 202 V280 H678" marker-end="url(#f1)"/>
+            <text class="l" x="660" y="144" text-anchor="middle">used by</text>
+            <g class="n"><rect x="20" y="30" width="260" height="70" rx="6"/>
+              <text class="t" x="36" y="54">RigidMaterial (solid)</text>
+              <text class="s" x="36" y="74">density, friction, restitution</text>
+              <text class="s" x="36" y="90">valid()</text></g>
+            <g class="n"><rect x="20" y="120" width="260" height="70" rx="6"/>
+              <text class="t" x="36" y="144">FluidMaterial</text>
+              <text class="s" x="36" y="164">rest_density, viscosity,</text>
+              <text class="s" x="36" y="180">smoothing_radius, iterations</text></g>
+            <g class="n"><rect x="20" y="210" width="260" height="70" rx="6"/>
+              <text class="t" x="36" y="234">DeformableMaterial</text>
+              <text class="s" x="36" y="254">density, stiffness, damping</text>
+              <text class="s" x="36" y="270">valid()</text></g>
+            <g class="n"><rect x="360" y="120" width="240" height="70" rx="6"/>
+              <text class="t" x="480" y="146" text-anchor="middle">Scene::materials</text>
+              <text class="s" x="480" y="168" text-anchor="middle">name → Material variant</text></g>
+            <g class="n"><rect x="680" y="20" width="300" height="56" rx="6"/>
+              <text class="t" x="830" y="42" text-anchor="middle">SceneIO parse / sceneToJson</text>
+              <text class="s" x="830" y="62" text-anchor="middle">"physical_materials" in the JSON</text></g>
+            <g class="n"><rect x="680" y="96" width="300" height="56" rx="6"/>
+              <text class="t" x="830" y="118" text-anchor="middle">Scene::validate()</text>
+              <text class="s" x="830" y="138" text-anchor="middle">std::visit → valid(); names exist</text></g>
+            <g class="n core"><rect x="680" y="172" width="300" height="60" rx="6"/>
+              <text class="t" x="830" y="194" text-anchor="middle">Simulation() constructor</text>
+              <text class="s" x="830" y="214" text-anchor="middle">rigid: copy friction, restitution</text></g>
+            <g class="n"><rect x="680" y="252" width="300" height="56" rx="6"/>
+              <text class="t" x="830" y="274" text-anchor="middle">editor materialsUi()</text>
+              <text class="s" x="830" y="294" text-anchor="middle">add / edit / delete, per-body picker</text></g>
+          </svg>
+        </div>
+        <figcaption>Material density is stored but not used yet; body mass is set directly. A body using a fluid or deformable material makes the <code>Simulation</code> constructor stop, because those solvers are not written yet.</figcaption>
+      </figure>
+    </div>
+
+    <!-- BLENDER -->
+    <div class="view" id="view-blender" hidden>
+      <div class="view-head"><h3>Blender: scripts/blender_import.py</h3><p class="note">Runs inside a separate Blender process started by <code>runBlender()</code>. It does no physics; it turns the two JSON files into keyframed objects and renders them.</p></div>
+      <figure>
+        <div class="scroll">
+          <svg viewBox="0 0 1000 300" role="img" aria-label="blender_import.py resets Blender, builds one object per body from the scene JSON, keys every frame from animation.json, adds ground, light, camera and world, selects Cycles on the GPU and then either leaves the window open or renders PNG frames.">
+            <defs><marker id="g1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0L10 5L0 10z"/></marker></defs>
+            <path class="e" d="M220 66 H250 V92 H278" marker-end="url(#g1)"/>
+            <path class="e" d="M220 206 H250 V144 H278" marker-end="url(#g1)"/>
+            <path class="e" d="M430 60 V70" marker-end="url(#g1)"/>
+            <path class="e" d="M430 112 V122" marker-end="url(#g1)"/>
+            <path class="e" d="M430 164 V174" marker-end="url(#g1)"/>
+            <path class="e" d="M430 216 V226" marker-end="url(#g1)"/>
+            <path class="e" d="M580 248 H610 V120 H638" marker-end="url(#g1)"/>
+            <path class="e" d="M610 248 V218 H638"/>
+            <path class="e" d="M610 218 H638" marker-end="url(#g1)"/>
+            <text class="l" x="235" y="60" text-anchor="middle">shapes</text>
+            <text class="l" x="235" y="200" text-anchor="middle">poses</text>
+            <g class="n file"><rect x="20" y="40" width="200" height="52" rx="6"/>
+              <text class="t" x="120" y="61" text-anchor="middle">scene JSON</text>
+              <text class="s" x="120" y="80" text-anchor="middle">bodies, ground_z</text></g>
+            <g class="n file"><rect x="20" y="180" width="200" height="52" rx="6"/>
+              <text class="t" x="120" y="201" text-anchor="middle">runs/animation.json</text>
+              <text class="s" x="120" y="220" text-anchor="middle">fps, frames[]</text></g>
+            <g class="n"><rect x="280" y="20" width="300" height="40" rx="6"/>
+              <text class="t" x="430" y="45" text-anchor="middle">empty Blender scene  :18</text></g>
+            <g class="n"><rect x="280" y="72" width="300" height="40" rx="6"/>
+              <text class="t" x="430" y="97" text-anchor="middle">sphere or box per body, color by kind  :29</text></g>
+            <g class="n"><rect x="280" y="124" width="300" height="40" rx="6"/>
+              <text class="t" x="430" y="149" text-anchor="middle">keyframe every cached frame  :41</text></g>
+            <g class="n"><rect x="280" y="176" width="300" height="40" rx="6"/>
+              <text class="t" x="430" y="201" text-anchor="middle">ground, sun, camera, world  :50</text></g>
+            <g class="n ext"><rect x="280" y="228" width="300" height="40" rx="6"/>
+              <text class="t" x="430" y="253" text-anchor="middle">Cycles on CUDA/OptiX, else EEVEE  :71</text></g>
+            <g class="n file"><rect x="640" y="92" width="320" height="56" rx="6"/>
+              <text class="t" x="800" y="114" text-anchor="middle">Blender window (default)</text>
+              <text class="s" x="800" y="134" text-anchor="middle">scrub, adjust, render by hand</text></g>
+            <g class="n file"><rect x="640" y="190" width="320" height="56" rx="6"/>
+              <text class="t" x="800" y="212" text-anchor="middle">--render: runs/render/frame_*.png</text>
+              <text class="s" x="800" y="232" text-anchor="middle">"Render in background" ticked  :86</text></g>
+          </svg>
+        </div>
+        <figcaption>Spheres are unit spheres scaled by the cached radius each frame, so shrinking fruit shows up in the render. CUDA is tried before OptiX because OptiX fails with error 7804 under this WSL driver.</figcaption>
+      </figure>
+    </div>
+
+    <!-- BUILD -->
+    <div class="view" id="view-build" hidden>
+      <div class="view-head"><h3>Build and tests</h3><p class="note">Everything physics lives in one static library, <code>fft_core</code>; the apps and tests are thin programs linked against it.</p></div>
+      <figure>
+        <div class="scroll">
+          <svg viewBox="0 0 1000 330" role="img" aria-label="scripts/build.sh configures, builds and tests a CMake preset. fft_core is built from the model, materials, solvers, agents, interactions and io sources with Eigen and nlohmann/json, and is linked into fft_sim, fft_app and the five test programs.">
+            <defs><marker id="h1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0L10 5L0 10z"/></marker></defs>
+            <path class="e" d="M130 86 V128" marker-end="url(#h1)"/>
+            <path class="e" d="M240 165 H338" marker-end="url(#h1)"/>
+            <path class="e" d="M580 165 H630 V58 H678" marker-end="url(#h1)"/>
+            <path class="e" d="M630 145 H678" marker-end="url(#h1)"/>
+            <path class="e" d="M630 165 V238 H678" marker-end="url(#h1)"/>
+            <path class="e" d="M460 250 V202" marker-end="url(#h1)"/>
+            <text class="l" x="138" y="112">uses preset</text>
+            <text class="l" x="289" y="158" text-anchor="middle">builds</text>
+            <text class="l" x="654" y="134" text-anchor="middle">linked into</text>
+            <g class="n"><rect x="20" y="30" width="220" height="56" rx="6"/>
+              <text class="t" x="130" y="52" text-anchor="middle">scripts/build.sh [preset]</text>
+              <text class="s" x="130" y="72" text-anchor="middle">configure, build, ctest</text></g>
+            <g class="n"><rect x="20" y="130" width="220" height="92" rx="6"/>
+              <text class="t" x="36" y="152">CMakePresets.json</text>
+              <text class="s" x="36" y="172">dev: + fft_app</text>
+              <text class="s" x="36" y="190">headless: no viewer</text>
+              <text class="s" x="36" y="208">sanitize: ASan/UBSan</text></g>
+            <g class="n core"><rect x="340" y="130" width="240" height="70" rx="6"/>
+              <text class="t" x="460" y="154" text-anchor="middle">fft_core (static library)</text>
+              <text class="s" x="460" y="176" text-anchor="middle">model, materials, solvers,</text>
+              <text class="s" x="460" y="192" text-anchor="middle">agents, interactions, io</text></g>
+            <g class="n ext"><rect x="340" y="252" width="240" height="56" rx="6"/>
+              <text class="t" x="460" y="274" text-anchor="middle">Eigen3, nlohmann_json</text>
+              <text class="s" x="460" y="294" text-anchor="middle">Ubuntu packages</text></g>
+            <g class="n"><rect x="680" y="30" width="300" height="56" rx="6"/>
+              <text class="t" x="830" y="52" text-anchor="middle">fft_sim</text>
+              <text class="s" x="830" y="72" text-anchor="middle">every preset</text></g>
+            <g class="n"><rect x="680" y="117" width="300" height="56" rx="6"/>
+              <text class="t" x="830" y="139" text-anchor="middle">fft_app (dev preset only)</text>
+              <text class="s" x="830" y="159" text-anchor="middle">+ polyscope, imgui, glfw</text></g>
+            <g class="n"><rect x="680" y="210" width="300" height="56" rx="6"/>
+              <text class="t" x="830" y="232" text-anchor="middle">tests: rigid, fly, fruit, io, materials</text>
+              <text class="s" x="830" y="252" text-anchor="middle">run by ctest</text></g>
+            <g class="n file"><rect x="20" y="252" width="220" height="56" rx="6"/>
+              <text class="t" x="130" y="274" text-anchor="middle">Dockerfile + compose.yaml</text>
+              <text class="s" x="130" y="294" text-anchor="middle">runs build.sh headless</text></g>
+          </svg>
+        </div>
+        <figcaption>One test program per engine (<code>tests/test_rigid.cpp</code>, <code>test_fly.cpp</code>, <code>test_fruit.cpp</code>) plus <code>test_io.cpp</code> (load, save, validation, fluid stop) and <code>test_materials.cpp</code>. <code>bootstrap_wsl.sh</code> installs packages and Blender, then calls <code>build.sh</code>.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <!-- ============ REFERENCE ============ -->
+  <section class="ref">
+    <h2>What each part does</h2>
+    <p class="note">Line numbers are where each function starts.</p>
+
+    <div class="group">
+      <h3>Start</h3>
+      <div class="tablewrap"><table>
+        <tr><td>fft_app main()</td><td class="where">apps/fruit_fly_town.cpp:314</td><td class="what">Picks the scene path (argument or <code>scenes/contact_lab.json</code>), sets the WSL GPU variables, starts Polyscope, calls <code>load()</code> and hands <code>App::ui()</code> to Polyscope's frame loop.</td></tr>
+        <tr><td>fft_sim main()</td><td class="where">apps/simulate.cpp:4</td><td class="what">Loads the scene and calls <code>simulateToFile()</code> with the optional module. No window; this is what Docker and the second VS Code debug configuration run.</td></tr>
+      </table></div>
+    </div>
+
+    <div class="group">
+      <h3>Load and save the scene</h3>
+      <div class="tablewrap"><table>
+        <tr><td>loadScene()</td><td class="where">src/io/SceneIO.cpp:111</td><td class="what">Opens the JSON file and passes it to <code>parseScene()</code>.</td></tr>
+        <tr><td>parseScene()</td><td class="where">src/io/SceneIO.cpp:23</td><td class="what">Reads <code>settings</code>, <code>physical_materials</code> and <code>bodies</code>. Any missing field keeps its default from <code>Scene.hpp</code> or <code>Body.hpp</code>.</td></tr>
+        <tr><td>Scene::validate()</td><td class="where">src/model/Scene.cpp:10</td><td class="what">Rejects bad timing, unknown materials, duplicate IDs and non-physical values with a readable error.</td></tr>
+        <tr><td>saveScene(), sceneToJson()</td><td class="where">src/io/SceneIO.cpp:117, :84</td><td class="what">Validate, then write every field back to the scene JSON.</td></tr>
+      </table></div>
+    </div>
+
+    <div class="group">
+      <h3>Edit in fft_app</h3>
+      <div class="tablewrap"><table>
+        <tr><td>App::ui()</td><td class="where">apps/fruit_fly_town.cpp:291</td><td class="what">Draws the panel every frame: Save, Reload, the three edit sections and the renderer. Any edit calls <code>resetPlayback()</code>.</td></tr>
+        <tr><td>settingsUi()</td><td class="where">apps/fruit_fly_town.cpp:149</td><td class="what">Frames, FPS, timestep, gravity, ground height, fly and bite parameters.</td></tr>
+        <tr><td>bodiesUi()</td><td class="where">apps/fruit_fly_town.cpp:164</td><td class="what">Add, edit and delete bodies, including their material.</td></tr>
+        <tr><td>materialsUi()</td><td class="where">apps/fruit_fly_town.cpp:208</td><td class="what">Add, edit and delete solid, fluid and deformable materials.</td></tr>
+        <tr><td>resetPlayback(), rebuild()</td><td class="where">apps/fruit_fly_town.cpp:132, :43</td><td class="what">Throws away the running simulation and re-registers every body with Polyscope (boxes as meshes, spheres as points).</td></tr>
+      </table></div>
+    </div>
+
+    <div class="group">
+      <h3>Polyscope (debug) path</h3>
+      <div class="tablewrap"><table>
+        <tr><td>renderUi()</td><td class="where">apps/fruit_fly_town.cpp:252</td><td class="what">Renderer choice, Module picker, Play / Step / Reset. Creates the <code>Simulation</code> on first Play or Step.</td></tr>
+        <tr><td>sim-&gt;advance(1/fps)</td><td class="where">apps/fruit_fly_town.cpp:265</td><td class="what">Advances one output frame per drawn frame while playing, until the scene's frame count is reached.</td></tr>
+        <tr><td>update()</td><td class="where">apps/fruit_fly_town.cpp:58</td><td class="what">Moves the Polyscope meshes and points to the new poses and radii.</td></tr>
+      </table></div>
+    </div>
+
+    <div class="group">
+      <h3>Physics</h3>
+      <div class="tablewrap"><table>
+        <tr><td>Simulation()</td><td class="where">src/model/Simulation.cpp:10</td><td class="what">Validates, checks the module, copies rigid material friction/restitution onto bodies, and stops on fluid or deformable use.</td></tr>
+        <tr><td>Simulation::advance()</td><td class="where">src/model/Simulation.cpp:24</td><td class="what">Splits the requested time into substeps of at most <code>timestep</code> and runs the engines in order.</td></tr>
+        <tr><td>FlyController::step()</td><td class="where">src/agents/FlyController.cpp:4</td><td class="what">Steers each fly toward the nearest fruit with thrust capped at <code>fly_force</code>, including gravity compensation.</td></tr>
+        <tr><td>RigidBodySolver::step()</td><td class="where">src/solvers/RigidBodySolver.cpp:11</td><td class="what">Gravity and integration, one-point ground contact with restitution and friction, then sphere-sphere impulses repeated <code>solver_iterations</code> times.</td></tr>
+        <tr><td>FruitInteraction::step()</td><td class="where">src/interactions/FruitInteraction.cpp:5</td><td class="what">Shrinks a fruit's radius while a fly is within reach and scales its mass to keep density constant.</td></tr>
+        <tr><td>FluidSolver, DeformableSolver</td><td class="where">src/solvers/FluidSolver.cpp:6, DeformableSolver.cpp:6</td><td class="what">Placeholders that throw "not implemented yet". Their parameters live in <code>src/materials/</code>.</td></tr>
+        <tr><td>Body::inverseInertia()</td><td class="where">src/model/Body.cpp:3</td><td class="what">World-space inverse inertia for a sphere or box from its current mass, size and rotation; zero for fixed bodies.</td></tr>
+      </table></div>
+    </div>
+
+    <div class="group">
+      <h3>Blender (RTX) path</h3>
+      <div class="tablewrap"><table>
+        <tr><td>runBlender()</td><td class="where">apps/fruit_fly_town.cpp:278</td><td class="what">Saves the scene, simulates it to <code>runs/animation.json</code>, then starts Blender in the background with <code>std::system()</code>. Output goes to <code>runs/blender.log</code>.</td></tr>
+        <tr><td>simulateToFile()</td><td class="where">src/io/SceneIO.cpp:129</td><td class="what">Runs the whole animation: frame 1 is the start state, then one <code>advance(1/fps)</code> and one <code>snapshot()</code> (:122) per frame.</td></tr>
+        <tr><td>blender_import.py</td><td class="where">scripts/blender_import.py:18–88</td><td class="what">Empties Blender, builds a sphere or box per body, keys every cached frame, adds ground, sun and camera, picks Cycles on CUDA and, in background mode, renders PNGs.</td></tr>
+      </table></div>
+    </div>
+  </section>
+</main>
+
+<script>
+(function () {
+  var names = ["run", "apps", "io", "model", "physics", "materials", "blender", "build"];
+  function show(scroll) {
+    var h = (location.hash || "").slice(1);
+    var name = names.indexOf(h) >= 0 ? h : "run";
+    names.forEach(function (n) {
+      var v = document.getElementById("view-" + n);
+      if (v) v.hidden = n !== name;
+    });
+    document.querySelectorAll(".tabs a").forEach(function (a) {
+      a.setAttribute("aria-current", a.getAttribute("href") === "#" + name ? "true" : "false");
+    });
+    if (scroll && names.indexOf(h) >= 0) document.getElementById("views").scrollIntoView();
+  }
+  window.addEventListener("hashchange", function () { show(true); });
+  show(false);
+})();
+</script>

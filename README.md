@@ -10,7 +10,6 @@ C++ engines compute the motion → render with Polyscope (debug) or Blender Cycl
 cd ~/eth/fruit-fly-town
 bash scripts/build.sh                 # build + tests
 build/dev/fft_app                     # opens scenes/contact_lab.json
-build/dev/fft_app scenes/town_blockout.json
 ```
 
 `~/.local/bin/fruit-fly-town` and the desktop entry also start `fft_app`.
@@ -37,22 +36,17 @@ XYZ Euler angles in degrees.
 
 Working: gravity, rotation integration, ground contacts, sphere/sphere normal impulses,
 bounded-thrust fruit-seeking flies, proximity-triggered fruit shrinking, materials,
-scene/animation JSON, C API. Not implemented: box-box/sphere-box contact, manifolds,
+scene/animation JSON. Not implemented: box-box/sphere-box contact, manifolds,
 stacking, friction impulses, fluids (PBF), deformables. The fluid/deformable engines
-fail with an explicit error instead of faking results. `town_blockout.json` (30 planks)
-is scene scaffolding until box contacts exist. See `docs/STATUS.md` and `docs/PROJECT_PLAN.md`.
+fail with an explicit error instead of faking results.
+See `docs/STATUS.md` and `docs/PROJECT_PLAN.md`.
 
-## Command line and C
+## Command line
 
 ```bash
-build/dev/fft_sim scenes/contact_lab.json runs/animation.json [module]   # headless
-build/dev/fft_c_example rigid scenes/contact_lab.json runs/rigid.json    # from plain C
+build/dev/fft_sim scenes/contact_lab.json runs/animation.json [module]   # headless, no window
 bash scripts/build.sh sanitize        # ASan/UBSan tests
 ```
-
-Every engine is callable from C through `include/fft/c_api.h`
-(`fft_run_module(module, scene, animation, error, capacity)`, library
-`build/dev/libfruit_fly_town.so`).
 
 VS Code (connected to WSL): F5 runs `fft_app`, Ctrl+Shift+B builds and tests.
 
@@ -69,6 +63,6 @@ Docker (same toolchain, headless build/tests): `docker compose run --rm dev`.
 One class per `.hpp/.cpp` pair so people can work in parallel:
 `src/solvers/` RigidBody/Fluid/Deformable solvers; `src/materials/` Rigid/Fluid/Deformable
 materials; `src/agents/` fly control; `src/interactions/` bites; `src/model/` scene and
-simulation loop; `src/io/` JSON; `src/c_api.cpp` C API; `apps/` executables
-(`fruit_fly_town.cpp` = editor); `scripts/blender_import.py` Blender renderer;
+simulation loop; `src/io/` JSON; `apps/` executables (`fruit_fly_town.cpp` = editor,
+`simulate.cpp` = headless `fft_sim`); `scripts/blender_import.py` Blender renderer;
 `tests/` one regression suite per module; `docs/` interfaces and plan.

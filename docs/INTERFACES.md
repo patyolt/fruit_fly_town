@@ -23,14 +23,10 @@ material references are rejected by `Scene::validate()`.
 `schema_version`, `fps`, `module`, `frames`. Each frame has `frame` and `bodies` with
 id, position, rotation, radius and mass. C++ substeps exactly to every frame boundary.
 
-## Modules and C API
+## Modules
 
 Each engine is a class with `step(Scene&, double dt)` in its own header/source pair;
 `Simulation(scene, module)` runs `all` or a single module (`rigid`, `fly`, `fruit`,
 `fluid`, `deformable`). Rigid motion always runs; fly/fruit add their engine on top.
 Unimplemented engines (fluid, deformable) throw, also when a body uses such a material.
-
-`int fft_run_module(module, scene_path, animation_path, error, capacity)` in
-`include/fft/c_api.h` returns 0 on success; on failure it writes a bounded, terminated
-message. No C++ types or exceptions cross the boundary. Physics must not depend on
-Polyscope or Blender.
+Physics must not depend on Polyscope or Blender.

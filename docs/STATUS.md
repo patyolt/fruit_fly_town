@@ -14,5 +14,4 @@ Starter implementation, not a finished rigid-body or fluid engine.
 Ground is an infinite horizontal plane at `ground_z`. Box ground response uses a single
 lowest corner and is not a stable stacking solver. Sphere-pair friction is not
 implemented. The rigid inertia tensor is recomputed from current shape/mass. Material
-density is metadata for now; body mass is explicit. Do not use `town_blockout.json` as
-evidence of building-collapse correctness until box contacts exist.
+density is metadata for now; body mass is explicit.
