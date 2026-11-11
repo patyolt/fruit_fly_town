@@ -1,11 +1,15 @@
 {
   "name": "Fountain basin",
-  "description": "Open-top basin made of five solid axis-aligned boxes: a floor and four walls. Inner water area 1.6 m x 1.6 m, floor top at z = 0.15 m, wall top at z = 0.55 m, walls and floor 0.15 m thick. Metres, Z up, centred on the origin. The fluid solver samples immovable boundary particles on these boxes and keeps water out of them.",
+  "description": "Open-top basin made of solid axis-aligned boxes. Inner water area 1.6 m x 1.6 m, floor top at z = 0.15 m, wall top at z = 0.55 m, walls and floor 0.15 m thick. The floor has a 0.2 m x 0.2 m drain hole near the +x wall: water that falls into the drain region leaves the pool and is pumped back up through the fountain. Metres, Z up, centred on the origin.",
   "solids": [
-    { "name": "floor",  "min": [-0.95, -0.95, 0.00], "max": [ 0.95,  0.95, 0.15] },
+    { "name": "floor west of the drain",  "min": [-0.95, -0.95, 0.00], "max": [ 0.40,  0.95, 0.15] },
+    { "name": "floor east of the drain",  "min": [ 0.60, -0.95, 0.00], "max": [ 0.95,  0.95, 0.15] },
+    { "name": "floor south of the drain", "min": [ 0.40, -0.95, 0.00], "max": [ 0.60, -0.10, 0.15] },
+    { "name": "floor north of the drain", "min": [ 0.40,  0.10, 0.00], "max": [ 0.60,  0.95, 0.15] },
     { "name": "wall -x", "min": [-0.95, -0.95, 0.15], "max": [-0.80,  0.95, 0.55] },
     { "name": "wall +x", "min": [ 0.80, -0.95, 0.15], "max": [ 0.95,  0.95, 0.55] },
     { "name": "wall -y", "min": [-0.80, -0.95, 0.15], "max": [ 0.80, -0.80, 0.55] },
     { "name": "wall +y", "min": [-0.80,  0.80, 0.15], "max": [ 0.80,  0.95, 0.55] }
-  ]
+  ],
+  "drain": { "min": [0.40, -0.10, -1.0], "max": [0.60, 0.10, 0.10] }
 }

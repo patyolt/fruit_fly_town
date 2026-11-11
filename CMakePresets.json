@@ -69,6 +69,10 @@
       "configurePreset": "sanitize",
       "output": {
         "outputOnFailure": true
+      },
+      "environment": {
+        "ASAN_OPTIONS": "protect_shadow_gap=0",
+        "LSAN_OPTIONS": "suppressions=${sourceDir}/scripts/lsan.supp"
       }
     }
   ]

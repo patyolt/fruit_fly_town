@@ -1,0 +1,41 @@
+#pragma once
+#include "fft/solvers/FluidKernels.hpp"
+namespace fft {
+
+// GPU (CUDA) copy of the fluid particles. Runs the same per-particle phases as the CPU
+// (FluidKernels.hpp), one CUDA kernel per phase. Only built when CMake finds a CUDA compiler
+// (FFT_CUDA). Deliberately free of Eigen and CUDA types so plain C++ can include it.
+class FluidGpu {
+ public:
+  static bool available();  // a CUDA device is present
+  FluidGpu() = default;
+  ~FluidGpu();
+  FluidGpu(const FluidGpu&) = delete;
+  FluidGpu& operator=(const FluidGpu&) = delete;
+
+  // Copies all particles and the (already bucket-sorted) wall particles to the GPU and
+  // allocates the grid and neighbour arrays for `tableSize` buckets.
+  void upload(const pbf::Water& host, const pbf::Wall& hostWall, uint32_t tableSize);
+  bool hasData() const { return water.count > 0; }
+
+  // One PBF step on the GPU.
+  void step(const pbf::Params& c, int iterations);
+
+  // Copies back to the host arrays of `host` (same sizes as uploaded).
+  void downloadState(uint8_t* state) const;
+  void downloadParticles(const pbf::Water& host) const;  // x, v, density, state
+  void downloadNeighbours(const pbf::Water& host) const;
+
+  // Puts one particle back (respawn after the drain).
+  void uploadParticle(int i, pbf::F3 position, pbf::F3 velocity);
+
+ private:
+  void release();
+  pbf::Water water{};  // pointers into GPU memory
+  pbf::F3* wallX = nullptr;
+  int *wallStart = nullptr, *wallEnd = nullptr;
+  int wallCount = 0;
+  uint32_t* sortKeys = nullptr;  // copy of the buckets, sorted together with `sorted`
+  uint32_t tableSize = 0;
+};
+}

@@ -1,4 +1,5 @@
 services:
+  # Headless build and tests (also compiles the CUDA code; no GPU needed).
   dev:
     build:
       context: .
@@ -9,6 +10,13 @@ services:
       - build:/workspaces/fruit-fly-town/build
       - ccache:/home/dev/.cache/ccache
     command: bash scripts/build.sh headless
+  # The same with the NVIDIA GPU passed through, so the GPU fluid tests run on the GPU.
+  # Needs Docker Desktop's WSL GPU support or the NVIDIA Container Toolkit on Linux.
+  gpu:
+    profiles: [gpu]
+    extends:
+      service: dev
+    gpus: all
 volumes:
   build:
   ccache:

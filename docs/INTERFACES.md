@@ -54,9 +54,23 @@ Physics must not depend on Polyscope or Blender.
 A separate JSON file, e.g. `scenes/fountain.json`: `settings` (fps, timestep, gravity,
 ground_z), `material` (density = rest density, viscosity = XSPH factor, smoothing_radius =
 kernel radius h, iterations), `basin` (path to the basin model, relative to the scene file),
-`water_block` (min/max of the still water filled at the start) and `fountain` (enabled,
-nozzle, direction, speed, radius, max_particles).
+`water_block` (min/max of the water filled at the start) and `fountain` (enabled, nozzle,
+direction, speed, radius). The fountain only releases water that has left through the
+drain, so the number of particles never changes.
 
 The basin model `scripts/assets/basin/basin.json` lists `solids`, each an axis-aligned box
-with `min`/`max` (m, Z up). `FluidSolver::addSolid` turns each box into a collision box and
-immovable wall particles. Particle spacing is h/2.
+with `min`/`max` (m, Z up), and an optional `drain` region (`min`/`max`).
+`FluidSolver::addSolid` turns each box into a collision box and immovable wall particles;
+`FluidSolver::setDrain` parks every particle that enters the drain region until
+`respawn()` puts it back. Particle spacing is h/2.
+
+## Fluid solver code (CPU and GPU)
+
+`include/fft/solvers/FluidKernels.hpp` holds one function per PBF phase for one particle,
+written in float with `__host__ __device__` so CPU and GPU run the same code. Each phase
+only reads what the previous phase finished for all particles (Jacobi). The grid hashes
+cells of size h into a power-of-two table, sorts particle indices by bucket and stores
+each bucket's start/end. Neighbour lists hold up to 64 water and 64 wall particles.
+`FluidSolver` keeps host copies; with `Device::Gpu`, `FluidGpu` (CUDA, built only when
+CMake finds `nvcc`) owns the particles and the host reads the particle states after each
+step and the positions only when they are read.

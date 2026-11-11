@@ -1,5 +1,5 @@
 {
-  "description": "Fluid test scene for fft_fluid: a pool of still water in the basin and a fountain jet in the middle. Paths are relative to this file.",
+  "description": "Fluid test scene for fft_fluid: the basin starts full of still water; water leaving through the drain in the floor is pumped back out of the fountain, so the amount of water never changes. Paths are relative to this file.",
   "settings": {
     "fps": 30,
     "timestep": 0.004166666666666667,
@@ -15,14 +15,13 @@
   "basin": "../scripts/assets/basin/basin.json",
   "water_block": {
     "min": [-0.8, -0.8, 0.15],
-    "max": [0.8, 0.8, 0.3]
+    "max": [0.8, 0.8, 0.45]
   },
   "fountain": {
     "enabled": true,
-    "nozzle": [0, 0, 0.45],
+    "nozzle": [0, 0, 0.55],
     "direction": [0, 0, 1],
     "speed": 2.5,
-    "radius": 0.08,
-    "max_particles": 4500
+    "radius": 0.08
   }
 }

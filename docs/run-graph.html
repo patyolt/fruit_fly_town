@@ -147,7 +147,7 @@ td.what { min-width: 260px; }
           <text class="l" x="770" y="228" text-anchor="middle">parse / dump</text>
           <text class="l" x="370" y="338" text-anchor="middle">step(scene, dt) every timestep</text>
           <text class="l" x="370" y="458" text-anchor="middle">read and write bodies</text>
-          <text class="l" x="200" y="440" text-anchor="middle">fft_fluid: FluidSolver::step()</text>
+          <text class="l" x="200" y="440" text-anchor="middle">fft_fluid: FluidSolver (GPU or CPU)</text>
 
           <!-- nodes -->
           <a href="#fluid" aria-label="Open the fluid submodule"><g class="n"><rect x="25" y="40" width="210" height="56" rx="6"/>
@@ -676,10 +676,10 @@ td.what { min-width: 260px; }
 
     <!-- FLUID -->
     <div class="view" id="view-fluid" hidden>
-      <div class="view-head"><h3>Fluid (PBF): apps/fluid_lab.cpp and src/solvers/FluidSolver.cpp</h3><p class="note">Position Based Fluids (Macklin &amp; M&uuml;ller 2013) in the fountain basin, in its own app. Numbers are line numbers.</p></div>
+      <div class="view-head"><h3>Fluid (PBF): apps/fluid_lab.cpp, src/solvers/FluidSolver.cpp, FluidKernels.hpp, FluidGpu.cu</h3><p class="note">Position Based Fluids (Macklin &amp; M&uuml;ller 2013) in the fountain basin, in its own app, on the GPU (CUDA) or the CPU (OpenMP). Numbers are line numbers.</p></div>
       <figure>
         <div class="scroll">
-          <svg viewBox="0 0 1000 310" role="img" aria-label="fft_fluid reads the fountain scene and the basin model, builds a FluidSolver with wall particles and a block of water, then for every display frame runs whole physics steps: the fountain emits or pumps particles and FluidSolver::step advances the water.">
+          <svg viewBox="0 0 1000 330" role="img" aria-label="fft_fluid reads the fountain scene and the basin model with its drain, builds a FluidSolver on the CPU or GPU with wall particles and a full basin of water, then for every display frame runs whole physics steps: the fountain respawns drained particles at the nozzle and FluidSolver::step advances the water and parks particles that enter the drain.">
             <defs><marker id="k1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0L10 5L0 10z"/></marker>
             <marker id="k1h" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah hot" d="M0 0L10 5L0 10z"/></marker></defs>
             <path class="e" d="M220 56 H245 V90 H268" marker-end="url(#k1)"/>
@@ -689,88 +689,100 @@ td.what { min-width: 260px; }
             <path class="e" d="M380 140 V218" marker-end="url(#k1)"/>
             <path class="e" d="M490 255 H538" marker-end="url(#k1)"/>
             <path class="e hot" d="M760 240 H798" marker-end="url(#k1h)"/>
+            <path class="e dash" d="M890 270 V300 H650 V272" marker-end="url(#k1)"/>
             <text class="l" x="388" y="185">Play / Step</text>
             <text class="l" x="779" y="232" text-anchor="middle">then</text>
-            <text class="l" x="650" y="296" text-anchor="middle">both repeat for every physics step of exactly dt</text>
+            <text class="l" x="770" y="296" text-anchor="middle">drained particles are parked, respawned at the nozzle</text>
             <g class="n file"><rect x="20" y="30" width="200" height="52" rx="6"/>
               <text class="t" x="120" y="51" text-anchor="middle">scenes/fountain.json</text>
               <text class="s" x="120" y="70" text-anchor="middle">time, material, water, jet</text></g>
             <g class="n file"><rect x="20" y="110" width="200" height="52" rx="6"/>
               <text class="t" x="120" y="131" text-anchor="middle">basin.json</text>
-              <text class="s" x="120" y="150" text-anchor="middle">scripts/assets/basin/</text></g>
+              <text class="s" x="120" y="150" text-anchor="middle">solids + drain region</text></g>
             <g class="n"><rect x="270" y="50" width="220" height="90" rx="6"/>
-              <text class="t" x="380" y="73" text-anchor="middle">FluidApp::reset() :202</text>
-              <text class="s" x="380" y="93" text-anchor="middle">loadFluidScene() :61</text>
-              <text class="s" x="380" y="111" text-anchor="middle">addSolid() per box</text>
-              <text class="s" x="380" y="129" text-anchor="middle">fillBlock() :97</text></g>
+              <text class="t" x="380" y="73" text-anchor="middle">FluidApp::reset() :203</text>
+              <text class="s" x="380" y="93" text-anchor="middle">loadFluidScene() :62</text>
+              <text class="s" x="380" y="111" text-anchor="middle">addSolid, setDrain</text>
+              <text class="s" x="380" y="129" text-anchor="middle">fillBlock() :101 (full)</text></g>
             <g class="n core"><rect x="540" y="30" width="220" height="70" rx="6"/>
-              <text class="t" x="650" y="53" text-anchor="middle">FluidSolver(material) :10</text>
-              <text class="s" x="650" y="73" text-anchor="middle">spacing h/2, mass so a full</text>
-              <text class="s" x="650" y="89" text-anchor="middle">lattice has rest density</text></g>
+              <text class="t" x="650" y="53" text-anchor="middle">FluidSolver() :41</text>
+              <text class="s" x="650" y="73" text-anchor="middle">Device::Gpu or Device::Cpu</text>
+              <text class="s" x="650" y="89" text-anchor="middle">spacing h/2, mass</text></g>
             <g class="n core"><rect x="540" y="120" width="220" height="60" rx="6"/>
-              <text class="t" x="650" y="143" text-anchor="middle">rebuildBoundary() :243</text>
+              <text class="t" x="650" y="143" text-anchor="middle">rebuildBoundary() :282</text>
               <text class="s" x="650" y="163" text-anchor="middle">wall particle lattice</text></g>
             <g class="n"><rect x="270" y="220" width="220" height="70" rx="6"/>
-              <text class="t" x="380" y="243" text-anchor="middle">advanceFrame() :239</text>
+              <text class="t" x="380" y="243" text-anchor="middle">advanceFrame() :247</text>
               <text class="s" x="380" y="263" text-anchor="middle">steps to the nearest step,</text>
-              <text class="s" x="380" y="279" text-anchor="middle">then drawWater() :225</text></g>
+              <text class="s" x="380" y="279" text-anchor="middle">then drawWater() :229</text></g>
             <g class="n"><rect x="540" y="210" width="220" height="60" rx="6"/>
-              <text class="t" x="650" y="233" text-anchor="middle">FountainEmitter::update() :123</text>
-              <text class="s" x="650" y="253" text-anchor="middle">emit disc, or pump at max</text></g>
+              <text class="t" x="650" y="233" text-anchor="middle">FountainEmitter::update() :128</text>
+              <text class="s" x="650" y="253" text-anchor="middle">respawn() a disc of drained water</text></g>
             <g class="n core"><rect x="800" y="210" width="180" height="60" rx="6"/>
-              <text class="t" x="890" y="233" text-anchor="middle">FluidSolver::step() :119</text>
-              <text class="s" x="890" y="253" text-anchor="middle">one PBF step (below)</text></g>
+              <text class="t" x="890" y="233" text-anchor="middle">FluidSolver::step() :155</text>
+              <text class="s" x="890" y="253" text-anchor="middle">GPU or CPU (below)</text></g>
           </svg>
         </div>
-        <figcaption>The fountain adds a disc of particles each time the previous disc has moved one spacing, so new particles start at the rest distance. Once <code>max_particles</code> exist it becomes a pump and moves the lowest particles in the pool back to the nozzle, so the water keeps flowing with a constant amount. The tuning sliders change <code>FluidSolver::tuning</code> while it runs.</figcaption>
+        <figcaption>The basin starts full. Water that falls into the drain hole in the floor is parked (kept, but not simulated or drawn); the fountain is the pump and releases a disc of parked particles each time the previous disc has moved one spacing. No particle is ever created or destroyed. <b>Run on the GPU</b> rebuilds the solver on the other device; the tuning sliders change <code>FluidSolver::tuning</code> while it runs.</figcaption>
       </figure>
       <figure>
         <div class="scroll">
-          <svg viewBox="0 0 1000 350" role="img" aria-label="One PBF step: apply gravity and predict positions, find neighbours with the hash map, then repeat: compute densities and lambdas, compute position corrections with artificial pressure, keep particles out of the walls. Finally compute velocities from the corrected positions, apply XSPH viscosity and commit the positions.">
+          <svg viewBox="0 0 1000 420" role="img" aria-label="One PBF step runs eleven phases, one particle per thread, either as OpenMP loops in stepCpu or as CUDA kernels in FluidGpu::step: gravity and prediction, cell keys, sorting into the grid, neighbour search, then repeated density and lambda, corrections and collisions with reused neighbour lists, then velocities, viscosity and commit with the drain.">
             <defs><marker id="k2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0L10 5L0 10z"/></marker></defs>
-            <g class="n group"><rect x="20" y="140" width="960" height="112" rx="10"/></g>
-            <text class="t" x="36" y="160">repeat material.iterations times (4)</text>
-            <path class="e" d="M210 75 H238" marker-end="url(#k2)"/>
-            <path class="e" d="M345 110 V128 H165 V163" marker-end="url(#k2)"/>
-            <path class="e" d="M290 200 H368" marker-end="url(#k2)"/>
-            <path class="e" d="M640 200 H718" marker-end="url(#k2)"/>
-            <path class="e" d="M840 235 V244 H165 V237" marker-end="url(#k2)"/>
-            <path class="e" d="M500 252 V273" marker-end="url(#k2)"/>
-            <path class="e" d="M540 305 H598" marker-end="url(#k2)"/>
-            <text class="l" x="508" y="268">after the last iteration</text>
-            <g class="n"><rect x="20" y="40" width="190" height="70" rx="6"/>
-              <text class="t" x="115" y="63" text-anchor="middle">1  predict  :119</text>
-              <text class="s" x="115" y="83" text-anchor="middle">v += g dt</text>
-              <text class="s" x="115" y="99" text-anchor="middle">p* = x + v dt</text></g>
-            <g class="n"><rect x="240" y="40" width="210" height="70" rx="6"/>
-              <text class="t" x="345" y="63" text-anchor="middle">2  findNeighbours() :99</text>
-              <text class="s" x="345" y="83" text-anchor="middle">hash map: cell -&gt; particles</text>
-              <text class="s" x="345" y="99" text-anchor="middle">27 cells, keep r &lt; h</text></g>
-            <g class="n ext"><rect x="490" y="40" width="490" height="70" rx="6"/>
-              <text class="t" x="506" y="63">Data (one entry per particle)</text>
-              <text class="s" x="506" y="83">std::vector: position, velocity, predicted, lambda, density</text>
-              <text class="s" x="506" y="99">unordered_map&lt;cell, particles&gt;: water grid, wall grid</text></g>
-            <g class="n core"><rect x="40" y="165" width="250" height="70" rx="6"/>
-              <text class="t" x="165" y="188" text-anchor="middle">computeLambdas() :150</text>
-              <text class="s" x="165" y="208" text-anchor="middle">rho_i over water + wall</text>
-              <text class="s" x="165" y="224" text-anchor="middle">C_i = rho_i/rho_0 - 1, lambda_i</text></g>
-            <g class="n core"><rect x="370" y="165" width="270" height="70" rx="6"/>
-              <text class="t" x="505" y="188" text-anchor="middle">computeCorrections() :181</text>
-              <text class="s" x="505" y="208" text-anchor="middle">dp from lambda_i + lambda_j</text>
-              <text class="s" x="505" y="224" text-anchor="middle">+ s_corr :65 (anti-clustering)</text></g>
-            <g class="n core"><rect x="720" y="165" width="240" height="70" rx="6"/>
-              <text class="t" x="840" y="188" text-anchor="middle">keepOutOfSolids() :216</text>
-              <text class="s" x="840" y="208" text-anchor="middle">p* += dp, then push out</text>
-              <text class="s" x="840" y="224" text-anchor="middle">of walls and ground</text></g>
-            <g class="n"><rect x="240" y="275" width="300" height="60" rx="6"/>
-              <text class="t" x="390" y="298" text-anchor="middle">4  v = (p* - x) / dt</text>
-              <text class="s" x="390" y="318" text-anchor="middle">applyViscosity() :200 (XSPH)</text></g>
-            <g class="n"><rect x="600" y="275" width="200" height="60" rx="6"/>
-              <text class="t" x="700" y="298" text-anchor="middle">commit</text>
-              <text class="s" x="700" y="318" text-anchor="middle">position = p*</text></g>
+            <g class="n group"><rect x="10" y="195" width="980" height="125" rx="10"/></g>
+            <text class="t" x="320" y="213">repeat iterations (4): neighbour lists reused, distances recomputed</text>
+            <path class="e" d="M330 76 V92 H130 V108" marker-end="url(#k2)"/>
+            <path class="e" d="M670 76 V92 H130"/>
+            <path class="e" d="M240 140 H263" marker-end="url(#k2)"/>
+            <path class="e" d="M485 140 H508" marker-end="url(#k2)"/>
+            <path class="e" d="M730 140 H753" marker-end="url(#k2)"/>
+            <path class="e" d="M865 170 V185 H170 V223" marker-end="url(#k2)"/>
+            <path class="e" d="M300 255 H368" marker-end="url(#k2)"/>
+            <path class="e" d="M640 255 H708" marker-end="url(#k2)"/>
+            <path class="e" d="M840 285 V305 H240 V287" marker-end="url(#k2)"/>
+            <path class="e" d="M110 320 V343" marker-end="url(#k2)"/>
+            <path class="e" d="M300 375 H368" marker-end="url(#k2)"/>
+            <path class="e" d="M640 375 H708" marker-end="url(#k2)"/>
+            <text class="l" x="500" y="88" text-anchor="middle">same phases (FluidKernels.hpp)</text>
+            <g class="n"><rect x="180" y="20" width="300" height="56" rx="6"/>
+              <text class="t" x="330" y="42" text-anchor="middle">stepCpu() :187</text>
+              <text class="s" x="330" y="62" text-anchor="middle">CPU: one OpenMP loop per phase</text></g>
+            <g class="n ext"><rect x="520" y="20" width="300" height="56" rx="6"/>
+              <text class="t" x="670" y="42" text-anchor="middle">FluidGpu::step() :111</text>
+              <text class="s" x="670" y="62" text-anchor="middle">GPU: one CUDA kernel per phase</text></g>
+            <g class="n core"><rect x="20" y="110" width="220" height="60" rx="6"/>
+              <text class="t" x="130" y="133" text-anchor="middle">1-2 predict() :147</text>
+              <text class="s" x="130" y="153" text-anchor="middle">gravity, p* = x + v dt</text></g>
+            <g class="n core"><rect x="265" y="110" width="220" height="60" rx="6"/>
+              <text class="t" x="375" y="133" text-anchor="middle">3 computeBucket() :155</text>
+              <text class="s" x="375" y="153" text-anchor="middle">cell key -&gt; bucket</text></g>
+            <g class="n core"><rect x="510" y="110" width="220" height="60" rx="6"/>
+              <text class="t" x="620" y="133" text-anchor="middle">4 findBucketRange() :162</text>
+              <text class="s" x="620" y="153" text-anchor="middle">sort by bucket, start/end</text></g>
+            <g class="n core"><rect x="755" y="110" width="220" height="60" rx="6"/>
+              <text class="t" x="865" y="133" text-anchor="middle">5 findNeighbours() :171</text>
+              <text class="s" x="865" y="153" text-anchor="middle">27 cells, up to 64 each</text></g>
+            <g class="n core"><rect x="40" y="225" width="260" height="60" rx="6"/>
+              <text class="t" x="170" y="248" text-anchor="middle">6 computeLambda() :202</text>
+              <text class="s" x="170" y="268" text-anchor="middle">density, C = rho/rho_0 - 1, lambda</text></g>
+            <g class="n core"><rect x="370" y="225" width="270" height="60" rx="6"/>
+              <text class="t" x="505" y="248" text-anchor="middle">7 computeCorrection() :227</text>
+              <text class="s" x="505" y="268" text-anchor="middle">lambda_i + lambda_j + s_corr</text></g>
+            <g class="n core"><rect x="710" y="225" width="260" height="60" rx="6"/>
+              <text class="t" x="840" y="248" text-anchor="middle">8 applyCorrection() :243</text>
+              <text class="s" x="840" y="268" text-anchor="middle">p* += dp, basin collisions</text></g>
+            <g class="n core"><rect x="40" y="345" width="260" height="60" rx="6"/>
+              <text class="t" x="170" y="368" text-anchor="middle">9 updateVelocity() :249</text>
+              <text class="s" x="170" y="388" text-anchor="middle">v = (p* - x) / dt</text></g>
+            <g class="n core"><rect x="370" y="345" width="270" height="60" rx="6"/>
+              <text class="t" x="505" y="368" text-anchor="middle">10 applyViscosity() :255</text>
+              <text class="s" x="505" y="388" text-anchor="middle">XSPH, written to vNew</text></g>
+            <g class="n core"><rect x="710" y="345" width="260" height="60" rx="6"/>
+              <text class="t" x="840" y="368" text-anchor="middle">11 commit() :267</text>
+              <text class="s" x="840" y="388" text-anchor="middle">x = p*; in the drain: park</text></g>
           </svg>
         </div>
-        <figcaption>Walls are immovable water particles: a lattice with the rest spacing, its first layer half a spacing inside every exposed wall face and two layers deep. They count in each particle's density and in grad C, but have no lambda of their own (lambda_j = 0). The geometric constraint keeps particle centres half a spacing outside the walls, so water touches the wall at exactly the rest distance. The free surface has no constraint; s_corr = -k (W(r)/W(&Delta;q))^n prevents clustering. Defaults (epsilon 1500, k 0.0001, &Delta;q 0.2h, n 4) were found by experiment; the paper's k = 0.1 explodes at this scale.</figcaption>
+        <figcaption>Every phase handles one particle and only reads what the previous phase finished for all particles (Jacobi), so all particles of a phase run in parallel; the functions are plain float code marked <code>__host__ __device__</code>, so CPU and GPU run identical physics (the tests compare them). The grid hashes cells of size h into a power-of-two table and sorts particle indices by bucket; wall particles are sorted into the same table once. Walls are immovable water particles two lattice layers deep that count in the density (lambda_j = 0); the geometric constraint keeps centres half a spacing outside the walls. After each GPU step only the particle states come back to the host (<code>parkDrainedParticles()</code> :212); positions are downloaded only when read. Defaults: epsilon 1500, k 0.0001, &Delta;q 0.2h, n 4. Speed for 6144 particles: GPU 1.5 ms/step, CPU 7.7 ms/step.</figcaption>
       </figure>
     </div>
 
@@ -801,7 +813,7 @@ td.what { min-width: 260px; }
             <g class="n core"><rect x="340" y="130" width="240" height="70" rx="6"/>
               <text class="t" x="460" y="154" text-anchor="middle">fft_core (static library)</text>
               <text class="s" x="460" y="176" text-anchor="middle">model, materials, solvers,</text>
-              <text class="s" x="460" y="192" text-anchor="middle">agents, interactions, io</text></g>
+              <text class="s" x="460" y="192" text-anchor="middle">agents, interactions, io (+ CUDA)</text></g>
             <g class="n ext"><rect x="340" y="252" width="240" height="56" rx="6"/>
               <text class="t" x="460" y="274" text-anchor="middle">Eigen3, nlohmann_json</text>
               <text class="s" x="460" y="294" text-anchor="middle">Ubuntu packages</text></g>
@@ -819,7 +831,7 @@ td.what { min-width: 260px; }
               <text class="s" x="130" y="294" text-anchor="middle">runs build.sh headless</text></g>
           </svg>
         </div>
-        <figcaption>One test program per engine (<code>tests/test_rigid.cpp</code>, <code>test_fly.cpp</code>, <code>test_fruit.cpp</code>) plus <code>test_io.cpp</code> (load, save, validation, fluid stop) and <code>test_fluid.cpp</code> (lattice density, hash map against brute force, settling pool, coupling refusal) and <code>test_materials.cpp</code>. <code>bootstrap_wsl.sh</code> installs packages and Blender, then calls <code>build.sh</code>.</figcaption>
+        <figcaption>With a CUDA compiler, <code>fft_core</code> also contains <code>FluidGpu.cu</code> (the Dockerfile and <code>bootstrap_wsl.sh</code> install it); otherwise the fluid runs on the CPU only. One test program per engine (<code>tests/test_rigid.cpp</code>, <code>test_fly.cpp</code>, <code>test_fruit.cpp</code>) plus <code>test_io.cpp</code> (load, save, validation, fluid stop) and <code>test_fluid.cpp</code> (lattice density, spatial grid against brute force, settling pool, drain, coupling refusal, and GPU against CPU when a GPU is present) and <code>test_materials.cpp</code>. <code>bootstrap_wsl.sh</code> installs packages and Blender, then calls <code>build.sh</code>.</figcaption>
       </figure>
     </div>
   </section>
@@ -875,7 +887,7 @@ td.what { min-width: 260px; }
         <tr><td>FlyController::step()</td><td class="where">src/agents/FlyController.cpp:25</td><td class="what">Steers each fly toward the nearest fruit with thrust capped at <code>fly_force</code>, including gravity compensation.</td></tr>
         <tr><td>RigidBodySolver::step()</td><td class="where">src/solvers/RigidBodySolver.cpp:89</td><td class="what">Gravity and integration, one-point ground contact with restitution and friction, then sphere-sphere impulses repeated <code>solver_iterations</code> times.</td></tr>
         <tr><td>FruitInteraction::step()</td><td class="where">src/interactions/FruitInteraction.cpp:20</td><td class="what">Shrinks a fruit's radius while a fly is within reach and scales its mass to keep density constant.</td></tr>
-        <tr><td>DeformableSolver, FluidSolver::step(Scene&amp;)</td><td class="where">src/solvers/DeformableSolver.cpp:6, FluidSolver.cpp:281</td><td class="what">Throw: the deformable solver is not written yet, and the fluid is not coupled to the rigid-body scene yet (it runs in <code>fft_fluid</code>).</td></tr>
+        <tr><td>DeformableSolver, FluidSolver::step(Scene&amp;)</td><td class="where">src/solvers/DeformableSolver.cpp:6, FluidSolver.cpp:318</td><td class="what">Throw: the deformable solver is not written yet, and the fluid is not coupled to the rigid-body scene yet (it runs in <code>fft_fluid</code>).</td></tr>
         <tr><td>Body::inverseInertia()</td><td class="where">src/model/Body.cpp:4</td><td class="what">World-space inverse inertia for a sphere or box from its current mass, size and rotation; zero for fixed bodies.</td></tr>
       </table></div>
     </div>
@@ -883,19 +895,17 @@ td.what { min-width: 260px; }
     <div class="group">
       <h3>Fluid lab (fft_fluid) and PBF</h3>
       <div class="tablewrap"><table>
-        <tr><td>fft_fluid main()</td><td class="where">apps/fluid_lab.cpp:321</td><td class="what">Picks the scene (argument or <code>scenes/fountain.json</code>), starts Polyscope and hands <code>FluidApp::ui()</code> to its frame loop.</td></tr>
-        <tr><td>loadFluidScene()</td><td class="where">apps/fluid_lab.cpp:61</td><td class="what">Reads the fluid scene and the basin model it points to.</td></tr>
-        <tr><td>FluidApp::reset()</td><td class="where">apps/fluid_lab.cpp:202</td><td class="what">Builds the solver, adds the basin boxes, fills the water block, creates the fountain and draws everything.</td></tr>
-        <tr><td>advanceFrame(), playRealTime()</td><td class="where">apps/fluid_lab.cpp:239, :254</td><td class="what">Whole physics steps up to the step nearest to the frame time, at real-time pace (slow motion when behind).</td></tr>
-        <tr><td>FountainEmitter::update()</td><td class="where">apps/fluid_lab.cpp:123</td><td class="what">Emits a disc of particles every spacing/speed seconds; at <code>max_particles</code> it pumps the lowest particles back to the nozzle.</td></tr>
-        <tr><td>FluidSolver()</td><td class="where">src/solvers/FluidSolver.cpp:10</td><td class="what">Kernel radius h, spacing h/2, kernel constants, and the particle mass that gives rest density inside a full lattice.</td></tr>
-        <tr><td>addSolid(), rebuildBoundary()</td><td class="where">src/solvers/FluidSolver.cpp:42, :243</td><td class="what">Stores a solid box and rebuilds the wall particles: lattice points inside the solids within two spacings of open space.</td></tr>
-        <tr><td>step(dt, gravity)</td><td class="where">src/solvers/FluidSolver.cpp:119</td><td class="what">One PBF step: predict, neighbours, iterations of lambdas/corrections/collisions, velocities, viscosity, commit.</td></tr>
-        <tr><td>findNeighbours(), cellKey()</td><td class="where">src/solvers/FluidSolver.cpp:99, :76</td><td class="what">Hash map from grid cell (size h) to particles; each particle checks its 27 cells and keeps water and wall particles closer than h.</td></tr>
-        <tr><td>computeLambdas()</td><td class="where">src/solvers/FluidSolver.cpp:150</td><td class="what">Density from water and wall particles (poly6), constraint C = rho/rho_0 - 1 and its Lagrange multiplier lambda (spiky gradients).</td></tr>
-        <tr><td>computeCorrections(), artificialPressure()</td><td class="where">src/solvers/FluidSolver.cpp:181, :65</td><td class="what">Position correction from both particles' lambdas plus the artificial pressure s_corr.</td></tr>
-        <tr><td>keepOutOfSolids()</td><td class="where">src/solvers/FluidSolver.cpp:216</td><td class="what">Geometric non-penetration: pushes a particle out of a box through the nearest face and above the ground.</td></tr>
-        <tr><td>applyViscosity()</td><td class="where">src/solvers/FluidSolver.cpp:200</td><td class="what">XSPH: blends each velocity towards its neighbours' by the material's viscosity factor.</td></tr>
+        <tr><td>fft_fluid main()</td><td class="where">apps/fluid_lab.cpp:339</td><td class="what">Picks the scene (argument or <code>scenes/fountain.json</code>), starts Polyscope and hands <code>FluidApp::ui()</code> to its frame loop.</td></tr>
+        <tr><td>loadFluidScene()</td><td class="where">apps/fluid_lab.cpp:62</td><td class="what">Reads the fluid scene and the basin model with its solids and drain.</td></tr>
+        <tr><td>FluidApp::reset()</td><td class="where">apps/fluid_lab.cpp:203</td><td class="what">Builds the solver on the GPU or CPU, adds the basin and drain, fills the basin with water, creates the fountain and draws everything.</td></tr>
+        <tr><td>advanceFrame(), playRealTime()</td><td class="where">apps/fluid_lab.cpp:247, :262</td><td class="what">Whole physics steps up to the step nearest to the frame time, at real-time pace (slow motion when behind).</td></tr>
+        <tr><td>FountainEmitter::update()</td><td class="where">apps/fluid_lab.cpp:128</td><td class="what">The pump: every spacing/speed seconds, if enough water is in the drain, <code>respawn()</code>s a disc of it at the nozzle.</td></tr>
+        <tr><td>FluidSolver()</td><td class="where">src/solvers/FluidSolver.cpp:41</td><td class="what">Device choice, kernel radius h, spacing h/2 and the particle mass that gives rest density inside a full lattice.</td></tr>
+        <tr><td>addSolid(), setDrain(), rebuildBoundary()</td><td class="where">src/solvers/FluidSolver.cpp:74, :81, :282</td><td class="what">Stores the solid boxes and the drain region; wall particles are the lattice points inside the solids within two spacings of open space.</td></tr>
+        <tr><td>step(dt, gravity)</td><td class="where">src/solvers/FluidSolver.cpp:155</td><td class="what">Prepares the grid when needed (<code>prepareGrid()</code> :126), runs one step on the GPU or the CPU (<code>stepCpu()</code> :187), then parks drained particles.</td></tr>
+        <tr><td>respawn(), parkDrainedParticles()</td><td class="where">src/solvers/FluidSolver.cpp:220, :212</td><td class="what">Moves particles between the drain and the simulation; the total never changes.</td></tr>
+        <tr><td>predict() ... commit()</td><td class="where">include/fft/solvers/FluidKernels.hpp:147-267</td><td class="what">The eleven phases for one particle: predict, cell key, grid range, neighbours, lambda, correction, collisions, velocity, viscosity, commit with drain.</td></tr>
+        <tr><td>FluidGpu::upload(), step()</td><td class="where">src/solvers/FluidGpu.cu:73, :111</td><td class="what">Copies the particles and sorted walls to the GPU; one CUDA kernel per phase, grid sorted with Thrust. Built only when CMake finds nvcc.</td></tr>
       </table></div>
     </div>
 

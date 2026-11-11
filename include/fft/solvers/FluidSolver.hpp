@@ -1,10 +1,11 @@
 #pragma once
 #include "fft/materials/FluidMaterial.hpp"
 #include "fft/model/Scene.hpp"
-#include <cstdint>
-#include <unordered_map>
+#include "fft/solvers/FluidKernels.hpp"
+#include <memory>
 #include <vector>
 namespace fft {
+class FluidGpu;
 
 // A solid axis-aligned box the fluid cannot enter, e.g. the floor or a wall of the basin.
 struct SolidBox {
@@ -13,13 +14,18 @@ struct SolidBox {
 
 // Position Based Fluids (Macklin & Mueller 2013) on its own set of particles.
 //
-//  - Fluid particles: position, velocity, predicted position, lambda and density, one entry
-//    per particle in each vector.
-//  - Boundary particles: immovable particles sampled on the solid boxes. They count in the
-//    density like water, so a particle next to a wall still sees a full neighbourhood.
-//    A geometric constraint additionally keeps every particle out of the solids.
-//  - Neighbours: a hash map from grid cell (size = kernel radius h) to the particles in it.
-//  - Free surface: no constraint; artificial pressure (s_corr) prevents clustering.
+//  - Every step runs the phases in FluidKernels.hpp, one particle per thread, Jacobi style:
+//    gravity, predict, cell keys, grid, neighbours, densities and lambda, corrections,
+//    basin collisions, velocities, viscosity. The same code runs on the CPU (OpenMP) and,
+//    when built with CUDA, on the GPU.
+//  - Neighbours: cells of size h hashed into buckets; particle indices are sorted by bucket
+//    and each bucket stores where its range starts and ends (GPU-friendly, no hash map).
+//    Neighbour lists are built once per step and reused in every iteration; distances,
+//    densities and gradients are recomputed from the updated positions.
+//  - Walls: immovable particles sampled inside the solid boxes count in the density; a
+//    geometric constraint keeps water out of the solids. The free surface is unconstrained.
+//  - Drain: a particle that enters the drain region is parked (kept, but not simulated or
+//    shown) until respawn() puts it back, so the number of particles never changes.
 //
 // Units: m, kg, s. Each step has exactly the given length.
 class FluidSolver {
@@ -35,13 +41,20 @@ class FluidSolver {
     double tensileDistance = .2;    // [delta q] as a fraction of h
     int tensileExponent = 4;        // [n]
   };
+  enum class Device { Cpu, Gpu };
 
-  explicit FluidSolver(FluidMaterial material = {});
+  explicit FluidSolver(FluidMaterial material = {}, Device device = Device::Cpu);
+  ~FluidSolver();
+  FluidSolver(const FluidSolver&) = delete;
+  FluidSolver& operator=(const FluidSolver&) = delete;
+
+  static bool gpuAvailable();  // built with CUDA and a CUDA device is present
+  Device device() const { return onDevice; }
 
   // Scene setup
   void addParticle(const Vec3& position, const Vec3& velocity = Vec3::Zero());
-  void setParticle(size_t i, const Vec3& position, const Vec3& velocity);
-  void addSolid(const SolidBox& box);  // collision box + boundary particles on its surface
+  void addSolid(const SolidBox& box);  // collision box + wall particles inside it
+  void setDrain(const SolidBox& region);
   void setGround(double z) { groundZ = z; }
   Tuning tuning;
 
@@ -51,61 +64,70 @@ class FluidSolver {
   // Coupling with the rigid-body Scene is not implemented yet: throws.
   void step(Scene& scene, double dt) const;
 
-  // Read access
-  size_t size() const { return position.size(); }
-  const std::vector<Vec3>& positions() const { return position; }
-  const std::vector<Vec3>& velocities() const { return velocity; }
-  const std::vector<double>& densities() const { return density; }  // from the last step
-  const std::vector<int>& neighboursOf(size_t i) const { return fluidNeighbours[i]; }
-  const std::vector<Vec3>& boundaryParticles() const { return boundary; }
+  // Drain: parked particles can be put back, e.g. at a fountain nozzle.
+  size_t drainedCount() const { return parked.size(); }
+  void respawn(const std::vector<Vec3>& positions, const Vec3& velocity);  // at most drainedCount()
+
+  // Read access (copied from the GPU when needed). Parked particles keep their last values.
+  size_t size() const { return x.size(); }  // all particles, including parked ones
+  bool isActive(size_t i) const { return state[i] == pbf::kActive; }
+  const std::vector<Vec3>& positions() const;
+  const std::vector<Vec3>& velocities() const;
+  const std::vector<double>& densities() const;  // from the last step
+  std::vector<int> neighboursOf(size_t i) const;  // water neighbours from the last step
+  const std::vector<Vec3>& boundaryParticles() const { return wallPositions; }
   const std::vector<SolidBox>& solids() const { return solidBoxes; }
   const FluidMaterial& materialUsed() const { return material; }
   double particleSpacing() const { return spacing; }  // rest distance between particles = h / 2
   double particleMass() const { return mass; }
 
  private:
-  using CellKey = std::int64_t;
-  using Grid = std::unordered_map<CellKey, std::vector<int>>;
+  pbf::Params params(double dt, const Vec3& gravity) const;
+  pbf::Water hostWater() const;
+  pbf::Wall hostWall() const;
+  void prepareGrid();  // sizes the bucket table and sorts the wall particles into it
+  void stepCpu(const pbf::Params& c);
+  void parkDrainedParticles();
+  void markHostChanged() { hostCacheValid = false; }
+  void downloadIfNeeded() const;
+  void syncFromGpu() const;  // GPU -> host arrays (positions, velocities, densities, states)
 
-  // SPH kernels (Mueller et al. 2003)
-  double poly6(double r2) const;          // W(r), takes r^2
-  Vec3 spikyGradient(const Vec3& d) const;  // grad W(d) with respect to the first particle
-  double artificialPressure(double r2) const;
-
-  // Spatial hash
-  CellKey cellKey(const Vec3& p) const;
-  void insert(Grid& grid, const Vec3& p, int index) const;
-  template <class F>
-  void forEachNearby(const Grid& grid, const Vec3& p, F visit) const;
-
-  // Algorithm steps
-  void findNeighbours();
-  void computeLambdas();
-  void computeCorrections();
-  void applyViscosity();
-  void keepOutOfSolids(Vec3& p) const;
-
-  // Boundary setup
+  // Walls
   void rebuildBoundary();
   bool insideAnySolid(const Vec3& p) const;
   bool nearOpenSpace(const Vec3& p) const;
 
   FluidMaterial material;
-  double h;        // kernel radius
-  double spacing;  // particle spacing at rest
-  double mass;     // chosen so that a particle inside a full lattice has the rest density
-  double poly6Factor, spikyFactor;
+  Device onDevice;
+  double h, spacing, mass;
   double groundZ = -1e9;
-
-  // One entry per fluid particle
-  std::vector<Vec3> position, velocity, predicted, correction;
-  std::vector<double> lambda, density;
-  std::vector<std::vector<int>> fluidNeighbours, boundaryNeighbours;
-
-  // Static geometry
   std::vector<SolidBox> solidBoxes;
-  std::vector<Vec3> boundary;
-  Grid boundaryGrid;
-  Grid fluidGrid;  // rebuilt every step
+  bool hasDrain = false;
+  SolidBox drain;
+
+  // Water, one entry per particle. With the GPU these are host copies, refreshed from the
+  // GPU when read (hence mutable).
+  mutable std::vector<pbf::F3> x, v, p, dp, vNew;
+  mutable std::vector<float> lambda, density;
+  mutable std::vector<uint8_t> state;
+  std::vector<size_t> parked;  // particles waiting in the drain
+
+  // Grid and neighbour lists
+  uint32_t tableSize = 0;
+  mutable std::vector<uint32_t> bucket;
+  mutable std::vector<int> sorted, bucketStart, bucketEnd;
+  mutable std::vector<int> neighbourCount, neighbours, wallCount, walls;
+
+  // Wall particles, sorted by bucket
+  std::vector<Vec3> wallPositions;
+  std::vector<pbf::F3> wallX;
+  std::vector<int> wallBucketStart, wallBucketEnd;
+
+  // Double-precision copies for read access
+  mutable bool hostCacheValid = false;
+  mutable std::vector<Vec3> positionCache, velocityCache;
+  mutable std::vector<double> densityCache;
+
+  std::unique_ptr<FluidGpu> gpu;  // only used with Device::Gpu (CUDA builds)
 };
 }

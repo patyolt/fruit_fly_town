@@ -34,6 +34,10 @@ ctest --preset dev                 # only rerun the tests of the last dev build
 
 Rebuild after every code change. Programs end up in `build/<preset>/`.
 
+When CMake finds the CUDA compiler it builds the GPU fluid solver too and prints
+`Fluid solver: CPU and GPU (CUDA …)`; otherwise it prints `Fluid solver: CPU only` and
+everything else works the same. See [Setup](#setup-new-teammate) for installing CUDA.
+
 ## 2. The editor: `fft_app`
 
 Start it in any of these ways:
@@ -131,7 +135,8 @@ It prints the folder it saved, e.g. `Saved run to …/runs/2026-11-09_21-40-12`.
 ## 4. The fluid lab: `fft_fluid`
 
 A separate app for the water: Position Based Fluids (Macklin & Müller 2013) in a basin
-with a fountain, shown live in Polyscope. It is not coupled to the rigid bodies yet.
+with a fountain, shown live in Polyscope, on the GPU (CUDA) or the CPU. It is not coupled
+to the rigid bodies yet.
 
 ```bash
 build/dev/fft_fluid                       # opens scenes/fountain.json
@@ -140,34 +145,59 @@ build/dev/fft_fluid path/to/fluid.json    # another fluid scene
 
 - **Play / Pause / Step / Reset**, real-time pacing like `fft_app`; **Reload scene**
   re-reads the scene and basin files.
-- **Fountain on** toggles the jet. Once `max_particles` exist, the fountain becomes a pump
-  and reuses the lowest particles in the pool, so the water keeps flowing.
+- **Run on the GPU** (on by default when CUDA and an NVIDIA GPU are available) switches
+  between the CUDA and the CPU (OpenMP) solver; the scene restarts.
+- **Fountain on** toggles the jet.
 - **Colour by speed / density error**, **Show wall particles** (the basin's boundary particles).
 - **PBF tuning (live)**: epsilon, artificial pressure k, Δq and n, applied immediately.
-- **Statistics**: particle counts, simulated time, ms per step, mean/worst density error,
-  fastest particle.
+- **Statistics**: particles in the pool and jet and in the drain, simulated time, ms per
+  step and device, mean/worst density error, fastest particle.
+
+### Drain and fountain: the water never changes
+
+The basin starts full of still water. Its floor has a drain hole; water that falls into
+the drain region leaves the pool and is parked (not simulated, not drawn). The fountain is
+the pump: it releases a disc of parked particles at the nozzle each time the previous disc
+has moved one spacing, so no particle is ever created or destroyed. In the default scene
+6144 particles stay 6144; about 300 per second flow through the drain and the jet.
 
 Files:
 
 - `scenes/fountain.json`: time settings, fluid material (rest density, XSPH viscosity,
-  kernel radius h, solver iterations), the basin file, the block of still water and the
-  fountain (nozzle, direction, speed, radius, max particles).
-- `scripts/assets/basin/basin.json`: the basin model, five solid boxes (floor and walls).
+  kernel radius h, solver iterations), the basin file, the block of water filled at the
+  start (up to 0.45 m) and the fountain (nozzle, direction, speed, radius).
+- `scripts/assets/basin/basin.json`: the basin model, solid boxes (four floor pieces around
+  the drain hole and four walls) and the `drain` region.
 
-How the solver works (`src/solvers/FluidSolver.cpp`), per step of exactly `timestep`:
+### How the solver works
 
-1. Gravity, then predict positions.
-2. Find neighbours with a hash map from grid cell (size h) to particles.
-3. Repeat `iterations` times: density constraint ρ/ρ₀ − 1 and its Lagrange multiplier λ
-   per particle; position corrections with the artificial pressure s_corr against
-   clustering; keep particles out of the basin (geometric non-penetration).
-4. Velocities from the corrected positions, XSPH viscosity.
+Every step (exactly `timestep` long) runs the parallel PBF algorithm from the paper, one
+particle per thread. Each phase is one function in `include/fft/solvers/FluidKernels.hpp`
+and only reads results the previous phase finished for all particles (Jacobi style), so
+the same code runs as OpenMP loops on the CPU and as CUDA kernels on the GPU
+(`src/solvers/FluidGpu.cu`):
+
+1. Apply gravity. 2. Predict positions.
+3. Calculate spatial cell keys: each particle's cell (size h) hashed into a bucket.
+4. Construct the spatial grid: sort the particle indices by bucket and store where each
+   bucket's range starts and ends (GPU-friendly, no hash map).
+5. Find neighbours in the 27 surrounding cells (water and wall particles, up to 64 each).
+6. Calculate densities and λ. 7. Calculate PBF corrections (with the artificial pressure
+   s_corr against clustering). 8. Basin collisions (geometric non-penetration).
+   Steps 6–8 repeat `iterations` times. The neighbour lists are reused, while distances,
+   densities and gradients are recalculated from the updated positions.
+9. Update velocities from the corrected positions, then XSPH viscosity, then commit; a
+   particle that entered the drain is parked.
 
 The basin walls are made of immovable water particles (two lattice layers inside each wall)
 that count in the density, plus the geometric constraint. The free surface has no
 constraint. Particle spacing is h/2; the mass is chosen so a fully surrounded particle has
 exactly the rest density. The default tuning (epsilon 1500, k 0.0001, Δq 0.2h, n 4) was
 found by experiment; see the comment in `FluidSolver.hpp`.
+
+Speed on an RTX 2060 SUPER for the default scene (6144 particles, 1/240 s steps):
+GPU 1.5 ms per step (2.7× faster than real time), CPU on 12 cores 7.7 ms (0.5×).
+The test suite checks that the GPU and the CPU give the same result.
 
 ## 5. Saved runs
 
@@ -216,14 +246,42 @@ WAYLAND_DISPLAY= ~/.local/bin/blender --factory-startup --gpu-backend opengl \
 ## 7. Docker (same toolchain, no GUI)
 
 ```bash
-docker compose run --rm dev        # headless build + tests in a container
+docker compose run --rm dev                  # headless build + tests in a container (CPU)
+docker compose --profile gpu run --rm gpu    # the same with the NVIDIA GPU passed through
 ```
 
-## New teammate
+The image includes the CUDA compiler, so it always builds the GPU solver; the GPU tests
+only run in the `gpu` service. That needs Docker Desktop's WSL GPU support (Windows) or the
+NVIDIA Container Toolkit (Linux).
+
+## Setup (new teammate)
+
+On Ubuntu 26.04 (native or WSL), once:
 
 ```bash
-bash scripts/bootstrap_wsl.sh      # apt packages, Blender 5.2.3, then build + tests
+bash scripts/bootstrap_wsl.sh      # apt packages, CUDA compiler, Blender 5.2.3, then build + tests
 ```
+
+### CUDA for the GPU fluid solver
+
+`bootstrap_wsl.sh` already does this; to add CUDA to an existing setup:
+
+```bash
+sudo apt-get install -y cuda-nvcc-13-1 cuda-cudart-dev-13-1 cuda-cccl-13-1
+```
+
+These are the CUDA 13.1 compiler, runtime and Thrust from Ubuntu's `multiverse` repository
+(about 150 MB); they install to `/usr/local/cuda`. Then rebuild from scratch so CMake finds
+the compiler:
+
+```bash
+rm -rf build/dev && bash scripts/build.sh
+```
+
+Check: `/usr/local/cuda/bin/nvcc --version` prints release 13.1, the build prints
+`Fluid solver: CPU and GPU`, and `nvidia-smi` lists your GPU. In WSL the GPU driver is the
+normal Windows NVIDIA driver; do not install a Linux NVIDIA driver inside WSL. Without
+CUDA or an NVIDIA GPU everything still builds and the fluid runs on the CPU.
 
 ## Units
 
@@ -248,4 +306,5 @@ materials; `src/agents/` fly control; `src/interactions/` bites; `src/model/` sc
 simulation loop; `src/io/` JSON; `apps/` executables (`fruit_fly_town.cpp` = editor,
 `simulate.cpp` = terminal `fft_sim`, `fluid_lab.cpp` = `fft_fluid`);
 `scripts/blender_import.py` Blender renderer; `scripts/assets/` models such as the basin;
+`src/solvers/FluidGpu.cu` + `include/fft/solvers/FluidKernels.hpp` the GPU/CPU fluid phases;
 `tests/` one regression suite per module; `docs/` interfaces, plan and `run-graph.html`.

@@ -1,0 +1,4 @@
+# LeakSanitizer suppressions for the sanitize preset. The NVIDIA driver and CUDA runtime keep
+# small allocations alive until the process ends; they are not leaks in our code.
+leak:libcuda.so
+leak:libcudart

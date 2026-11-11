@@ -1,276 +1,313 @@
 #include "fft/solvers/FluidSolver.hpp"
+#ifdef FFT_CUDA
+#include "fft/solvers/FluidGpu.hpp"
+#endif
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 #include <stdexcept>
 #include <unordered_set>
 namespace fft {
+using namespace pbf;
+
+namespace {
+F3 toF3(const Vec3& v) { return {float(v.x()), float(v.y()), float(v.z())}; }
+Vec3 toVec3(F3 v) { return {v.x, v.y, v.z}; }
+Box toBox(const SolidBox& b) { return {toF3(b.min), toF3(b.max)}; }
+
+// Runs body(i) for i = 0 .. n-1 on all CPU cores.
+template <class Body>
+void parallelFor(int n, Body body) {
+#pragma omp parallel for
+  for (int i = 0; i < n; ++i) body(i);
+}
+
+uint32_t nextPowerOfTwo(size_t n) {
+  uint32_t size = 1;
+  while (size < n) size <<= 1;
+  return size;
+}
+}  // namespace
+
+#ifdef FFT_CUDA
+bool FluidSolver::gpuAvailable() { return FluidGpu::available(); }
+#else
+class FluidGpu {};  // CPU-only build: no GPU backend
+bool FluidSolver::gpuAvailable() { return false; }
+#endif
 
 // ---------------------------------------------------------------- setup
 
-FluidSolver::FluidSolver(FluidMaterial m) : material(m) {
+FluidSolver::FluidSolver(FluidMaterial m, Device device) : material(m), onDevice(device) {
+  if (device == Device::Gpu && !gpuAvailable()) throw std::runtime_error("No CUDA GPU available for the fluid solver");
   h = material.smoothing_radius;
   spacing = h / 2;
-  poly6Factor = 315.0 / (64.0 * M_PI * std::pow(h, 9));
-  spikyFactor = -45.0 / (M_PI * std::pow(h, 6));
+  mass = 0;  // set below; params() only needs h for the kernel sum
 
   // Mass per particle: sum the kernel over a perfect lattice with the rest spacing, so a
   // particle surrounded by water on all sides has exactly the rest density.
+  Params c = params(1, Vec3::Zero());
   double kernelSum = 0;
   int reach = int(std::ceil(h / spacing));
   for (int i = -reach; i <= reach; ++i)
     for (int j = -reach; j <= reach; ++j)
-      for (int k = -reach; k <= reach; ++k) kernelSum += poly6((i * i + j * j + k * k) * spacing * spacing);
+      for (int k = -reach; k <= reach; ++k) kernelSum += poly6(c, float((i * i + j * j + k * k) * spacing * spacing));
   mass = material.rest_density / kernelSum;
 }
 
-void FluidSolver::addParticle(const Vec3& p, const Vec3& v) {
-  position.push_back(p);
-  velocity.push_back(v);
-  predicted.push_back(p);
-  correction.push_back(Vec3::Zero());
-  lambda.push_back(0);
-  density.push_back(material.rest_density);
-  fluidNeighbours.emplace_back();
-  boundaryNeighbours.emplace_back();
-}
+FluidSolver::~FluidSolver() = default;
 
-void FluidSolver::setParticle(size_t i, const Vec3& p, const Vec3& v) {
-  position[i] = predicted[i] = p;
-  velocity[i] = v;
+void FluidSolver::addParticle(const Vec3& position, const Vec3& velocity) {
+  syncFromGpu();  // keep the latest state before the arrays grow
+  x.push_back(toF3(position));
+  v.push_back(toF3(velocity));
+  p.push_back(toF3(position));
+  dp.push_back({0, 0, 0});
+  vNew.push_back(toF3(velocity));
+  lambda.push_back(0);
+  density.push_back(float(material.rest_density));
+  state.push_back(kActive);
+  tableSize = 0;  // grid must be resized
+  markHostChanged();
 }
 
 void FluidSolver::addSolid(const SolidBox& box) {
+  if (int(solidBoxes.size()) >= kMaxSolids) throw std::runtime_error("Too many solid boxes for the fluid solver");
   solidBoxes.push_back(box);
   rebuildBoundary();
+  tableSize = 0;
 }
 
-// ---------------------------------------------------------------- kernels
-
-// Poly6 kernel W(r) = 315 / (64 pi h^9) (h^2 - r^2)^3, used for densities.
-double FluidSolver::poly6(double r2) const {
-  if (r2 >= h * h) return 0;
-  double d = h * h - r2;
-  return poly6Factor * d * d * d;
+void FluidSolver::setDrain(const SolidBox& region) {
+  hasDrain = true;
+  drain = region;
 }
 
-// Gradient of the spiky kernel, -45 / (pi h^6) (h - r)^2 d/|d|, used for constraint gradients.
-Vec3 FluidSolver::spikyGradient(const Vec3& d) const {
-  double r = d.norm();
-  if (r >= h || r < 1e-12) return Vec3::Zero();
-  return spikyFactor * (h - r) * (h - r) / r * d;
-}
-
-// s_corr = -k (W(r) / W(delta q))^n: a small repulsion that keeps surface particles from
-// clumping together (tensile instability), Macklin & Mueller section 4.
-double FluidSolver::artificialPressure(double r2) const {
+// All constants one step needs, in the float form the kernels use.
+Params FluidSolver::params(double dt, const Vec3& gravity) const {
+  Params c{};
+  c.h = float(h);
+  c.h2 = float(h * h);
+  c.poly6Factor = float(315.0 / (64.0 * M_PI * std::pow(h, 9)));
+  c.spikyFactor = float(-45.0 / (M_PI * std::pow(h, 6)));
+  c.radius = float(spacing / 2);
+  c.mass = float(mass);
+  c.restDensity = float(material.rest_density);
+  c.relaxation = float(tuning.relaxation);
+  c.tensileStrength = float(tuning.tensileStrength);
   double dq = tuning.tensileDistance * h;
-  double ratio = poly6(r2) / poly6(dq * dq);
-  double power = 1;
-  for (int n = 0; n < tuning.tensileExponent; ++n) power *= ratio;  // ratio^n, faster than std::pow
-  return -tuning.tensileStrength * power;
+  c.tensileReference = poly6(c, float(dq * dq));
+  c.tensileExponent = tuning.tensileExponent;
+  c.viscosity = float(material.viscosity);
+  c.gravity = toF3(gravity);
+  c.dt = float(dt);
+  c.groundZ = float(groundZ);
+  c.solidCount = int(solidBoxes.size());
+  for (size_t s = 0; s < solidBoxes.size(); ++s) c.solids[s] = toBox(solidBoxes[s]);
+  c.hasDrain = hasDrain;
+  c.drain = toBox(drain);
+  c.tableSize = tableSize;
+  return c;
 }
 
-// ---------------------------------------------------------------- spatial hash
-
-// Grid cell of a point packed into one integer: 21 bits per axis (about +-1 million cells).
-FluidSolver::CellKey FluidSolver::cellKey(const Vec3& p) const {
-  const CellKey offset = 1 << 20;
-  CellKey x = CellKey(std::floor(p.x() / h)) + offset;
-  CellKey y = CellKey(std::floor(p.y() / h)) + offset;
-  CellKey z = CellKey(std::floor(p.z() / h)) + offset;
-  return (x << 42) | (y << 21) | z;
+Water FluidSolver::hostWater() const {
+  return {int(size()),   x.data(),        v.data(),           p.data(),          dp.data(),
+          vNew.data(),   lambda.data(),   density.data(),     state.data(),      bucket.data(),
+          sorted.data(), bucketStart.data(), bucketEnd.data(), neighbourCount.data(), neighbours.data(),
+          wallCount.data(), walls.data()};
 }
 
-void FluidSolver::insert(Grid& grid, const Vec3& p, int index) const { grid[cellKey(p)].push_back(index); }
-
-// Calls visit(j) for every particle j in the grid whose cell touches p's cell (3 x 3 x 3).
-// Cells are h wide, so this includes every particle closer than h.
-template <class F>
-void FluidSolver::forEachNearby(const Grid& grid, const Vec3& p, F visit) const {
-  for (int dx = -1; dx <= 1; ++dx)
-    for (int dy = -1; dy <= 1; ++dy)
-      for (int dz = -1; dz <= 1; ++dz) {
-        auto cell = grid.find(cellKey(p + h * Vec3(dx, dy, dz)));
-        if (cell == grid.end()) continue;
-        for (int j : cell->second) visit(j);
-      }
+Wall FluidSolver::hostWall() const {
+  return {int(wallX.size()), wallX.data(), wallBucketStart.data(), wallBucketEnd.data()};
 }
 
-void FluidSolver::findNeighbours() {
-  fluidGrid.clear();
-  for (size_t i = 0; i < size(); ++i) insert(fluidGrid, predicted[i], int(i));
+// Bucket table with about twice as many buckets as particles, the per-particle arrays, and
+// the wall particles sorted into the same buckets (they never move, so this is done once).
+void FluidSolver::prepareGrid() {
+  tableSize = nextPowerOfTwo(std::max<size_t>(2 * (size() + wallPositions.size()), 1024));
+  size_t n = size();
+  bucket.assign(n, kNoBucket);
+  sorted.assign(n, 0);
+  bucketStart.assign(tableSize, -1);
+  bucketEnd.assign(tableSize, -1);
+  neighbourCount.assign(n, 0);
+  wallCount.assign(n, 0);
+  neighbours.assign(n * kMaxNeighbours, 0);
+  walls.assign(n * kMaxNeighbours, 0);
 
-  #pragma omp parallel for
-  for (size_t i = 0; i < size(); ++i) {
-    const Vec3& p = predicted[i];
-    fluidNeighbours[i].clear();
-    boundaryNeighbours[i].clear();
-    forEachNearby(fluidGrid, p, [&](int j) {
-      if (j != int(i) && (p - predicted[j]).squaredNorm() < h * h) fluidNeighbours[i].push_back(j);
-    });
-    forEachNearby(boundaryGrid, p, [&](int b) {
-      if ((p - boundary[b]).squaredNorm() < h * h) boundaryNeighbours[i].push_back(b);
-    });
+  Params c = params(1, Vec3::Zero());
+  std::vector<std::pair<uint32_t, F3>> keyed;
+  for (const Vec3& w : wallPositions) keyed.push_back({bucketOf(c, cellOf(c, toF3(w))), toF3(w)});
+  std::sort(keyed.begin(), keyed.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+  wallX.clear();
+  wallBucketStart.assign(tableSize, -1);
+  wallBucketEnd.assign(tableSize, -1);
+  for (size_t k = 0; k < keyed.size(); ++k) {
+    wallX.push_back(keyed[k].second);
+    uint32_t b = keyed[k].first;
+    if (k == 0 || keyed[k - 1].first != b) wallBucketStart[b] = int(k);
+    wallBucketEnd[b] = int(k + 1);
   }
 }
 
-// ---------------------------------------------------------------- PBF step
+// ---------------------------------------------------------------- one step
 
 void FluidSolver::step(double dt, const Vec3& gravity) {
   if (size() == 0) return;
-
-  // 1. Apply gravity and predict positions.
-  for (size_t i = 0; i < size(); ++i) {
-    velocity[i] += dt * gravity;
-    predicted[i] = position[i] + dt * velocity[i];
+  if (tableSize == 0) {
+    syncFromGpu();
+    prepareGrid();
+#ifdef FFT_CUDA
+    if (onDevice == Device::Gpu) {
+      if (!gpu) gpu = std::make_unique<FluidGpu>();
+      gpu->upload(hostWater(), hostWall(), tableSize);
+    }
+#endif
   }
+  Params c = params(dt, gravity);
+#ifdef FFT_CUDA
+  if (onDevice == Device::Gpu) {
+    gpu->step(c, material.iterations);
+    gpu->downloadState(state.data());  // only the states: the host must see drained particles
+  } else
+#endif
+    stepCpu(c);
+  parkDrainedParticles();
+  markHostChanged();
+}
 
-  // 2. Neighbours of the predicted positions (kept for the whole step).
-  findNeighbours();
+// Copies the particles from the GPU into the host arrays (does nothing on the CPU).
+void FluidSolver::syncFromGpu() const {
+#ifdef FFT_CUDA
+  if (gpu && gpu->hasData()) gpu->downloadParticles(hostWater());
+#endif
+}
 
-  // 3. Iteratively move the predicted positions towards rest density.
+// The phases of FluidKernels.hpp, each one a parallel loop over the particles.
+void FluidSolver::stepCpu(const Params& c) {
+  Water w = hostWater();
+  Wall wall = hostWall();
+  int n = w.count;
+
+  parallelFor(n, [&](int i) { predict(i, w, c); });         // 1, 2 gravity, predicted position
+  parallelFor(n, [&](int i) { computeBucket(i, w, c); });   // 3 spatial cell keys
+  std::sort(sorted.begin(), sorted.end(), [&](int a, int b) { return bucket[a] < bucket[b]; });
+  std::fill(bucketStart.begin(), bucketStart.end(), -1);
+  parallelFor(n, [&](int k) { findBucketRange(k, w); });    // 4 spatial grid
+  parallelFor(n, [&](int i) { findNeighbours(i, w, wall, c); });  // 5 neighbour lists
+
   for (int iteration = 0; iteration < material.iterations; ++iteration) {
-    computeLambdas();
-    computeCorrections();
-    #pragma omp parallel for
-    for (size_t i = 0; i < size(); ++i) {
-      predicted[i] += correction[i];
-      keepOutOfSolids(predicted[i]);
-    }
+    parallelFor(n, [&](int i) { computeLambda(i, w, wall, c); });      // 6 densities and lambda
+    parallelFor(n, [&](int i) { computeCorrection(i, w, wall, c); });  // 7 PBF corrections
+    parallelFor(n, [&](int i) { applyCorrection(i, w, c); });          // 8 basin collisions
   }
 
-  // 4. Velocities from the corrected positions, viscosity, then commit.
-  for (size_t i = 0; i < size(); ++i) velocity[i] = (predicted[i] - position[i]) / dt;
-  applyViscosity();
-  position = predicted;
+  parallelFor(n, [&](int i) { updateVelocity(i, w, c); });  // 9 velocities
+  parallelFor(n, [&](int i) { applyViscosity(i, w, c); });  // 10 XSPH viscosity
+  parallelFor(n, [&](int i) { commit(i, w, c); });          // 11 commit, drain
 }
 
-// Density constraint C_i = rho_i / rho_0 - 1 and its Lagrange multiplier
-// lambda_i = -C_i / (sum_k |grad_k C_i|^2 + epsilon).
-void FluidSolver::computeLambdas() {
-  const double rho0 = material.rest_density;
-  #pragma omp parallel for
+// ---------------------------------------------------------------- drain
+
+void FluidSolver::parkDrainedParticles() {
+  for (size_t i = 0; i < size(); ++i)
+    if (state[i] == kJustDrained) {
+      state[i] = kParked;
+      parked.push_back(i);
+    }
+}
+
+void FluidSolver::respawn(const std::vector<Vec3>& positions, const Vec3& velocity) {
+  if (positions.size() > parked.size()) throw std::runtime_error("Not enough drained particles to respawn");
+  for (const Vec3& position : positions) {
+    size_t i = parked.back();
+    parked.pop_back();
+    x[i] = p[i] = toF3(position);
+    v[i] = vNew[i] = toF3(velocity);
+    state[i] = kActive;
+#ifdef FFT_CUDA
+    if (gpu && gpu->hasData()) gpu->uploadParticle(int(i), x[i], v[i]);
+#endif
+  }
+  markHostChanged();
+}
+
+// ---------------------------------------------------------------- read access
+
+void FluidSolver::downloadIfNeeded() const {
+  if (hostCacheValid) return;
+  syncFromGpu();
+  positionCache.resize(size());
+  velocityCache.resize(size());
+  densityCache.resize(size());
   for (size_t i = 0; i < size(); ++i) {
-    const Vec3& p = predicted[i];
-    double rho = mass * poly6(0);  // the particle itself
-    Vec3 gradientI = Vec3::Zero();  // grad_i C_i
-    double sumGradient2 = 0;        // sum over neighbours of |grad_j C_i|^2
-
-    for (int j : fluidNeighbours[i]) {
-      Vec3 d = p - predicted[j];
-      rho += mass * poly6(d.squaredNorm());
-      Vec3 gradientJ = mass / rho0 * spikyGradient(d);
-      gradientI += gradientJ;
-      sumGradient2 += gradientJ.squaredNorm();
-    }
-    // Wall particles count in the density and in grad_i C_i, but cannot move themselves.
-    for (int b : boundaryNeighbours[i]) {
-      Vec3 d = p - boundary[b];
-      rho += mass * poly6(d.squaredNorm());
-      gradientI += mass / rho0 * spikyGradient(d);
-    }
-
-    density[i] = rho;
-    double constraint = rho / rho0 - 1;
-    lambda[i] = -constraint / (sumGradient2 + gradientI.squaredNorm() + tuning.relaxation);
+    positionCache[i] = toVec3(x[i]);
+    velocityCache[i] = toVec3(v[i]);
+    densityCache[i] = density[i];
   }
+  hostCacheValid = true;
 }
 
-// Position correction delta p_i = 1/rho_0 sum_j (lambda_i + lambda_j + s_corr) grad W(p_i - p_j).
-// Wall particles have no constraint of their own, so their lambda_j is 0.
-void FluidSolver::computeCorrections() {
-  const double scale = mass / material.rest_density;
-  #pragma omp parallel for
-  for (size_t i = 0; i < size(); ++i) {
-    const Vec3& p = predicted[i];
-    Vec3 sum = Vec3::Zero();
-    for (int j : fluidNeighbours[i]) {
-      Vec3 d = p - predicted[j];
-      sum += (lambda[i] + lambda[j] + artificialPressure(d.squaredNorm())) * spikyGradient(d);
-    }
-    for (int b : boundaryNeighbours[i]) {
-      Vec3 d = p - boundary[b];
-      sum += (lambda[i] + artificialPressure(d.squaredNorm())) * spikyGradient(d);
-    }
-    correction[i] = scale * sum;
-  }
+const std::vector<Vec3>& FluidSolver::positions() const {
+  downloadIfNeeded();
+  return positionCache;
 }
 
-// XSPH viscosity: blend each velocity a little towards its neighbours' velocities.
-void FluidSolver::applyViscosity() {
-  std::vector<Vec3> smoothed(size());
-  #pragma omp parallel for
-  for (size_t i = 0; i < size(); ++i) {
-    Vec3 blend = Vec3::Zero();
-    for (int j : fluidNeighbours[i]) {
-      double weight = mass / density[j] * poly6((predicted[i] - predicted[j]).squaredNorm());
-      blend += weight * (velocity[j] - velocity[i]);
-    }
-    smoothed[i] = velocity[i] + material.viscosity * blend;
-  }
-  velocity = smoothed;
+const std::vector<Vec3>& FluidSolver::velocities() const {
+  downloadIfNeeded();
+  return velocityCache;
 }
 
-// Geometric non-penetration: particle centres stay half a spacing away from the ground and
-// from every solid box. A particle inside a box is pushed out through the nearest face.
-void FluidSolver::keepOutOfSolids(Vec3& p) const {
-  const double radius = spacing / 2;
-  p.z() = std::max(p.z(), groundZ + radius);
-
-  for (const auto& box : solidBoxes) {
-    Vec3 lo = box.min - Vec3::Constant(radius);
-    Vec3 hi = box.max + Vec3::Constant(radius);
-    bool inside = (p.array() > lo.array()).all() && (p.array() < hi.array()).all();
-    if (!inside) continue;
-
-    int axis = 0;
-    double target = lo[0], smallest = 1e300;
-    for (int a = 0; a < 3; ++a) {
-      if (p[a] - lo[a] < smallest) smallest = p[a] - lo[a], axis = a, target = lo[a];
-      if (hi[a] - p[a] < smallest) smallest = hi[a] - p[a], axis = a, target = hi[a];
-    }
-    p[axis] = target;
-  }
+const std::vector<double>& FluidSolver::densities() const {
+  downloadIfNeeded();
+  return densityCache;
 }
 
-// ---------------------------------------------------------------- boundary particles
+std::vector<int> FluidSolver::neighboursOf(size_t i) const {
+  if (neighbourCount.empty()) return {};
+#ifdef FFT_CUDA
+  if (gpu && gpu->hasData()) gpu->downloadNeighbours(hostWater());
+#endif
+  auto first = neighbours.begin() + i * kMaxNeighbours;
+  return std::vector<int>(first, first + neighbourCount[i]);
+}
+
+// ---------------------------------------------------------------- wall particles
 
 // The walls are made of immovable water particles: a regular lattice with the rest spacing,
 // offset by half a spacing so the first layer lies half a spacing inside the wall surface.
-// Water touching the wall (kept half a spacing outside by keepOutOfSolids) is then exactly
-// one rest spacing away from it. Only lattice points within two spacings (= h) of open space
-// are kept, so every fluid particle at a wall sees wall particles in its whole kernel.
+// Water touching the wall (kept half a spacing outside by the collision constraint) is then
+// exactly one rest spacing away from it. Only lattice points within two spacings (per axis)
+// of open space are kept, so every particle at a wall sees wall particles in its whole kernel.
 void FluidSolver::rebuildBoundary() {
-  boundary.clear();
-  boundaryGrid.clear();
-  std::unordered_set<CellKey> added;  // lattice points already used (boxes may touch)
-
+  wallPositions.clear();
+  std::unordered_set<long long> added;  // lattice points already used (boxes may touch)
   for (const SolidBox& box : solidBoxes) {
     Eigen::Vector3i first = ((box.min / spacing).array() - .5).ceil().cast<int>();
     Eigen::Vector3i last = ((box.max / spacing).array() - .5).floor().cast<int>();
     for (int i = first.x(); i <= last.x(); ++i)
       for (int j = first.y(); j <= last.y(); ++j)
         for (int k = first.z(); k <= last.z(); ++k) {
-          Vec3 p = spacing * (Vec3(i, j, k).array() + .5).matrix();
-          if (!insideAnySolid(p) || !nearOpenSpace(p)) continue;
-          if (added.insert(cellKey(p * h / spacing)).second) boundary.push_back(p);
+          Vec3 point = spacing * (Vec3(i, j, k).array() + .5).matrix();
+          if (!insideAnySolid(point) || !nearOpenSpace(point)) continue;
+          long long key = ((long long)(i + (1 << 20)) << 42) | ((long long)(j + (1 << 20)) << 21) | (k + (1 << 20));
+          if (added.insert(key).second) wallPositions.push_back(point);
         }
   }
-  for (size_t b = 0; b < boundary.size(); ++b) insert(boundaryGrid, boundary[b], int(b));
 }
 
-bool FluidSolver::insideAnySolid(const Vec3& p) const {
+bool FluidSolver::insideAnySolid(const Vec3& point) const {
   for (const SolidBox& box : solidBoxes)
-    if ((p.array() > box.min.array()).all() && (p.array() < box.max.array()).all()) return true;
+    if ((point.array() > box.min.array()).all() && (point.array() < box.max.array()).all()) return true;
   return false;
 }
 
-// True if some lattice point within two spacings of p lies outside every solid.
-bool FluidSolver::nearOpenSpace(const Vec3& p) const {
+// True if some lattice point within two spacings (per axis) of the point is outside every solid.
+bool FluidSolver::nearOpenSpace(const Vec3& point) const {
   for (int dx = -2; dx <= 2; ++dx)
     for (int dy = -2; dy <= 2; ++dy)
       for (int dz = -2; dz <= 2; ++dz)
-        if (!insideAnySolid(p + spacing * Vec3(dx, dy, dz))) return true;
+        if (!insideAnySolid(point + spacing * Vec3(dx, dy, dz))) return true;
   return false;
 }
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-time setup on Ubuntu / WSL: packages, Blender, then build and test.
+# One-time setup on Ubuntu / WSL: packages, CUDA compiler, Blender, then build and test.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -12,6 +12,11 @@ sudo apt-get install -y \
   libwayland-dev libxkbcommon-dev wayland-protocols libdecor-0-dev \
   libsm6 libxrender1 libxxf86vm1 libegl1 libopengl0 libdbus-1-3 libxfixes3 libxext6 \
   xz-utils curl ca-certificates python3-venv
+
+# CUDA compiler, runtime and Thrust for the GPU fluid solver (Ubuntu multiverse, ~150 MB).
+# The GPU itself comes from the Windows NVIDIA driver (WSL) or the Linux driver. Without
+# an NVIDIA GPU the code still builds with CUDA and the fluid simply runs on the CPU.
+sudo apt-get install -y cuda-nvcc-13-1 cuda-cudart-dev-13-1 cuda-cccl-13-1
 
 bash scripts/install_blender.sh
 bash scripts/build.sh

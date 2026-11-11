@@ -36,7 +36,6 @@ struct Fountain {
   Vec3 direction{0, 0, 1};
   double speed = 2.5;     // m/s
   double radius = .08;    // m, radius of the jet
-  size_t maxParticles = 4500;
 };
 
 struct FluidScene {
@@ -46,6 +45,8 @@ struct FluidScene {
   double groundZ = 0;
   fft::FluidMaterial material;
   std::vector<fft::SolidBox> solids;  // the basin
+  bool hasDrain = false;
+  fft::SolidBox drain;                // water entering this region leaves the pool
   Vec3 waterMin, waterMax;            // block of still water at the start
   Fountain fountain;
 };
@@ -78,6 +79,10 @@ FluidScene loadFluidScene(const fs::path& path) {
   // The basin model lives in its own asset file; its path is relative to the scene file.
   json basin = readJson(path.parent_path() / j.at("basin").get<std::string>());
   for (const auto& box : basin.at("solids")) s.solids.push_back({readVec3(box.at("min")), readVec3(box.at("max"))});
+  if (basin.contains("drain")) {
+    s.hasDrain = true;
+    s.drain = {readVec3(basin["drain"].at("min")), readVec3(basin["drain"].at("max"))};
+  }
 
   s.waterMin = readVec3(j.at("water_block").at("min"));
   s.waterMax = readVec3(j.at("water_block").at("max"));
@@ -88,7 +93,6 @@ FluidScene loadFluidScene(const fs::path& path) {
   if (f.contains("direction")) s.fountain.direction = readVec3(f["direction"]).normalized();
   s.fountain.speed = f.value("speed", s.fountain.speed);
   s.fountain.radius = f.value("radius", s.fountain.radius);
-  s.fountain.maxParticles = f.value("max_particles", s.fountain.maxParticles);
   return s;
 }
 
@@ -103,9 +107,10 @@ void fillBlock(fft::FluidSolver& solver, const Vec3& min, const Vec3& max) {
 
 // ---------- fountain jet
 
-// Emits a disc of particles at the nozzle each time the previous disc has moved one spacing,
-// so neighbouring discs start exactly at the rest spacing. Once maxParticles exist it acts as
-// a pump instead: the lowest particles in the pool are moved back to the nozzle.
+// The pump: water that has left the pool through the drain comes back out of the nozzle.
+// A disc of particles is released each time the previous disc has moved one spacing, so
+// neighbouring discs start exactly at the rest spacing. A disc is only released when enough
+// drained water is waiting, so no water is ever created or destroyed.
 class FountainEmitter {
  public:
   FountainEmitter(const Fountain& f, double spacing) : fountain(f), spacing(spacing) {
@@ -127,18 +132,13 @@ class FountainEmitter {
     if (sinceLastDisc < interval) return;
     sinceLastDisc -= interval;
 
-    Vec3 velocity = fountain.speed * fountain.direction;
-    if (solver.size() + disc.size() <= fountain.maxParticles) {
-      for (const Vec3& offset : disc) solver.addParticle(fountain.nozzle + offset, velocity);
+    if (solver.drainedCount() < disc.size()) {
+      sinceLastDisc = interval;  // not enough water in the drain yet: try again next step
       return;
     }
-    // Pump: reuse the lowest particles, so the amount of water stays constant.
-    std::vector<size_t> order(solver.size());
-    std::iota(order.begin(), order.end(), 0);
-    const auto& p = solver.positions();
-    std::nth_element(order.begin(), order.begin() + disc.size(), order.end(),
-                     [&](size_t a, size_t b) { return p[a].z() < p[b].z(); });
-    for (size_t k = 0; k < disc.size(); ++k) solver.setParticle(order[k], fountain.nozzle + disc[k], velocity);
+    std::vector<Vec3> positions;
+    for (const Vec3& offset : disc) positions.push_back(fountain.nozzle + offset);
+    solver.respawn(positions, fountain.speed * fountain.direction);
   }
 
   bool& enabled() { return fountain.enabled; }
@@ -197,13 +197,16 @@ struct FluidApp {
 
   int colorBy = 0;  // 0 = speed, 1 = density error
   bool showWalls = false;
+  bool useGpu = fft::FluidSolver::gpuAvailable();  // CUDA build with an NVIDIA GPU
   std::string status;
 
   void reset() {
     scene = loadFluidScene(scenePath);
-    solver = std::make_unique<fft::FluidSolver>(scene.material);
+    auto device = useGpu ? fft::FluidSolver::Device::Gpu : fft::FluidSolver::Device::Cpu;
+    solver = std::make_unique<fft::FluidSolver>(scene.material, device);
     solver->setGround(scene.groundZ);
     for (const auto& box : scene.solids) solver->addSolid(box);
+    if (scene.hasDrain) solver->setDrain(scene.drain);
     fillBlock(*solver, scene.waterMin, scene.waterMax);
     fountain = std::make_unique<FountainEmitter>(scene.fountain, solver->particleSpacing());
     frame = 0;
@@ -222,13 +225,18 @@ struct FluidApp {
     drawWater();
   }
 
+  // Draws the particles in the simulation; water waiting in the drain is not shown.
   void drawWater() {
-    auto* water = polyscope::registerPointCloud("water", toMatrix(solver->positions()));  // replaces the old one
+    std::vector<Vec3> points;
+    std::vector<double> value;
+    for (size_t i = 0; i < solver->size(); ++i) {
+      if (!solver->isActive(i)) continue;
+      points.push_back(solver->positions()[i]);
+      value.push_back(colorBy == 0 ? solver->velocities()[i].norm()
+                                   : solver->densities()[i] / scene.material.rest_density - 1);
+    }
+    auto* water = polyscope::registerPointCloud("water", toMatrix(points));  // replaces the old one
     water->setPointRadius(solver->particleSpacing() / 2, false);
-    std::vector<double> value(solver->size());
-    for (size_t i = 0; i < solver->size(); ++i)
-      value[i] = colorBy == 0 ? solver->velocities()[i].norm()
-                              : solver->densities()[i] / scene.material.rest_density - 1;
     auto* q = water->addScalarQuantity(colorBy == 0 ? "speed (m/s)" : "density error", value);
     q->setColorMap(colorBy == 0 ? "blues" : "coolwarm");
     if (colorBy == 1) q->setMapRange({-.05, .05});
@@ -264,15 +272,21 @@ struct FluidApp {
   void statistics() {
     const auto& rho = solver->densities();
     double sum = 0, worst = 0, fastest = 0;
+    size_t active = 0;
     for (size_t i = 0; i < solver->size(); ++i) {
+      if (!solver->isActive(i)) continue;
+      ++active;
       double error = rho[i] / scene.material.rest_density - 1;
       sum += error;
       worst = std::max(worst, std::abs(error));
       fastest = std::max(fastest, solver->velocities()[i].norm());
     }
-    double n = std::max<size_t>(solver->size(), 1);
-    ImGui::Text("Water particles: %zu   wall particles: %zu", solver->size(), solver->boundaryParticles().size());
-    ImGui::Text("Time %.2f s   step %ld   dt %.5f s   %.1f ms/step", steps * scene.timestep, steps, scene.timestep, msPerStep);
+    double n = std::max<size_t>(active, 1);
+    ImGui::Text("Water particles: %zu (%zu in the pool and jet, %zu in the drain)", solver->size(), active,
+                solver->drainedCount());
+    ImGui::Text("Wall particles: %zu", solver->boundaryParticles().size());
+    ImGui::Text("Time %.2f s   step %ld   dt %.5f s", steps * scene.timestep, steps, scene.timestep);
+    ImGui::Text("%.2f ms per step on the %s", msPerStep, useGpu ? "GPU (CUDA)" : "CPU (OpenMP)");
     ImGui::Text("Density error: mean %+.2f%%   worst %.1f%%", 100 * sum / n, 100 * worst);
     ImGui::Text("Fastest particle: %.2f m/s", fastest);
   }
@@ -292,6 +306,10 @@ struct FluidApp {
       if (playing) playRealTime();
       if (playing && behindRealTime) ImGui::TextColored({1, .6f, .2f, 1}, "Slower than real time: playing in slow motion");
       ImGui::Checkbox("Fountain on", &fountain->enabled());
+      ImGui::BeginDisabled(!fft::FluidSolver::gpuAvailable());
+      if (ImGui::Checkbox("Run on the GPU (restarts the scene)", &useGpu)) reset();
+      ImGui::EndDisabled();
+      if (!fft::FluidSolver::gpuAvailable()) ImGui::TextDisabled("No GPU: built without CUDA or no NVIDIA GPU found");
 
       ImGui::SeparatorText("View");
       if (ImGui::RadioButton("Colour by speed", colorBy == 0)) colorBy = 0, drawWater();
