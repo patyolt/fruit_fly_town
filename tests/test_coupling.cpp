@@ -1,0 +1,259 @@
+// Two-way coupling of the PBF fluid with rigid spheres. Every check prints the measured value,
+// so the output doubles as the evaluation (density error, buoyancy, momentum, equilibrium).
+#include "check.hpp"
+#include "fft/solvers/FluidSolver.hpp"
+#include "fft/solvers/RigidBodySolver.hpp"
+#include <algorithm>
+#include <cstdio>
+#include <memory>
+
+using fft::Vec3;
+using Device = fft::FluidSolver::Device;
+
+namespace {
+constexpr double kDt = 1.0 / 240, kRadius = 0.15, kFloorTop = 0.15, kWaterTop = 0.55;
+const double kVolume = 4.0 / 3 * M_PI * kRadius * kRadius * kRadius;
+
+fft::Body sphere(const Vec3& position, double density, bool fixed = false) {
+  fft::Body b;
+  b.id = "ball";
+  b.shape = "sphere";
+  b.radius = kRadius;
+  b.mass = density * kVolume;
+  b.position = position;
+  b.fixed = fixed;
+  b.restitution = 0;
+  return b;
+}
+
+// Basin with a 0.8 m x 0.8 m inner area (|x|, |y| < 0.4), floor top at 0.15 m, walls to 0.7 m,
+// filled to kWaterTop, leaving out the space the bodies take.
+void fillPool(fft::FluidSolver& s, const std::vector<fft::Body>& bodies, double waterTop = kWaterTop) {
+  s.setGround(0);
+  s.addSolid({{-0.55, -0.55, 0}, {0.55, 0.55, kFloorTop}});
+  s.addSolid({{-0.55, -0.55, kFloorTop}, {-0.4, 0.55, 0.7}});
+  s.addSolid({{0.4, -0.55, kFloorTop}, {0.55, 0.55, 0.7}});
+  s.addSolid({{-0.4, -0.55, kFloorTop}, {0.4, -0.4, 0.7}});
+  s.addSolid({{-0.4, 0.4, kFloorTop}, {0.4, 0.55, 0.7}});
+  double sp = s.particleSpacing();
+  for (double x = -0.4 + sp / 2; x < 0.4; x += sp)
+    for (double y = -0.4 + sp / 2; y < 0.4; y += sp)
+      for (double z = kFloorTop + sp / 2; z < waterTop; z += sp) {
+        bool free = true;
+        for (const auto& b : bodies) free &= (Vec3(x, y, z) - b.position).norm() > b.radius + sp / 2;
+        if (free) s.addParticle({x, y, z});
+      }
+  for (const auto& b : bodies) s.addBody(b);
+}
+
+// One coupled step: rigid bodies first (gravity, integration, ground, sphere pairs), then the
+// water, which corrects the bodies.
+void coupledStep(fft::FluidSolver& s, fft::Scene& scene) {
+  fft::RigidBodySolver{}.step(scene, kDt);
+  s.step(kDt, scene.gravity, scene.bodies);
+}
+
+fft::Scene sceneWith(const std::vector<fft::Body>& bodies, const Vec3& gravity = {0, 0, -9.81}) {
+  fft::Scene scene;
+  scene.gravity = gravity;
+  scene.ground_z = 0;
+  scene.bodies = bodies;
+  return scene;
+}
+
+// Height of the free surface away from the bodies: highest water particle plus half a spacing.
+double surfaceHeight(const fft::FluidSolver& s, const Vec3& avoid) {
+  double top = -1e9;
+  for (size_t i = 0; i < s.size(); ++i) {
+    const Vec3& p = s.positions()[i];
+    if ((p - avoid).head<2>().norm() > 0.3) top = std::max(top, p.z());
+  }
+  return top + s.particleSpacing() / 2;
+}
+
+void sampling() {
+  // 1. Body particles stand in for the missing water: water touching a sphere inside a block
+  //    of lattice water has about the rest density.
+  fft::FluidMaterial m;
+  m.iterations = 1;
+  fft::FluidSolver s(m);
+  fft::Body ball = sphere(Vec3::Zero(), 1000, true);
+  double sp = s.particleSpacing();
+  for (int i = -10; i <= 10; ++i)
+    for (int j = -10; j <= 10; ++j)
+      for (int k = -10; k <= 10; ++k) {
+        Vec3 point = sp * Vec3(i, j, k);
+        if (point.norm() > kRadius + sp / 2) s.addParticle(point);
+      }
+  s.addBody(ball);
+  std::vector<fft::Body> bodies = {ball};
+  s.step(1e-6, Vec3::Zero(), bodies);
+  double sum = 0, worst = 0;
+  int count = 0;
+  for (size_t i = 0; i < s.size(); ++i) {
+    if (s.positions()[i].norm() > kRadius + 1.5 * sp) continue;  // first layer around the sphere
+    double error = s.densities()[i] / m.rest_density - 1;
+    sum += error;
+    worst = std::max(worst, std::abs(error));
+    ++count;
+  }
+  std::printf("sampling: %d particles touch the sphere, density error mean %+.2f%%, worst %.2f%%\n", count,
+              100 * sum / count, 100 * worst);
+  require(std::abs(sum / count) < 0.05, "Water touching a sphere must have about the rest density");
+}
+
+void archimedes() {
+  // 2. A sphere held in place in a settled pool, 0.1 m of water above and below it, feels the
+  //    water's buoyancy rho g V.
+  fft::Body ball = sphere({0, 0, 0.4}, 1000, true);
+  fft::FluidSolver s;
+  fillPool(s, {ball}, 0.65);
+  fft::Scene scene = sceneWith({ball});
+  Vec3 mean = Vec3::Zero();
+  int steps = 480, averaged = 120;
+  for (int n = 0; n < steps; ++n) {
+    coupledStep(s, scene);
+    if (n >= steps - averaged) mean += s.bodyForce(0) / averaged;
+  }
+  double expected = 1000 * 9.81 * kVolume;
+  std::printf("archimedes: water force on held sphere %.1f N up (rho g V = %.1f N, %+.1f%%), sideways %.2f N\n",
+              mean.z(), expected, 100 * (mean.z() / expected - 1), mean.head<2>().norm());
+  // Body particles stand in for the missing water: the water touching the sphere has about
+  // the same density as the water at the same depth elsewhere in the pool.
+  double sp = s.particleSpacing(), near = 0, far = 0;
+  int nearCount = 0, farCount = 0;
+  for (size_t i = 0; i < s.size(); ++i) {
+    const Vec3& p = s.positions()[i];
+    double error = s.densities()[i] / 1000 - 1;
+    if ((p - ball.position).norm() < kRadius + 1.5 * sp) near += error, ++nearCount;
+    else if (std::abs(p.z() - ball.position.z()) < kRadius && std::abs(p.x()) > 0.25 && std::abs(p.x()) < 0.3) far += error, ++farCount;
+  }
+  near /= nearCount;
+  far /= farCount;
+  std::printf("sampling: %d particles touch the sphere, density error %+.2f%% (same depth away from it: %+.2f%%)\n",
+              nearCount, 100 * near, 100 * far);
+  require(std::abs(mean.z() / expected - 1) < 0.15, "Buoyancy on a held sphere must be within 15% of rho g V");
+  require(std::abs(near - far) < 0.05, "Water touching a sphere must have about the density of the water around it");
+  require(scene.bodies[0].position == ball.position, "A fixed sphere must not move");
+}
+
+void splash() {
+  // 3. A kinematic sphere driven into the pool at 4 m/s pushes the water aside: nothing ends
+  //    up inside the sphere, the water is thrown up well above the level that the displaced
+  //    volume alone gives (14 l over 0.64 m^2 = 2.2 cm), and nothing explodes. At h = 0.1 m the
+  //    splash is a bulge of a few centimetres, not a thin crown (too fine for this resolution).
+  fft::Body ball = sphere({0, 0, 0.8}, 1000, true);
+  fft::FluidSolver s;
+  fillPool(s, {});
+  s.addBody(ball);
+  fft::Scene scene = sceneWith({ball});
+  Vec3 velocity{0, 0, -4};
+  double highest = 0, closest = 1e9, worstDensity = 0;
+  for (int n = 0; n < 120; ++n) {
+    fft::Body& b = scene.bodies[0];
+    b.velocity = b.position.z() > 0.35 ? velocity : Vec3::Zero();  // drive down, then hold
+    b.position += kDt * b.velocity;
+    coupledStep(s, scene);
+    for (size_t i = 0; i < s.size(); ++i) {
+      const Vec3& p = s.positions()[i];
+      require(p.allFinite(), "NaN in the splash");
+      highest = std::max(highest, p.z());
+      closest = std::min(closest, (p - b.position).norm());
+      worstDensity = std::max(worstDensity, s.densities()[i] / 1000 - 1);
+    }
+  }
+  std::printf("splash: highest water %.2f m (surface %.2f m), closest water to the centre %.3f m (R = %.2f m), "
+              "worst compression %.1f%%\n", highest, kWaterTop, closest, kRadius, 100 * worstDensity);
+  require(closest > kRadius, "Water must stay outside the kinematic sphere");
+  require(highest > kWaterTop + 0.04, "A sphere driven into the pool must throw water up");
+  require(worstDensity < 0.5, "Water must not be compressed by more than 50% anywhere");
+}
+
+void momentum(Device device) {
+  // 4. No gravity, no walls, no viscosity: a free sphere shot into a free block of water.
+  //    Whatever the sphere loses, the water gains: total momentum stays constant.
+  fft::FluidMaterial m;
+  m.viscosity = 0;
+  fft::FluidSolver s(m, device);
+  double sp = s.particleSpacing();
+  for (double x = -0.2 + sp / 2; x < 0.2; x += sp)
+    for (double y = -0.2 + sp / 2; y < 0.2; y += sp)
+      for (double z = -0.2 + sp / 2; z < 0.2; z += sp) s.addParticle({x, y, z});
+  fft::Body ball = sphere({-0.45, 0.03, 0}, 1000);
+  ball.velocity = {1, 0, 0};
+  s.addBody(ball);
+  fft::Scene scene = sceneWith({ball}, Vec3::Zero());
+  scene.ground_z = -1e9;
+  auto total = [&] {
+    Vec3 sum = scene.bodies[0].mass * scene.bodies[0].velocity;
+    for (const Vec3& v : s.velocities()) sum += s.particleMass() * v;
+    return sum;
+  };
+  Vec3 before = total();
+  double worst = 0;
+  for (int n = 0; n < 120; ++n) {
+    coupledStep(s, scene);
+    worst = std::max(worst, (total() - before).norm());
+  }
+  std::printf("momentum (%s): %.3f kg m/s at the start, largest change %.5f kg m/s (%.3f%%), sphere slowed to %.2f m/s\n",
+              device == Device::Gpu ? "GPU" : "CPU", before.norm(), worst, 100 * worst / before.norm(),
+              scene.bodies[0].velocity.x());
+  require(worst < 0.01 * before.norm(), "Total momentum must stay within 1%");
+  require(scene.bodies[0].velocity.x() < 0.95, "The water must slow the sphere down");
+}
+
+void floatAndSink(Device device) {
+  // 5. Half as dense as water: floats with its centre at the surface. Twice as dense: sinks
+  //    and rests on the basin floor (a collision through its body particles).
+  fft::Body light = sphere({-0.2, 0, kWaterTop + 0.05}, 500);
+  fft::Body heavy = sphere({0.2, 0, kWaterTop - 0.1}, 2000);
+  auto s = std::make_unique<fft::FluidSolver>(fft::FluidMaterial{}, device);
+  fillPool(*s, {light, heavy});
+  fft::Scene scene = sceneWith({light, heavy});
+  for (int n = 0; n < 960; ++n) coupledStep(*s, scene);
+  const fft::Body &l = scene.bodies[0], &h = scene.bodies[1];
+  double surface = surfaceHeight(*s, Vec3::Zero());
+  std::printf("float (%s): light sphere centre %.3f m, surface %.3f m (%+.3f m), speed %.3f m/s, water force %.1f N vs weight %.1f N\n",
+              device == Device::Gpu ? "GPU" : "CPU", l.position.z(), surface, l.position.z() - surface,
+              l.velocity.norm(), s->bodyForce(0).z(), l.mass * 9.81);
+  std::printf("sink  (%s): heavy sphere centre %.3f m, floor + R = %.3f m, speed %.3f m/s\n",
+              device == Device::Gpu ? "GPU" : "CPU", h.position.z(), kFloorTop + kRadius, h.velocity.norm());
+  require(std::abs(l.position.z() - surface) < 0.04, "A sphere of half the water's density must float at the surface");
+  require(l.velocity.norm() < 0.1, "The floating sphere must come to rest");
+  require(std::abs(h.position.z() - (kFloorTop + kRadius)) < 0.02, "A dense sphere must rest on the basin floor");
+  require(h.velocity.norm() < 0.1, "The sunken sphere must come to rest");
+}
+
+void gpuMatchesCpu() {
+  // 6. The coupled step runs the same kernels on both devices.
+  auto make = [](Device device) {
+    auto s = std::make_unique<fft::FluidSolver>(fft::FluidMaterial{}, device);
+    fillPool(*s, {sphere({0, 0, kWaterTop + 0.05}, 500)});
+    return s;
+  };
+  auto cpu = make(Device::Cpu), gpu = make(Device::Gpu);
+  fft::Scene cpuScene = sceneWith({sphere({0, 0, kWaterTop + 0.05}, 500)}), gpuScene = cpuScene;
+  for (int n = 0; n < 10; ++n) {
+    coupledStep(*cpu, cpuScene);
+    coupledStep(*gpu, gpuScene);
+  }
+  double largest = 0;
+  for (size_t i = 0; i < cpu->size(); ++i) largest = std::max(largest, (cpu->positions()[i] - gpu->positions()[i]).norm());
+  double body = (cpuScene.bodies[0].position - gpuScene.bodies[0].position).norm();
+  std::printf("gpu vs cpu: water differs by %.2e m, sphere by %.2e m after 10 steps\n", largest, body);
+  require(largest < 1e-4 && body < 1e-4, "GPU and CPU coupled steps differ");
+}
+}  // namespace
+
+int main() {
+  std::setvbuf(stdout, nullptr, _IONBF, 0);  // measurements are printed even if a check fails
+  archimedes();
+  splash();
+  momentum(Device::Cpu);
+  floatAndSink(Device::Cpu);
+  if (fft::FluidSolver::gpuAvailable()) {
+    momentum(Device::Gpu);
+    floatAndSink(Device::Gpu);
+    gpuMatchesCpu();
+  }
+}

@@ -3,8 +3,10 @@
 //   fft_fluid [scenes/fountain.json]
 //
 // The scene file gives the time settings, the fluid material, the basin model
-// (scripts/assets/basin/basin.json), a block of still water and the fountain jet.
+// (scripts/assets/basin/basin.json), a block of still water, the fountain jet and optional
+// rigid spheres coupled two-way with the water (free, or kinematic: moved along a path).
 #include "fft/solvers/FluidSolver.hpp"
+#include "fft/solvers/RigidBodySolver.hpp"
 #include <polyscope/point_cloud.h>
 #include <polyscope/polyscope.h>
 #include <polyscope/surface_mesh.h>
@@ -27,6 +29,7 @@ using json = nlohmann::json;
 
 namespace {
 const fs::path root = FFT_SOURCE_DIR;
+const double kZero = 0, kOne = 1;  // slider limits
 
 // ---------- scene file
 
@@ -36,6 +39,14 @@ struct Fountain {
   Vec3 direction{0, 0, 1};
   double speed = 2.5;     // m/s
   double radius = .08;    // m, radius of the jet
+};
+
+// A kinematic body is not moved by forces: it moves with `velocity` until time `until`, then
+// stays where it is. It still pushes the water, and the water's force on it is measured.
+struct Kinematic {
+  bool enabled = false;
+  Vec3 velocity = Vec3::Zero();
+  double until = 0;  // s
 };
 
 struct FluidScene {
@@ -49,6 +60,8 @@ struct FluidScene {
   fft::SolidBox drain;                // water entering this region leaves the pool
   Vec3 waterMin, waterMax;            // block of still water at the start
   Fountain fountain;
+  std::vector<fft::Body> bodies;      // rigid spheres in the water
+  std::vector<Kinematic> motion;      // one per body
 };
 
 Vec3 readVec3(const json& j) { return {j.at(0).get<double>(), j.at(1).get<double>(), j.at(2).get<double>()}; }
@@ -79,7 +92,14 @@ FluidScene loadFluidScene(const fs::path& path) {
   // The basin model lives in its own asset file; its path is relative to the scene file.
   json basin = readJson(path.parent_path() / j.at("basin").get<std::string>());
   for (const auto& box : basin.at("solids")) s.solids.push_back({readVec3(box.at("min")), readVec3(box.at("max"))});
-  if (basin.contains("drain")) {
+  // "drain": "plugged" closes the hole with the basin's plug box, so the pool keeps its
+  // water when the fountain (the pump) is off.
+  std::string drainMode = j.value("drain", std::string("open"));
+  if (drainMode != "open" && drainMode != "plugged") throw std::runtime_error("\"drain\" must be \"open\" or \"plugged\"");
+  if (drainMode == "plugged") {
+    const json& plug = basin.at("drain_plug");
+    s.solids.push_back({readVec3(plug.at("min")), readVec3(plug.at("max"))});
+  } else if (basin.contains("drain")) {
     s.hasDrain = true;
     s.drain = {readVec3(basin["drain"].at("min")), readVec3(basin["drain"].at("max"))};
   }
@@ -93,16 +113,44 @@ FluidScene loadFluidScene(const fs::path& path) {
   if (f.contains("direction")) s.fountain.direction = readVec3(f["direction"]).normalized();
   s.fountain.speed = f.value("speed", s.fountain.speed);
   s.fountain.radius = f.value("radius", s.fountain.radius);
+
+  // Rigid spheres: mass from "density" (kg/m^3) unless "mass" is given.
+  for (const auto& b : j.value("bodies", json::array())) {
+    fft::Body body;
+    body.id = b.value("id", "body " + std::to_string(s.bodies.size() + 1));
+    body.shape = b.value("shape", std::string("sphere"));
+    body.radius = b.value("radius", body.radius);
+    body.position = readVec3(b.at("position"));
+    if (b.contains("velocity")) body.velocity = readVec3(b["velocity"]);
+    body.mass = b.contains("mass") ? b["mass"].get<double>()
+                                   : b.value("density", 500.0) * 4.0 / 3 * M_PI * std::pow(body.radius, 3);
+    body.restitution = b.value("restitution", 0.0);
+    body.friction = b.value("friction", body.friction);
+    Kinematic k;
+    if (b.contains("kinematic")) {
+      k.enabled = true;
+      k.velocity = readVec3(b["kinematic"].at("velocity"));
+      k.until = b["kinematic"].value("until", 1e9);
+      body.fixed = true;  // not moved by gravity or the water
+    }
+    s.bodies.push_back(body);
+    s.motion.push_back(k);
+  }
   return s;
 }
 
 // Fills the box [min, max] with particles on a lattice of the rest spacing, the outer
 // particles half a spacing inside the box (so they touch walls at the right distance).
-void fillBlock(fft::FluidSolver& solver, const Vec3& min, const Vec3& max) {
+// The space the bodies take stays empty.
+void fillBlock(fft::FluidSolver& solver, const Vec3& min, const Vec3& max, const std::vector<fft::Body>& bodies) {
   double s = solver.particleSpacing();
   for (double x = min.x() + s / 2; x < max.x(); x += s)
     for (double y = min.y() + s / 2; y < max.y(); y += s)
-      for (double z = min.z() + s / 2; z < max.z(); z += s) solver.addParticle({x, y, z});
+      for (double z = min.z() + s / 2; z < max.z(); z += s) {
+        bool free = true;
+        for (const auto& b : bodies) free &= (Vec3(x, y, z) - b.position).norm() > b.radius + s / 2;
+        if (free) solver.addParticle({x, y, z});
+      }
 }
 
 // ---------- fountain jet
@@ -179,6 +227,16 @@ void drawBasin(const std::vector<fft::SolidBox>& solids) {
   mesh->setTransparency(.35f);
 }
 
+// Each sphere as a single point with the sphere's radius (kinematic ones darker).
+void drawBodies(const std::vector<fft::Body>& bodies) {
+  for (const auto& b : bodies) {
+    Eigen::MatrixXd centre = b.position.transpose();
+    auto* cloud = polyscope::registerPointCloud("body " + b.id, centre);
+    cloud->setPointRadius(b.radius, false);
+    cloud->setPointColor(b.fixed ? glm::vec3{.55f, .3f, .15f} : glm::vec3{.95f, .55f, .2f});
+  }
+}
+
 // ---------- application
 
 struct FluidApp {
@@ -186,6 +244,7 @@ struct FluidApp {
   FluidScene scene;
   std::unique_ptr<fft::FluidSolver> solver;
   std::unique_ptr<FountainEmitter> fountain;
+  fft::Scene rigid;  // the bodies, stepped by RigidBodySolver before each fluid step
 
   // Playback: frame k shows the physics step nearest to k / fps (steps are never shortened).
   int frame = 0;
@@ -197,6 +256,7 @@ struct FluidApp {
 
   int colorBy = 0;  // 0 = speed, 1 = density error
   bool showWalls = false;
+  bool showBodyParticles = false;
   bool useGpu = fft::FluidSolver::gpuAvailable();  // CUDA build with an NVIDIA GPU
   std::string status;
 
@@ -207,7 +267,12 @@ struct FluidApp {
     solver->setGround(scene.groundZ);
     for (const auto& box : scene.solids) solver->addSolid(box);
     if (scene.hasDrain) solver->setDrain(scene.drain);
-    fillBlock(*solver, scene.waterMin, scene.waterMax);
+    fillBlock(*solver, scene.waterMin, scene.waterMax, scene.bodies);
+    for (const auto& b : scene.bodies) solver->addBody(b);
+    rigid = fft::Scene{};
+    rigid.gravity = scene.gravity;
+    rigid.ground_z = scene.groundZ;
+    rigid.bodies = scene.bodies;
     fountain = std::make_unique<FountainEmitter>(scene.fountain, solver->particleSpacing());
     frame = 0;
     steps = 0;
@@ -223,6 +288,33 @@ struct FluidApp {
     walls->setPointColor({.4f, .4f, .4f});
     walls->setEnabled(showWalls);
     drawWater();
+    drawRigid();
+  }
+
+  // Bodies and (optionally) their particles at the current state.
+  void drawRigid() {
+    drawBodies(rigid.bodies);
+    if (solver->bodyCount() == 0) return;
+    auto* cloud = polyscope::registerPointCloud("body particles", toMatrix(solver->bodyParticles()));
+    cloud->setPointRadius(solver->particleSpacing() / 2, false);
+    cloud->setPointColor({.3f, .3f, .3f});
+    cloud->setEnabled(showBodyParticles);
+  }
+
+  // One physics step: kinematic bodies follow their path, RigidBodySolver moves the free ones
+  // (gravity, ground, sphere pairs), then the water and the bodies correct each other.
+  void physicsStep() {
+    double t = steps * scene.timestep;
+    for (size_t b = 0; b < rigid.bodies.size(); ++b) {
+      const Kinematic& k = scene.motion[b];
+      if (!k.enabled) continue;
+      fft::Body& body = rigid.bodies[b];
+      body.velocity = t < k.until ? k.velocity : Vec3::Zero();
+      body.position += scene.timestep * body.velocity;
+    }
+    fft::RigidBodySolver{}.step(rigid, scene.timestep);
+    fountain->update(*solver, scene.timestep);
+    solver->step(scene.timestep, scene.gravity, rigid.bodies);
   }
 
   // Draws the particles in the simulation; water waiting in the drain is not shown.
@@ -249,13 +341,11 @@ struct FluidApp {
     long target = std::lround(double(frame) / scene.fps / scene.timestep);
     auto start = std::chrono::steady_clock::now();
     long taken = 0;
-    for (; steps < target; ++steps, ++taken) {
-      fountain->update(*solver, scene.timestep);
-      solver->step(scene.timestep, scene.gravity);
-    }
+    for (; steps < target; ++steps, ++taken) physicsStep();
     double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     if (taken > 0) msPerStep = ms / taken;
     drawWater();
+    drawRigid();
   }
 
   // Same real-time pacing as fft_app: slow motion instead of skipping when behind.
@@ -289,6 +379,23 @@ struct FluidApp {
     ImGui::Text("%.2f ms per step on the %s", msPerStep, useGpu ? "GPU (CUDA)" : "CPU (OpenMP)");
     ImGui::Text("Density error: mean %+.2f%%   worst %.1f%%", 100 * sum / n, 100 * worst);
     ImGui::Text("Fastest particle: %.2f m/s", fastest);
+    if (rigid.bodies.empty()) return;
+
+    // Bodies: height, speed and the water's force compared with the body's weight and with
+    // the buoyancy rho g V it would feel fully under water.
+    Vec3 momentum = Vec3::Zero();
+    for (size_t i = 0; i < solver->size(); ++i)
+      if (solver->isActive(i)) momentum += solver->particleMass() * solver->velocities()[i];
+    for (size_t b = 0; b < rigid.bodies.size(); ++b) {
+      const fft::Body& body = rigid.bodies[b];
+      double g = -scene.gravity.z(), volume = 4.0 / 3 * M_PI * std::pow(body.radius, 3);
+      ImGui::Text("%s%s: z %.3f m, speed %.2f m/s", body.id.c_str(), body.fixed ? " (kinematic)" : "",
+                  body.position.z(), body.velocity.norm());
+      ImGui::Text("   water force up %.1f N (weight %.1f N, rho g V %.1f N)", solver->bodyForce(b).z(), body.mass * g,
+                  scene.material.rest_density * g * volume);
+      if (!body.fixed) momentum += body.mass * body.velocity;
+    }
+    ImGui::Text("Momentum of water and free bodies: (%.2f, %.2f, %.2f) kg m/s", momentum.x(), momentum.y(), momentum.z());
   }
 
   void ui() {
@@ -316,6 +423,8 @@ struct FluidApp {
       ImGui::SameLine();
       if (ImGui::RadioButton("by density error", colorBy == 1)) colorBy = 1, drawWater();
       if (ImGui::Checkbox("Show wall particles", &showWalls)) polyscope::getPointCloud("wall particles")->setEnabled(showWalls);
+      if (solver->bodyCount() > 0 && ImGui::Checkbox("Show body particles", &showBodyParticles))
+        polyscope::getPointCloud("body particles")->setEnabled(showBodyParticles);
 
       ImGui::SeparatorText("PBF tuning (live)");
       auto& t = solver->tuning;
@@ -323,6 +432,8 @@ struct FluidApp {
       ImGui::DragScalar("k (artificial pressure)", ImGuiDataType_Double, &t.tensileStrength, 1e-5f, nullptr, nullptr, "%.5f");
       ImGui::DragScalar("delta q (x h)", ImGuiDataType_Double, &t.tensileDistance, .01f, nullptr, nullptr, "%.2f");
       ImGui::SliderInt("n", &t.tensileExponent, 1, 8);
+      if (solver->bodyCount() > 0)
+        ImGui::SliderScalar("body coupling", ImGuiDataType_Double, &t.bodyCoupling, &kZero, &kOne, "%.2f");
 
       ImGui::SeparatorText("Statistics");
       statistics();

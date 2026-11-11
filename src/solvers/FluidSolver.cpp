@@ -13,6 +13,7 @@ using namespace pbf;
 namespace {
 F3 toF3(const Vec3& v) { return {float(v.x()), float(v.y()), float(v.z())}; }
 Vec3 toVec3(F3 v) { return {v.x, v.y, v.z}; }
+Vec3 toVec3(const long long* fixed) { return Vec3(fixed[0], fixed[1], fixed[2]) / kFixedScale; }
 Box toBox(const SolidBox& b) { return {toF3(b.min), toF3(b.max)}; }
 
 // Runs body(i) for i = 0 .. n-1 on all CPU cores.
@@ -26,6 +27,30 @@ uint32_t nextPowerOfTwo(size_t n) {
   uint32_t size = 1;
   while (size < n) size <<= 1;
   return size;
+}
+
+// n nearly evenly spread points on a sphere of radius r (Fibonacci / golden-angle spiral).
+std::vector<Vec3> fibonacciSphere(double r, int n) {
+  const double goldenAngle = M_PI * (3 - std::sqrt(5.0));
+  std::vector<Vec3> points;
+  for (int i = 0; i < n; ++i) {
+    double z = 1 - (2 * i + 1.0) / n, ring = std::sqrt(1 - z * z), angle = i * goldenAngle;
+    points.push_back(r * Vec3(ring * std::cos(angle), ring * std::sin(angle), z));
+  }
+  return points;
+}
+
+// The body's state at the start of the fluid step, as the kernels use it.
+RigidBody toRigidBody(const Body& body) {
+  RigidBody r{};
+  r.centre = toF3(body.position);
+  r.rotation = {float(body.rotation.w()), float(body.rotation.x()), float(body.rotation.y()), float(body.rotation.z())};
+  r.inverseMass = float(body.inverseMass());
+  Eigen::Matrix3d inverseInertia = body.inverseInertia();
+  for (int row = 0; row < 3; ++row)
+    for (int col = 0; col < 3; ++col) r.inverseInertia[3 * row + col] = float(inverseInertia(row, col));
+  r.radius = float(body.radius);
+  return r;
 }
 }  // namespace
 
@@ -83,6 +108,35 @@ void FluidSolver::setDrain(const SolidBox& region) {
   drain = region;
 }
 
+// The sphere is sampled like the walls: two shells of body particles, half and one and a
+// half spacings inside its surface, each with about one particle per spacing^2 of area.
+// A body particle stands for (shell area / count) * spacing of volume, so its weight is the
+// water mass scaled by that volume over the rest volume spacing^3.
+size_t FluidSolver::addBody(const Body& body) {
+  if (body.shape != "sphere") throw std::runtime_error("Fluid coupling supports spheres only (body " + body.id + ")");
+  if (int(rigid.size()) >= kMaxBodies) throw std::runtime_error("Too many rigid bodies for the fluid solver");
+  if (body.radius < spacing) throw std::runtime_error("Body " + body.id + " is smaller than one particle spacing");
+  syncFromGpu();
+  int owner = int(rigid.size());
+  for (double shell : {body.radius - spacing / 2, body.radius - 1.5 * spacing}) {
+    if (shell < spacing / 4) continue;
+    double area = 4 * M_PI * shell * shell;
+    int count = std::max(1, int(std::lround(area / (spacing * spacing))));
+    float weight = float(mass * (area / count) / (spacing * spacing));
+    for (const Vec3& point : fibonacciSphere(shell, count)) {
+      bodyLocal.push_back(toF3(point));
+      bodyOwner.push_back(owner);
+      bodyWeight.push_back(weight);
+    }
+  }
+  rigid.push_back(toRigidBody(body));
+  force.push_back(Vec3::Zero());
+  torque.push_back(Vec3::Zero());
+  tableSize = 0;  // grid and GPU buffers must be rebuilt
+  markHostChanged();
+  return size_t(owner);
+}
+
 // All constants one step needs, in the float form the kernels use.
 Params FluidSolver::params(double dt, const Vec3& gravity) const {
   Params c{};
@@ -98,6 +152,7 @@ Params FluidSolver::params(double dt, const Vec3& gravity) const {
   double dq = tuning.tensileDistance * h;
   c.tensileReference = poly6(c, float(dq * dq));
   c.tensileExponent = tuning.tensileExponent;
+  c.bodyCoupling = float(tuning.bodyCoupling);
   c.viscosity = float(material.viscosity);
   c.gravity = toF3(gravity);
   c.dt = float(dt);
@@ -111,20 +166,29 @@ Params FluidSolver::params(double dt, const Vec3& gravity) const {
 }
 
 Water FluidSolver::hostWater() const {
-  return {int(size()),   x.data(),        v.data(),           p.data(),          dp.data(),
-          vNew.data(),   lambda.data(),   density.data(),     state.data(),      bucket.data(),
-          sorted.data(), bucketStart.data(), bucketEnd.data(), neighbourCount.data(), neighbours.data(),
-          wallCount.data(), walls.data()};
+  return {int(size()),       x.data(),          v.data(),
+          p.data(),          dp.data(),         vNew.data(),
+          lambda.data(),     density.data(),    state.data(),
+          bucket.data(),     sorted.data(),     bucketStart.data(),
+          bucketEnd.data(),  neighbourCount.data(), neighbours.data(),
+          wallCount.data(),  walls.data(),      bodyNeighbourCount.data(),
+          bodyNeighbours.data()};
 }
 
 Wall FluidSolver::hostWall() const {
   return {int(wallX.size()), wallX.data(), wallBucketStart.data(), wallBucketEnd.data()};
 }
 
+Bodies FluidSolver::hostBodies() const {
+  return {int(rigid.size()),      rigid.data(),       int(bodyLocal.size()),  bodyLocal.data(),
+          bodyOwner.data(),       bodyWeight.data(),  bodyX.data(),           bodyBucket.data(),
+          bodySorted.data(),      bodyBucketStart.data(), bodyBucketEnd.data()};
+}
+
 // Bucket table with about twice as many buckets as particles, the per-particle arrays, and
 // the wall particles sorted into the same buckets (they never move, so this is done once).
 void FluidSolver::prepareGrid() {
-  tableSize = nextPowerOfTwo(std::max<size_t>(2 * (size() + wallPositions.size()), 1024));
+  tableSize = nextPowerOfTwo(std::max<size_t>(2 * (size() + wallPositions.size() + bodyLocal.size()), 1024));
   size_t n = size();
   bucket.assign(n, kNoBucket);
   sorted.assign(n, 0);
@@ -132,8 +196,17 @@ void FluidSolver::prepareGrid() {
   bucketEnd.assign(tableSize, -1);
   neighbourCount.assign(n, 0);
   wallCount.assign(n, 0);
+  bodyNeighbourCount.assign(n, 0);
   neighbours.assign(n * kMaxNeighbours, 0);
   walls.assign(n * kMaxNeighbours, 0);
+  bodyNeighbours.assign(n * kMaxNeighbours, 0);
+
+  size_t bodyParticleCount = bodyLocal.size();
+  bodyX.assign(bodyParticleCount, {0, 0, 0});
+  bodyBucket.assign(bodyParticleCount, kNoBucket);
+  bodySorted.assign(bodyParticleCount, 0);
+  bodyBucketStart.assign(tableSize, -1);
+  bodyBucketEnd.assign(tableSize, -1);
 
   Params c = params(1, Vec3::Zero());
   std::vector<std::pair<uint32_t, F3>> keyed;
@@ -153,6 +226,13 @@ void FluidSolver::prepareGrid() {
 // ---------------------------------------------------------------- one step
 
 void FluidSolver::step(double dt, const Vec3& gravity) {
+  std::vector<Body> none;
+  step(dt, gravity, none);
+}
+
+void FluidSolver::step(double dt, const Vec3& gravity, std::vector<Body>& bodies) {
+  if (bodies.size() != rigid.size())
+    throw std::runtime_error("FluidSolver::step needs the " + std::to_string(rigid.size()) + " bodies added with addBody");
   if (size() == 0) return;
   if (tableSize == 0) {
     syncFromGpu();
@@ -160,18 +240,34 @@ void FluidSolver::step(double dt, const Vec3& gravity) {
 #ifdef FFT_CUDA
     if (onDevice == Device::Gpu) {
       if (!gpu) gpu = std::make_unique<FluidGpu>();
-      gpu->upload(hostWater(), hostWall(), tableSize);
+      gpu->upload(hostWater(), hostWall(), hostBodies(), tableSize);
     }
 #endif
   }
+  for (size_t b = 0; b < bodies.size(); ++b) rigid[b] = toRigidBody(bodies[b]);  // predicted pose
   Params c = params(dt, gravity);
 #ifdef FFT_CUDA
   if (onDevice == Device::Gpu) {
-    gpu->step(c, material.iterations);
+    gpu->step(c, material.iterations, rigid.data(), int(rigid.size()));
     gpu->downloadState(state.data());  // only the states: the host must see drained particles
   } else
 #endif
     stepCpu(c);
+
+  // The water's corrections become the bodies' position and velocity changes (in double, so
+  // the bodies' own state does not lose precision), and the reaction sums become forces.
+  for (size_t b = 0; b < bodies.size(); ++b) {
+    const RigidBody& r = rigid[b];
+    Body& body = bodies[b];
+    Vec3 moved = toVec3(r.moved), turned = toVec3(r.turned);
+    body.position += moved;
+    body.velocity += moved / dt;
+    double angle = turned.norm();
+    if (angle > 1e-12) body.rotation = (Eigen::Quaterniond(Eigen::AngleAxisd(angle, turned / angle)) * body.rotation).normalized();
+    body.angular_velocity += turned / dt;
+    force[b] = toVec3(r.reaction) / (dt * dt);  // kg m per step -> N
+    torque[b] = toVec3(r.reaction + 3) / (dt * dt);
+  }
   parkDrainedParticles();
   markHostChanged();
 }
@@ -183,23 +279,42 @@ void FluidSolver::syncFromGpu() const {
 #endif
 }
 
+// Body particles at the bodies' current pose, sorted into the grid (they move every step).
+void FluidSolver::sortBodyParticles(const Params& c) {
+  Bodies b = hostBodies();
+  int n = b.particleCount;
+  parallelFor(n, [&](int k) { placeBodyParticle(k, b); });
+  parallelFor(n, [&](int k) { computeBodyBucket(k, b, c); });
+  std::sort(bodySorted.begin(), bodySorted.end(), [&](int a, int k) { return bodyBucket[a] < bodyBucket[k]; });
+  std::fill(bodyBucketStart.begin(), bodyBucketStart.end(), -1);
+  parallelFor(n, [&](int k) { markBucketRange(k, n, b.bucket, b.sorted, b.bucketStart, b.bucketEnd); });
+}
+
 // The phases of FluidKernels.hpp, each one a parallel loop over the particles.
 void FluidSolver::stepCpu(const Params& c) {
   Water w = hostWater();
   Wall wall = hostWall();
-  int n = w.count;
+  Bodies b = hostBodies();
+  int n = w.count, nb = b.particleCount;
 
+  sortBodyParticles(c);                                     // 0 body particles at the predicted pose
   parallelFor(n, [&](int i) { predict(i, w, c); });         // 1, 2 gravity, predicted position
   parallelFor(n, [&](int i) { computeBucket(i, w, c); });   // 3 spatial cell keys
-  std::sort(sorted.begin(), sorted.end(), [&](int a, int b) { return bucket[a] < bucket[b]; });
+  std::sort(sorted.begin(), sorted.end(), [&](int a, int k) { return bucket[a] < bucket[k]; });
   std::fill(bucketStart.begin(), bucketStart.end(), -1);
   parallelFor(n, [&](int k) { findBucketRange(k, w); });    // 4 spatial grid
-  parallelFor(n, [&](int i) { findNeighbours(i, w, wall, c); });  // 5 neighbour lists
+  parallelFor(n, [&](int i) { findNeighbours(i, w, wall, b, c); });  // 5 neighbour lists
 
   for (int iteration = 0; iteration < material.iterations; ++iteration) {
-    parallelFor(n, [&](int i) { computeLambda(i, w, wall, c); });      // 6 densities and lambda
-    parallelFor(n, [&](int i) { computeCorrection(i, w, wall, c); });  // 7 PBF corrections
-    parallelFor(n, [&](int i) { applyCorrection(i, w, c); });          // 8 basin collisions
+    parallelFor(n, [&](int i) { computeLambda(i, w, wall, b, c); });      // 6 densities and lambda
+    parallelFor(n, [&](int i) { computeCorrection(i, w, wall, b, c); });  // 7 PBF corrections
+    parallelFor(n, [&](int i) { applyCorrection(i, w, b, c); });          // 8 basin and body collisions
+    if (b.count == 0) continue;
+    for (int r = 0; r < b.count; ++r) updateBody(r, b, c);                 // 8a bodies take the reaction
+    parallelFor(nb, [&](int k) { placeBodyParticle(k, b); });
+    parallelFor(nb, [&](int k) { collideBodyParticle(k, b, c); });        // 8b bodies against the basin
+    for (int r = 0; r < b.count; ++r) updateBody(r, b, c);
+    parallelFor(nb, [&](int k) { placeBodyParticle(k, b); });
   }
 
   parallelFor(n, [&](int i) { updateVelocity(i, w, c); });  // 9 velocities
@@ -272,6 +387,16 @@ std::vector<int> FluidSolver::neighboursOf(size_t i) const {
   return std::vector<int>(first, first + neighbourCount[i]);
 }
 
+// Computed on the host from the bodies' last pose (the GPU keeps its own copy).
+std::vector<Vec3> FluidSolver::bodyParticles() const {
+  std::vector<Vec3> points;
+  for (size_t k = 0; k < bodyLocal.size(); ++k) {
+    const RigidBody& body = rigid[bodyOwner[k]];
+    points.push_back(toVec3(body.centre + rotate(body.rotation, bodyLocal[k])));
+  }
+  return points;
+}
+
 // ---------------------------------------------------------------- wall particles
 
 // The walls are made of immovable water particles: a regular lattice with the rest spacing,
@@ -313,9 +438,9 @@ bool FluidSolver::nearOpenSpace(const Vec3& point) const {
 
 // ---------------------------------------------------------------- rigid-body scene
 
-// The fluid is not coupled to the rigid-body Scene yet; it runs in the standalone fluid app
-// (fft_fluid). Fail loudly instead of producing fake physics.
+// The fluid is coupled with rigid bodies in the fluid lab (fft_fluid, step with bodies), not
+// yet with the Scene of fft_app. Fail loudly instead of producing fake physics.
 void FluidSolver::step(Scene&, double) const {
-  throw std::runtime_error("FluidSolver is not coupled to the rigid-body scene yet; use the fluid app fft_fluid");
+  throw std::runtime_error("FluidSolver is not coupled to the fft_app scene yet; use the fluid app fft_fluid");
 }
 }

@@ -13,13 +13,15 @@ class FluidGpu {
   FluidGpu(const FluidGpu&) = delete;
   FluidGpu& operator=(const FluidGpu&) = delete;
 
-  // Copies all particles and the (already bucket-sorted) wall particles to the GPU and
-  // allocates the grid and neighbour arrays for `tableSize` buckets.
-  void upload(const pbf::Water& host, const pbf::Wall& hostWall, uint32_t tableSize);
+  // Copies all particles, the (already bucket-sorted) wall particles and the body particles
+  // (body-frame offsets, owners, weights) to the GPU and allocates the grid and neighbour
+  // arrays for `tableSize` buckets.
+  void upload(const pbf::Water& host, const pbf::Wall& hostWall, const pbf::Bodies& hostBodies, uint32_t tableSize);
   bool hasData() const { return water.count > 0; }
 
-  // One PBF step on the GPU.
-  void step(const pbf::Params& c, int iterations);
+  // One PBF step on the GPU. The rigid bodies (count <= kMaxBodies) are uploaded before and
+  // downloaded after the step: their moves, turns and reaction sums come back in `rigid`.
+  void step(const pbf::Params& c, int iterations, pbf::RigidBody* rigid, int rigidCount);
 
   // Copies back to the host arrays of `host` (same sizes as uploaded).
   void downloadState(uint8_t* state) const;
@@ -35,7 +37,9 @@ class FluidGpu {
   pbf::F3* wallX = nullptr;
   int *wallStart = nullptr, *wallEnd = nullptr;
   int wallCount = 0;
-  uint32_t* sortKeys = nullptr;  // copy of the buckets, sorted together with `sorted`
+  pbf::Bodies bodies{};  // pointers into GPU memory
+  uint32_t* sortKeys = nullptr;      // copy of the buckets, sorted together with `sorted`
+  uint32_t* bodySortKeys = nullptr;  // same for the body particles
   uint32_t tableSize = 0;
 };
 }

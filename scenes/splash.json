@@ -1,0 +1,43 @@
+{
+  "description": "Two-way coupling test for fft_fluid: a kinematic sphere is driven into the full basin at 4 m/s and stops just above the floor; the wave it makes rocks a free floating sphere (half the density of water). Fountain off and drain plugged, so the pool keeps its water. Paths are relative to this file.",
+  "settings": {
+    "fps": 30,
+    "timestep": 0.004166666666666667,
+    "gravity": [0, 0, -9.81],
+    "ground_z": 0
+  },
+  "material": {
+    "density": 1000,
+    "viscosity": 0.01,
+    "smoothing_radius": 0.1,
+    "iterations": 4
+  },
+  "basin": "../scripts/assets/basin/basin.json",
+  "drain": "plugged",
+  "water_block": {
+    "min": [-0.8, -0.8, 0.15],
+    "max": [0.8, 0.8, 0.45]
+  },
+  "fountain": {
+    "enabled": false,
+    "nozzle": [0, 0, 0.55],
+    "direction": [0, 0, 1],
+    "speed": 2.5,
+    "radius": 0.08
+  },
+  "bodies": [
+    {
+      "id": "driver",
+      "radius": 0.15,
+      "density": 1000,
+      "position": [-0.35, 0, 1.0],
+      "kinematic": { "velocity": [0, 0, -4], "until": 0.17 }
+    },
+    {
+      "id": "float",
+      "radius": 0.15,
+      "density": 500,
+      "position": [0.35, 0.3, 0.45]
+    }
+  ]
+}

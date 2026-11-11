@@ -106,7 +106,7 @@ Works in both modes and in `fft_sim`:
 | `rigid` | only rigid bodies: gravity, ground, sphere collisions |
 | `fly` | rigid + fly steering |
 | `fruit` | rigid + fruit biting |
-| `fluid` | stops: the fluid is not coupled to rigid bodies yet; run it in `fft_fluid` |
+| `fluid` | stops: the fluid is not coupled to this scene yet; run it (with rigid spheres) in `fft_fluid` |
 | `deformable` | stops with "not implemented yet" |
 
 ### Saving runs
@@ -135,11 +135,14 @@ It prints the folder it saved, e.g. `Saved run to …/runs/2026-11-09_21-40-12`.
 ## 4. The fluid lab: `fft_fluid`
 
 A separate app for the water: Position Based Fluids (Macklin & Müller 2013) in a basin
-with a fountain, shown live in Polyscope, on the GPU (CUDA) or the CPU. It is not coupled
-to the rigid bodies yet.
+with a fountain, shown live in Polyscope, on the GPU (CUDA) or the CPU. Rigid spheres in
+the water are coupled both ways (they float, sink and are pushed by the water, and push
+it back). The coupling lives in this app only; `fft_app`'s `fluid` module still stops.
 
 ```bash
 build/dev/fft_fluid                       # opens scenes/fountain.json
+build/dev/fft_fluid scenes/float.json     # three spheres: two float, one sinks
+build/dev/fft_fluid scenes/splash.json    # a sphere driven into the pool rocks a floating one
 build/dev/fft_fluid path/to/fluid.json    # another fluid scene
 ```
 
@@ -148,10 +151,14 @@ build/dev/fft_fluid path/to/fluid.json    # another fluid scene
 - **Run on the GPU** (on by default when CUDA and an NVIDIA GPU are available) switches
   between the CUDA and the CPU (OpenMP) solver; the scene restarts.
 - **Fountain on** toggles the jet.
-- **Colour by speed / density error**, **Show wall particles** (the basin's boundary particles).
-- **PBF tuning (live)**: epsilon, artificial pressure k, Δq and n, applied immediately.
+- **Colour by speed / density error**, **Show wall particles** (the basin's boundary
+  particles), **Show body particles** (the spheres' boundary particles).
+- **PBF tuning (live)**: epsilon, artificial pressure k, Δq and n, and with bodies the
+  **body coupling** (share of the water's reaction applied to the bodies), applied immediately.
 - **Statistics**: particles in the pool and jet and in the drain, simulated time, ms per
-  step and device, mean/worst density error, fastest particle.
+  step and device, mean/worst density error, fastest particle; per body its height, speed
+  and the water's force compared with its weight and with ρ g V; total momentum of the
+  water and the free bodies.
 
 ### Drain and fountain: the water never changes
 
@@ -167,7 +174,10 @@ Files:
   kernel radius h, solver iterations), the basin file, the block of water filled at the
   start (up to 0.45 m) and the fountain (nozzle, direction, speed, radius).
 - `scripts/assets/basin/basin.json`: the basin model, solid boxes (four floor pieces around
-  the drain hole and four walls) and the `drain` region.
+  the drain hole and four walls), the `drain` region and the `drain_plug` box.
+- `scenes/float.json`, `scenes/splash.json`: the same basin with `"drain": "plugged"` (the
+  fountain is off, so an open drain would empty the pool) and a `bodies` list; see
+  `docs/INTERFACES.md`.
 
 ### How the solver works
 
@@ -198,6 +208,37 @@ found by experiment; see the comment in `FluidSolver.hpp`.
 Speed on an RTX 2060 SUPER for the default scene (6144 particles, 1/240 s steps):
 GPU 1.5 ms per step (2.7× faster than real time), CPU on 12 cores 7.7 ms (0.5×).
 The test suite checks that the GPU and the CPU give the same result.
+
+### Rigid spheres in the water (two-way coupling)
+
+Each sphere is sampled by two shells of **body particles** (half and one and a half
+spacings inside its surface, about one per spacing² of area), like the wall layers but
+moving with the body. One coupled step (exactly `timestep`):
+
+1. `RigidBodySolver::step` (unchanged) applies gravity, moves the bodies and handles the
+   ground and sphere-sphere contacts: the bodies' predicted pose.
+2. The fluid step places the body particles at that pose and sorts them into the grid.
+   They count in the water density like walls (weighted by the volume each stands for).
+3. In every PBF iteration, the part of a water particle's correction caused by a body
+   particle (density constraint: pressure, hence buoyancy) and the push that keeps water
+   out of the sphere are given back to the body with the opposite sign: −m Δx, plus the
+   torque about the centre. The body moves by the sum divided by its mass and inertia,
+   then its particles are kept out of the basin solids, which is how bodies rest on the
+   floor. Many water particles add to one body at once; the sums are atomic adds on
+   64-bit fixed-point integers, so the result does not depend on thread order.
+4. After the iterations, each body's total move / dt is added to its velocity (likewise
+   the rotation), and the summed reaction / dt² is the water's force on it.
+
+Measured by `tests/test_coupling.cpp` (spheres r = 0.15 m, h = 0.1 m): the water force on
+a held, fully submerged sphere is within 1% of ρ g V; water touching a sphere has the
+same density as water at the same depth elsewhere (+1.6%); a sphere shot into free water
+loses 80% of its speed while the total momentum changes by less than 0.01%; spheres of
+density 300 / 500 / 800 kg/m³ float at the heights Archimedes predicts (within 1 cm) and
+a 2000 kg/m³ sphere rests on the floor; GPU and CPU agree to 1e-6 m. In the basin with
+four spheres: GPU 1.6 ms per step (2.6× real time), CPU 9.5 ms. Limits: spheres only, no
+friction between water and body or between body and basin, no sphere-box contacts, and a
+sphere driven in at 4 m/s throws the water up by about 6 cm: a bulge, not a thin splash
+crown (that would need a finer resolution and less damping).
 
 ## 5. Saved runs
 
@@ -292,9 +333,10 @@ angles in degrees.
 
 Working: gravity, rotation integration, ground contacts, sphere/sphere normal impulses,
 bounded-thrust fruit-seeking flies, proximity-triggered fruit shrinking, materials,
-scene/animation JSON, and a standalone PBF fountain (`fft_fluid`). Not implemented:
-box-box/sphere-box contact, manifolds, stacking, friction impulses, fluid coupling with
-rigid bodies and Blender output for the fluid, vorticity confinement and surface tension,
+scene/animation JSON, and a standalone PBF fountain (`fft_fluid`) with two-way coupled
+rigid spheres. Not implemented: box-box/sphere-box contact, manifolds, stacking, friction
+impulses, fluid coupling with boxes and with the `fft_app` scene, Blender output for the
+fluid, vorticity confinement and surface tension,
 deformables. Unfinished engines fail with an explicit error instead of faking results.
 See `docs/STATUS.md` and `docs/PROJECT_PLAN.md`.
 

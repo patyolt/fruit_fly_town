@@ -1,0 +1,33 @@
+{
+  "description": "Two-way coupling test for fft_fluid: three spheres dropped into the full basin. Density 300 and 500 kg/m^3 float (centre above / at the surface), 2000 kg/m^3 sinks and rests on the floor. The drain is plugged so the pool keeps its water (the fountain needs an open drain to pump). Paths are relative to this file.",
+  "settings": {
+    "fps": 30,
+    "timestep": 0.004166666666666667,
+    "gravity": [0, 0, -9.81],
+    "ground_z": 0
+  },
+  "material": {
+    "density": 1000,
+    "viscosity": 0.01,
+    "smoothing_radius": 0.1,
+    "iterations": 4
+  },
+  "basin": "../scripts/assets/basin/basin.json",
+  "drain": "plugged",
+  "water_block": {
+    "min": [-0.8, -0.8, 0.15],
+    "max": [0.8, 0.8, 0.45]
+  },
+  "fountain": {
+    "enabled": false,
+    "nozzle": [0, 0, 0.55],
+    "direction": [0, 0, 1],
+    "speed": 2.5,
+    "radius": 0.08
+  },
+  "bodies": [
+    { "id": "cork", "radius": 0.15, "density": 300, "position": [-0.4, 0.4, 0.75] },
+    { "id": "half", "radius": 0.15, "density": 500, "position": [-0.4, -0.4, 0.75] },
+    { "id": "stone", "radius": 0.15, "density": 2000, "position": [0.0, 0.45, 0.75] }
+  ]
+}

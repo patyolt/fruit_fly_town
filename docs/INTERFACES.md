@@ -58,11 +58,37 @@ kernel radius h, iterations), `basin` (path to the basin model, relative to the 
 direction, speed, radius). The fountain only releases water that has left through the
 drain, so the number of particles never changes.
 
+Optional:
+
+- `drain`: `"open"` (default) or `"plugged"`. Plugged adds the basin's `drain_plug` box as a
+  solid, so the pool keeps its water while the fountain is off (the fountain then has no
+  water to pump).
+- `bodies`: rigid spheres coupled two-way with the water (`scenes/float.json`,
+  `scenes/splash.json`). Each has `id`, `radius` (m, at least one particle spacing),
+  `position`, optional `velocity`, `density` (kg/m³, mass = density × volume; default 500)
+  or `mass` (kg), `restitution` (default 0) and `friction`. A body with
+  `"kinematic": {"velocity": [x, y, z], "until": t}` is not moved by gravity or the water:
+  it moves with that velocity until time t (s), then stays; it still pushes the water, and
+  the water's force on it is measured. Water is not filled where a body is.
+
 The basin model `scripts/assets/basin/basin.json` lists `solids`, each an axis-aligned box
-with `min`/`max` (m, Z up), and an optional `drain` region (`min`/`max`).
-`FluidSolver::addSolid` turns each box into a collision box and immovable wall particles;
-`FluidSolver::setDrain` parks every particle that enters the drain region until
-`respawn()` puts it back. Particle spacing is h/2.
+with `min`/`max` (m, Z up), an optional `drain` region and an optional `drain_plug` box
+(`min`/`max`). `FluidSolver::addSolid` turns each box into a collision box and immovable
+wall particles; `FluidSolver::setDrain` parks every particle that enters the drain region
+until `respawn()` puts it back. Particle spacing is h/2.
+
+## Fluid–rigid coupling
+
+`FluidSolver::addBody(const Body&)` (spheres) samples the body with two shells of body
+particles, half and one and a half spacings inside its surface; each has a volume weight
+(water mass × its share of the shell area / spacing²). A coupled step is
+`RigidBodySolver::step(scene, dt)` (unchanged: gravity, integration, ground, sphere pairs)
+followed by `FluidSolver::step(dt, gravity, scene.bodies)`, which takes the bodies' predicted
+pose, lets the water and the bodies correct each other in every PBF iteration and writes the
+position, rotation and velocity changes back into the `Body` objects. Fixed bodies
+(`Body::fixed`, also kinematic ones) never move. `bodyForce(i)` / `bodyTorque(i)` give the
+water's force (N) and torque (N m) on body i during the last step. `step(Scene&, dt)`, used
+by `fft_app`, still throws.
 
 ## Fluid solver code (CPU and GPU)
 
@@ -70,7 +96,10 @@ with `min`/`max` (m, Z up), and an optional `drain` region (`min`/`max`).
 written in float with `__host__ __device__` so CPU and GPU run the same code. Each phase
 only reads what the previous phase finished for all particles (Jacobi). The grid hashes
 cells of size h into a power-of-two table, sorts particle indices by bucket and stores
-each bucket's start/end. Neighbour lists hold up to 64 water and 64 wall particles.
+each bucket's start/end. Neighbour lists hold up to 64 water, 64 wall and 64 body
+particles. Body particles move, so they are sorted into their own grid every step. The
+water's reaction on each body is summed with atomic adds on 64-bit fixed-point integers
+(2^32 units per kg m), so the sums do not depend on thread order. Up to 16 bodies.
 `FluidSolver` keeps host copies; with `Device::Gpu`, `FluidGpu` (CUDA, built only when
 CMake finds `nvcc`) owns the particles and the host reads the particle states after each
 step and the positions only when they are read.

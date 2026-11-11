@@ -26,29 +26,38 @@ T* allocate(size_t count) {
 
 template <class T>
 void toGpu(T* gpu, const T* host, size_t count) {
-  check(cudaMemcpy(gpu, host, count * sizeof(T), cudaMemcpyHostToDevice), "upload");
+  if (count > 0) check(cudaMemcpy(gpu, host, count * sizeof(T), cudaMemcpyHostToDevice), "upload");
 }
 
 template <class T>
 void toHost(T* host, const T* gpu, size_t count) {
-  check(cudaMemcpy(host, gpu, count * sizeof(T), cudaMemcpyDeviceToHost), "download");
+  if (count > 0) check(cudaMemcpy(host, gpu, count * sizeof(T), cudaMemcpyDeviceToHost), "download");
 }
 
 constexpr int kThreads = 256;
 int blocks(int n) { return (n + kThreads - 1) / kThreads; }
 
-// One kernel per phase; each thread handles one particle (or one sorted slot).
+// One kernel per phase; each thread handles one particle (or one sorted slot, or one body).
 __device__ int threadIndex() { return blockIdx.x * blockDim.x + threadIdx.x; }
 __global__ void predictKernel(Water w, Params c) { int i = threadIndex(); if (i < w.count) predict(i, w, c); }
 __global__ void bucketKernel(Water w, Params c) { int i = threadIndex(); if (i < w.count) computeBucket(i, w, c); }
 __global__ void rangeKernel(Water w) { int k = threadIndex(); if (k < w.count) findBucketRange(k, w); }
-__global__ void neighbourKernel(Water w, Wall wall, Params c) { int i = threadIndex(); if (i < w.count) findNeighbours(i, w, wall, c); }
-__global__ void lambdaKernel(Water w, Wall wall, Params c) { int i = threadIndex(); if (i < w.count) computeLambda(i, w, wall, c); }
-__global__ void correctionKernel(Water w, Wall wall, Params c) { int i = threadIndex(); if (i < w.count) computeCorrection(i, w, wall, c); }
-__global__ void applyKernel(Water w, Params c) { int i = threadIndex(); if (i < w.count) applyCorrection(i, w, c); }
+__global__ void neighbourKernel(Water w, Wall wall, Bodies b, Params c) { int i = threadIndex(); if (i < w.count) findNeighbours(i, w, wall, b, c); }
+__global__ void lambdaKernel(Water w, Wall wall, Bodies b, Params c) { int i = threadIndex(); if (i < w.count) computeLambda(i, w, wall, b, c); }
+__global__ void correctionKernel(Water w, Wall wall, Bodies b, Params c) { int i = threadIndex(); if (i < w.count) computeCorrection(i, w, wall, b, c); }
+__global__ void applyKernel(Water w, Bodies b, Params c) { int i = threadIndex(); if (i < w.count) applyCorrection(i, w, b, c); }
 __global__ void velocityKernel(Water w, Params c) { int i = threadIndex(); if (i < w.count) updateVelocity(i, w, c); }
 __global__ void viscosityKernel(Water w, Params c) { int i = threadIndex(); if (i < w.count) applyViscosity(i, w, c); }
 __global__ void commitKernel(Water w, Params c) { int i = threadIndex(); if (i < w.count) commit(i, w, c); }
+// rigid bodies
+__global__ void placeBodyKernel(Bodies b) { int k = threadIndex(); if (k < b.particleCount) placeBodyParticle(k, b); }
+__global__ void bodyBucketKernel(Bodies b, Params c) { int k = threadIndex(); if (k < b.particleCount) computeBodyBucket(k, b, c); }
+__global__ void bodyRangeKernel(Bodies b) {
+  int k = threadIndex();
+  if (k < b.particleCount) markBucketRange(k, b.particleCount, b.bucket, b.sorted, b.bucketStart, b.bucketEnd);
+}
+__global__ void collideBodyKernel(Bodies b, Params c) { int k = threadIndex(); if (k < b.particleCount) collideBodyParticle(k, b, c); }
+__global__ void updateBodyKernel(Bodies b, Params c) { int i = threadIndex(); if (i < b.count) updateBody(i, b, c); }
 }  // namespace
 
 bool FluidGpu::available() {
@@ -59,18 +68,22 @@ bool FluidGpu::available() {
 FluidGpu::~FluidGpu() { release(); }
 
 void FluidGpu::release() {
-  void* buffers[] = {water.x,       water.v,          water.p,          water.dp,     water.vNew,  water.lambda,
-                     water.density, water.state,      water.bucket,     water.sorted, water.bucketStart,
-                     water.bucketEnd, water.neighbourCount, water.neighbours, water.wallCount, water.walls,
-                     wallX,         wallStart,        wallEnd,          sortKeys};
+  void* buffers[] = {water.x,         water.v,          water.p,          water.dp,          water.vNew,
+                     water.lambda,    water.density,    water.state,      water.bucket,      water.sorted,
+                     water.bucketStart, water.bucketEnd, water.neighbourCount, water.neighbours, water.wallCount,
+                     water.walls,     water.bodyCount,  water.bodyNeighbours, wallX,          wallStart,
+                     wallEnd,         sortKeys,         bodies.body,      (void*)bodies.local, (void*)bodies.owner,
+                     (void*)bodies.weight, bodies.x,    bodies.bucket,    bodies.sorted,     bodies.bucketStart,
+                     bodies.bucketEnd, bodySortKeys};
   for (void* buffer : buffers) cudaFree(buffer);
   water = {};
+  bodies = {};
   wallX = nullptr;
   wallStart = wallEnd = nullptr;
-  sortKeys = nullptr;
+  sortKeys = bodySortKeys = nullptr;
 }
 
-void FluidGpu::upload(const Water& host, const Wall& hostWall, uint32_t buckets) {
+void FluidGpu::upload(const Water& host, const Wall& hostWall, const Bodies& hostBodies, uint32_t buckets) {
   release();
   size_t n = host.count;
   tableSize = buckets;
@@ -91,6 +104,8 @@ void FluidGpu::upload(const Water& host, const Wall& hostWall, uint32_t buckets)
   water.neighbours = allocate<int>(n * kMaxNeighbours);
   water.wallCount = allocate<int>(n);
   water.walls = allocate<int>(n * kMaxNeighbours);
+  water.bodyCount = allocate<int>(n);
+  water.bodyNeighbours = allocate<int>(n * kMaxNeighbours);
   sortKeys = allocate<uint32_t>(n);
   toGpu(water.x, host.x, n);
   toGpu(water.v, host.v, n);
@@ -106,11 +121,44 @@ void FluidGpu::upload(const Water& host, const Wall& hostWall, uint32_t buckets)
   toGpu(wallX, hostWall.x, wallCount);
   toGpu(wallStart, hostWall.bucketStart, buckets);
   toGpu(wallEnd, hostWall.bucketEnd, buckets);
+
+  size_t nb = hostBodies.particleCount;
+  bodies.count = hostBodies.count;
+  bodies.particleCount = hostBodies.particleCount;
+  bodies.body = allocate<RigidBody>(kMaxBodies);
+  F3* local = allocate<F3>(nb);
+  int* owner = allocate<int>(nb);
+  float* weight = allocate<float>(nb);
+  toGpu(local, hostBodies.local, nb);
+  toGpu(owner, hostBodies.owner, nb);
+  toGpu(weight, hostBodies.weight, nb);
+  bodies.local = local;
+  bodies.owner = owner;
+  bodies.weight = weight;
+  bodies.x = allocate<F3>(nb);
+  bodies.bucket = allocate<uint32_t>(nb);
+  bodies.sorted = allocate<int>(nb);
+  bodies.bucketStart = allocate<int>(buckets);
+  bodies.bucketEnd = allocate<int>(buckets);
+  bodySortKeys = allocate<uint32_t>(nb);
+  check(cudaMemset(bodies.bucketStart, 0xff, buckets * sizeof(int)), "reset body grid");  // -1 = empty
 }
 
-void FluidGpu::step(const Params& c, int iterations) {
-  int n = water.count, b = blocks(n);
+void FluidGpu::step(const Params& c, int iterations, RigidBody* rigid, int rigidCount) {
+  if (rigidCount != bodies.count) throw std::runtime_error("FluidGpu: body count changed without upload");
+  int n = water.count, b = blocks(n), nb = bodies.particleCount, bb = blocks(nb);
   Wall wall{wallCount, wallX, wallStart, wallEnd};
+  toGpu(bodies.body, rigid, rigidCount);
+
+  // 0 body particles at the predicted pose, sorted into their own grid
+  if (nb > 0) {
+    placeBodyKernel<<<bb, kThreads>>>(bodies);
+    bodyBucketKernel<<<bb, kThreads>>>(bodies, c);
+    check(cudaMemcpy(bodySortKeys, bodies.bucket, nb * sizeof(uint32_t), cudaMemcpyDeviceToDevice), "copy body keys");
+    thrust::sort_by_key(thrust::device, bodySortKeys, bodySortKeys + nb, bodies.sorted);
+    check(cudaMemset(bodies.bucketStart, 0xff, tableSize * sizeof(int)), "reset body grid");
+    bodyRangeKernel<<<bb, kThreads>>>(bodies);
+  }
 
   predictKernel<<<b, kThreads>>>(water, c);  // 1, 2 gravity, predicted position
   bucketKernel<<<b, kThreads>>>(water, c);   // 3 spatial cell keys
@@ -121,16 +169,23 @@ void FluidGpu::step(const Params& c, int iterations) {
   check(cudaMemset(water.bucketStart, 0xff, tableSize * sizeof(int)), "reset grid");  // -1 = empty
   rangeKernel<<<b, kThreads>>>(water);
 
-  neighbourKernel<<<b, kThreads>>>(water, wall, c);  // 5 neighbour lists
+  neighbourKernel<<<b, kThreads>>>(water, wall, bodies, c);  // 5 neighbour lists
   for (int iteration = 0; iteration < iterations; ++iteration) {
-    lambdaKernel<<<b, kThreads>>>(water, wall, c);      // 6 densities and lambda
-    correctionKernel<<<b, kThreads>>>(water, wall, c);  // 7 PBF corrections
-    applyKernel<<<b, kThreads>>>(water, c);             // 8 basin collisions
+    lambdaKernel<<<b, kThreads>>>(water, wall, bodies, c);      // 6 densities and lambda
+    correctionKernel<<<b, kThreads>>>(water, wall, bodies, c);  // 7 PBF corrections
+    applyKernel<<<b, kThreads>>>(water, bodies, c);             // 8 basin and body collisions
+    if (bodies.count == 0) continue;
+    updateBodyKernel<<<1, kMaxBodies>>>(bodies, c);              // 8a bodies take the reaction
+    placeBodyKernel<<<bb, kThreads>>>(bodies);
+    collideBodyKernel<<<bb, kThreads>>>(bodies, c);              // 8b bodies against the basin
+    updateBodyKernel<<<1, kMaxBodies>>>(bodies, c);
+    placeBodyKernel<<<bb, kThreads>>>(bodies);
   }
   velocityKernel<<<b, kThreads>>>(water, c);   // 9 velocities
   viscosityKernel<<<b, kThreads>>>(water, c);  // 10 XSPH viscosity
   commitKernel<<<b, kThreads>>>(water, c);     // 11 commit, drain
   check(cudaGetLastError(), "kernel launch");
+  toHost(rigid, bodies.body, rigidCount);
 }
 
 void FluidGpu::downloadState(uint8_t* state) const { toHost(state, water.state, water.count); }

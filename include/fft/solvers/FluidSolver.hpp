@@ -26,6 +26,13 @@ struct SolidBox {
 //    geometric constraint keeps water out of the solids. The free surface is unconstrained.
 //  - Drain: a particle that enters the drain region is parked (kept, but not simulated or
 //    shown) until respawn() puts it back, so the number of particles never changes.
+//  - Rigid bodies (two-way coupling, spheres): each body is sampled by two shells of body
+//    particles that count in the water density like walls. Every correction a body causes
+//    on the water (density constraint and collisions) is given back to the body with the
+//    opposite sign, divided by its mass and inertia, inside every iteration; the body's
+//    particles then move with it. Bodies also collide with the basin through their
+//    particles. Gravity, integration, the ground and sphere-sphere contacts stay with
+//    RigidBodySolver, which runs before the fluid step (see step(dt, gravity, bodies)).
 //
 // Units: m, kg, s. Each step has exactly the given length.
 class FluidSolver {
@@ -40,6 +47,7 @@ class FluidSolver {
     double tensileStrength = 1e-4;  // [k] strength of the artificial pressure s_corr
     double tensileDistance = .2;    // [delta q] as a fraction of h
     int tensileExponent = 4;        // [n]
+    double bodyCoupling = 1;        // share of the water's reaction applied to rigid bodies (1 = all)
   };
   enum class Device { Cpu, Gpu };
 
@@ -56,12 +64,20 @@ class FluidSolver {
   void addSolid(const SolidBox& box);  // collision box + wall particles inside it
   void setDrain(const SolidBox& region);
   void setGround(double z) { groundZ = z; }
+  // A rigid body coupled with the water (spheres only). Returns its index; step() then
+  // expects the bodies in this order. Fixed bodies (Body::fixed, e.g. kinematic ones moved
+  // by the caller) push the water and have the water's force measured, but never move.
+  size_t addBody(const Body& body);
   Tuning tuning;
 
-  // One PBF step of exactly dt seconds.
+  // One PBF step of exactly dt seconds, without rigid bodies.
   void step(double dt, const Vec3& gravity);
 
-  // Coupling with the rigid-body Scene is not implemented yet: throws.
+  // One coupled step. The bodies must already be advanced by RigidBodySolver::step (their
+  // predicted pose); the water then moves them and changes their velocities.
+  void step(double dt, const Vec3& gravity, std::vector<Body>& bodies);
+
+  // Coupling with the rigid-body Scene of fft_app is not implemented yet: throws.
   void step(Scene& scene, double dt) const;
 
   // Drain: parked particles can be put back, e.g. at a fountain nozzle.
@@ -81,12 +97,20 @@ class FluidSolver {
   double particleSpacing() const { return spacing; }  // rest distance between particles = h / 2
   double particleMass() const { return mass; }
 
+  // Rigid bodies
+  size_t bodyCount() const { return rigid.size(); }
+  std::vector<Vec3> bodyParticles() const;  // world positions after the last step
+  Vec3 bodyForce(size_t body) const { return force[body]; }    // N, from the water, last step
+  Vec3 bodyTorque(size_t body) const { return torque[body]; }  // N m about the centre, last step
+
  private:
   pbf::Params params(double dt, const Vec3& gravity) const;
   pbf::Water hostWater() const;
   pbf::Wall hostWall() const;
+  pbf::Bodies hostBodies() const;
   void prepareGrid();  // sizes the bucket table and sorts the wall particles into it
   void stepCpu(const pbf::Params& c);
+  void sortBodyParticles(const pbf::Params& c);
   void parkDrainedParticles();
   void markHostChanged() { hostCacheValid = false; }
   void downloadIfNeeded() const;
@@ -116,12 +140,23 @@ class FluidSolver {
   uint32_t tableSize = 0;
   mutable std::vector<uint32_t> bucket;
   mutable std::vector<int> sorted, bucketStart, bucketEnd;
-  mutable std::vector<int> neighbourCount, neighbours, wallCount, walls;
+  mutable std::vector<int> neighbourCount, neighbours, wallCount, walls, bodyNeighbourCount, bodyNeighbours;
 
   // Wall particles, sorted by bucket
   std::vector<Vec3> wallPositions;
   std::vector<pbf::F3> wallX;
   std::vector<int> wallBucketStart, wallBucketEnd;
+
+  // Rigid bodies and their particles (body frame offsets, owner, volume weight; world
+  // positions and grid are recomputed every step)
+  mutable std::vector<pbf::RigidBody> rigid;
+  std::vector<pbf::F3> bodyLocal;
+  std::vector<int> bodyOwner;
+  std::vector<float> bodyWeight;
+  mutable std::vector<pbf::F3> bodyX;
+  mutable std::vector<uint32_t> bodyBucket;
+  mutable std::vector<int> bodySorted, bodyBucketStart, bodyBucketEnd;
+  std::vector<Vec3> force, torque;
 
   // Double-precision copies for read access
   mutable bool hostCacheValid = false;

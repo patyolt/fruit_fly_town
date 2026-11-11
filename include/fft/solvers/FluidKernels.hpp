@@ -5,6 +5,13 @@
 // Jacobi style: every function handles ONE particle i and only reads values that the
 // previous phase finished for all particles, so all particles of a phase run in parallel.
 // Plain float structs and raw pointers keep the code usable in CUDA device code.
+//
+// Rigid bodies (two-way coupling): each body is sampled by body particles that move with
+// it. They count in the water density like wall particles, and every correction they cause
+// on a water particle is given back to the body with the opposite sign (equal and opposite
+// momentum). Many water particles add to the same body at once, so these sums use atomic
+// adds on 64-bit fixed-point numbers: integer sums do not depend on the order of the adds,
+// so a run gives the same result every time.
 #include <cmath>
 #include <cstdint>
 
@@ -16,15 +23,35 @@
 
 namespace fft::pbf {
 
-// ---------------------------------------------------------------- small vector type
+// ---------------------------------------------------------------- small vector types
 struct F3 {
   float x, y, z;
 };
 FFT_HD inline F3 operator+(F3 a, F3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
 FFT_HD inline F3 operator-(F3 a, F3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+FFT_HD inline F3 operator-(F3 a) { return {-a.x, -a.y, -a.z}; }
 FFT_HD inline F3 operator*(float s, F3 a) { return {s * a.x, s * a.y, s * a.z}; }
 FFT_HD inline F3& operator+=(F3& a, F3 b) { return a = a + b; }
 FFT_HD inline float dot(F3 a, F3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+FFT_HD inline F3 cross(F3 a, F3 b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
+
+// Unit quaternion (w + xi + yj + zk) for body orientations.
+struct Quat {
+  float w, x, y, z;
+};
+FFT_HD inline F3 rotate(Quat q, F3 v) {
+  F3 u = {q.x, q.y, q.z};
+  F3 t = 2.0f * cross(u, v);
+  return v + q.w * t + cross(u, t);
+}
+// Turns q by the small rotation vector theta: q + 1/2 (0, theta) q, normalised.
+FFT_HD inline Quat turn(Quat q, F3 theta) {
+  F3 u = {q.x, q.y, q.z};
+  F3 du = q.w * theta + cross(theta, u);
+  Quat r = {q.w - 0.5f * dot(theta, u), q.x + 0.5f * du.x, q.y + 0.5f * du.y, q.z + 0.5f * du.z};
+  float norm = sqrtf(r.w * r.w + r.x * r.x + r.y * r.y + r.z * r.z);
+  return {r.w / norm, r.x / norm, r.y / norm, r.z / norm};
+}
 
 struct Box {
   F3 min, max;
@@ -33,9 +60,39 @@ FFT_HD inline bool inside(const Box& b, F3 p) {
   return p.x > b.min.x && p.y > b.min.y && p.z > b.min.z && p.x < b.max.x && p.y < b.max.y && p.z < b.max.z;
 }
 
+// ---------------------------------------------------------------- fixed-point atomic sums
+// 2^32 units per kg m: resolution 2e-10, range +-2e9. Truncation happens per term, so the
+// sum of the same terms is identical whatever order the threads add them in.
+constexpr double kFixedScale = 4294967296.0;
+
+FFT_HD inline void atomicAddFixed(long long* sum, float value) {
+  long long units = (long long)(double(value) * kFixedScale);
+#ifdef __CUDA_ARCH__
+  atomicAdd(reinterpret_cast<unsigned long long*>(sum), (unsigned long long)units);  // two's complement
+#else
+  __atomic_fetch_add(sum, units, __ATOMIC_RELAXED);
+#endif
+}
+FFT_HD inline void atomicAddFixed(long long* sum, F3 v) {
+  atomicAddFixed(sum, v.x);
+  atomicAddFixed(sum + 1, v.y);
+  atomicAddFixed(sum + 2, v.z);
+}
+FFT_HD inline void atomicAddInt(int* sum, int value) {
+#ifdef __CUDA_ARCH__
+  atomicAdd(sum, value);
+#else
+  __atomic_fetch_add(sum, value, __ATOMIC_RELAXED);
+#endif
+}
+FFT_HD inline F3 fromFixed(const long long* sum) {
+  return {float(double(sum[0]) / kFixedScale), float(double(sum[1]) / kFixedScale), float(double(sum[2]) / kFixedScale)};
+}
+
 // ---------------------------------------------------------------- settings and data
 constexpr int kMaxSolids = 32;
-constexpr int kMaxNeighbours = 64;       // per particle and per kind (water / wall)
+constexpr int kMaxBodies = 16;
+constexpr int kMaxNeighbours = 64;       // per particle and per kind (water / wall / body)
 constexpr uint32_t kNoBucket = 0xffffffffu;
 
 // Particle states
@@ -52,6 +109,7 @@ struct Params {
   // PBF tuning
   float relaxation, tensileStrength, tensileReference, viscosity;  // tensileReference = W(delta q)
   int tensileExponent;
+  float bodyCoupling;  // 1 = full reaction on rigid bodies; < 1 under-relaxes it
   // world
   F3 gravity;
   float dt, groundZ;
@@ -76,6 +134,7 @@ struct Water {
   // neighbour lists, kMaxNeighbours slots per particle
   int *neighbourCount, *neighbours;
   int *wallCount, *walls;
+  int *bodyCount, *bodyNeighbours;  // body particles
 };
 
 // Wall (boundary) particles: static, stored already sorted by bucket.
@@ -83,6 +142,36 @@ struct Wall {
   int count;
   const F3* x;
   const int *bucketStart, *bucketEnd;
+};
+
+// One rigid body as the fluid sees it (a sphere for now). The pose is the body's predicted
+// pose for this step; the fluid moves it by `moved` and turns it by `turned`, which the host
+// turns into velocity changes (moved / dt, turned / dt) after the step.
+struct RigidBody {
+  F3 centre;
+  Quat rotation;
+  float inverseMass;         // 0 = fixed or kinematic: pushes water, measures the force, never moves
+  float inverseInertia[9];   // world space, row major
+  float radius;
+  F3 moved, turned;          // total correction of this step
+  long long push[6];         // water reaction of the current iteration: linear, angular (kg m)
+  long long reaction[6];     // water reaction summed over the step
+  long long contact[3];      // basin pushes of the current iteration, summed over body particles
+  int contactCount;          // body particles that were pushed
+};
+
+// Body particles: fixed offsets in the body frame, world positions recomputed from the pose.
+struct Bodies {
+  int count;  // rigid bodies
+  RigidBody* body;
+  int particleCount;
+  const F3* local;      // offset from the centre, body frame
+  const int* owner;     // body index
+  const float* weight;  // mass-equivalent volume weight psi (= water mass for one rest volume)
+  F3* x;                // world position
+  uint32_t* bucket;
+  int* sorted;
+  int *bucketStart, *bucketEnd;
 };
 
 // ---------------------------------------------------------------- kernels and grid helpers
@@ -118,6 +207,14 @@ FFT_HD inline uint32_t bucketOf(const Params& c, Cell cell) {
   return hash & (c.tableSize - 1);
 }
 
+// After sorting `sorted` by bucket, slot k marks where its bucket starts and ends.
+FFT_HD inline void markBucketRange(int k, int count, const uint32_t* bucket, const int* sorted, int* start, int* end) {
+  uint32_t b = bucket[sorted[k]];
+  if (b == kNoBucket) return;
+  if (k == 0 || bucket[sorted[k - 1]] != b) start[b] = k;
+  if (k == count - 1 || bucket[sorted[k + 1]] != b) end[b] = k + 1;
+}
+
 // Geometric non-penetration: keep the centre `radius` away from the ground and every solid;
 // a point inside a (grown) box leaves through the nearest face.
 FFT_HD inline F3 keepOutOfSolids(const Params& c, F3 p) {
@@ -139,6 +236,71 @@ FFT_HD inline F3 keepOutOfSolids(const Params& c, F3 p) {
   return p;
 }
 
+// Keeps a water particle `radius` outside every sphere; the push -m delta goes to the body.
+// It acts along the normal through the centre, so it has no torque on a sphere.
+FFT_HD inline F3 keepOutOfBodies(const Params& c, Bodies b, F3 p) {
+  for (int k = 0; k < b.count; ++k) {
+    RigidBody* body = &b.body[k];
+    F3 d = p - body->centre;
+    float minimum = body->radius + c.radius, distance2 = dot(d, d);
+    if (distance2 >= minimum * minimum) continue;
+    float distance = sqrtf(distance2);
+    F3 normal = distance > 1e-6f ? (1.0f / distance) * d : F3{0, 0, 1};
+    F3 delta = (minimum - distance) * normal;
+    p += delta;
+    atomicAddFixed(body->push, -c.mass * delta);
+  }
+  return p;
+}
+
+// ---------------------------------------------------------------- body phases
+
+// Body particle k at the body's current pose.
+FFT_HD inline void placeBodyParticle(int k, Bodies b) {
+  const RigidBody& body = b.body[b.owner[k]];
+  b.x[k] = body.centre + rotate(body.rotation, b.local[k]);
+}
+
+FFT_HD inline void computeBodyBucket(int k, Bodies b, const Params& c) {
+  b.bucket[k] = bucketOf(c, cellOf(c, b.x[k]));
+  b.sorted[k] = k;
+}
+
+// Body against the basin: each body particle is kept out of the solids like water (it lies
+// half a spacing inside the body surface, so the body surface ends up at the wall). The
+// pushes are averaged per body in updateBody; a sphere has no friction, so no torque.
+FFT_HD inline void collideBodyParticle(int k, Bodies b, const Params& c) {
+  RigidBody* body = &b.body[b.owner[k]];
+  if (body->inverseMass == 0) return;
+  F3 delta = keepOutOfSolids(c, b.x[k]) - b.x[k];
+  if (dot(delta, delta) == 0) return;
+  atomicAddFixed(body->contact, delta);
+  atomicAddInt(&body->contactCount, 1);
+}
+
+// Moves body i by what this iteration gathered: the water reaction (impulse-like sums in
+// kg m divided by mass and inertia) plus the averaged basin push. One thread per body.
+FFT_HD inline void updateBody(int i, Bodies b, const Params& c) {
+  RigidBody& body = b.body[i];
+  F3 linear = fromFixed(body.push), angular = fromFixed(body.push + 3);
+  for (int n = 0; n < 6; ++n) {
+    body.reaction[n] += body.push[n];
+    body.push[n] = 0;
+  }
+  F3 dx = (c.bodyCoupling * body.inverseMass) * linear;
+  const float* I = body.inverseInertia;
+  F3 dtheta = c.bodyCoupling * F3{I[0] * angular.x + I[1] * angular.y + I[2] * angular.z,
+                                  I[3] * angular.x + I[4] * angular.y + I[5] * angular.z,
+                                  I[6] * angular.x + I[7] * angular.y + I[8] * angular.z};
+  if (body.contactCount > 0) dx += (1.0f / body.contactCount) * fromFixed(body.contact);
+  body.contact[0] = body.contact[1] = body.contact[2] = 0;
+  body.contactCount = 0;
+  body.centre += dx;
+  body.moved += dx;
+  body.rotation = turn(body.rotation, dtheta);
+  body.turned += dtheta;
+}
+
 // ---------------------------------------------------------------- the phases of one step
 
 // 1 + 2. Apply gravity and predict the position. A particle that drained last step is now
@@ -157,49 +319,55 @@ FFT_HD inline void computeBucket(int i, Water w, const Params& c) {
   w.sorted[i] = i;
 }
 
-// 4. Construct the grid. After sorting `sorted` by bucket, slot k marks where its bucket
-//    starts and ends. bucketStart must be reset to -1 before.
+// 4. Construct the grid. bucketStart must be reset to -1 before.
 FFT_HD inline void findBucketRange(int k, Water w) {
-  uint32_t b = w.bucket[w.sorted[k]];
-  if (b == kNoBucket) return;
-  if (k == 0 || w.bucket[w.sorted[k - 1]] != b) w.bucketStart[b] = k;
-  if (k == w.count - 1 || w.bucket[w.sorted[k + 1]] != b) w.bucketEnd[b] = k + 1;
+  markBucketRange(k, w.count, w.bucket, w.sorted, w.bucketStart, w.bucketEnd);
 }
 
 // 5. Neighbours closer than h, from the 27 surrounding cells. Two cells may hash into the
 //    same bucket, so a candidate only counts if it really lies in the cell being visited.
-FFT_HD inline void findNeighbours(int i, Water w, Wall wall, const Params& c) {
-  w.neighbourCount[i] = w.wallCount[i] = 0;
+FFT_HD inline void findNeighbours(int i, Water w, Wall wall, Bodies b, const Params& c) {
+  w.neighbourCount[i] = w.wallCount[i] = w.bodyCount[i] = 0;
   if (w.state[i] != kActive) return;
   F3 pi = w.p[i];
   Cell home = cellOf(c, pi);
-  int found = 0, foundWalls = 0;
+  int found = 0, foundWalls = 0, foundBodies = 0;
   for (int dx = -1; dx <= 1; ++dx)
     for (int dy = -1; dy <= 1; ++dy)
       for (int dz = -1; dz <= 1; ++dz) {
         Cell cell = {home.x + dx, home.y + dy, home.z + dz};
-        uint32_t b = bucketOf(c, cell);
-        for (int k = w.bucketStart[b]; k >= 0 && k < w.bucketEnd[b]; ++k) {
+        uint32_t bucket = bucketOf(c, cell);
+        for (int k = w.bucketStart[bucket]; k >= 0 && k < w.bucketEnd[bucket]; ++k) {
           int j = w.sorted[k];
           F3 d = pi - w.p[j];
           if (j == i || !sameCell(cellOf(c, w.p[j]), cell) || dot(d, d) >= c.h2) continue;
           if (found < kMaxNeighbours) w.neighbours[i * kMaxNeighbours + found++] = j;
         }
-        for (int k = wall.bucketStart[b]; k >= 0 && k < wall.bucketEnd[b]; ++k) {
+        for (int k = wall.bucketStart[bucket]; k >= 0 && k < wall.bucketEnd[bucket]; ++k) {
           F3 d = pi - wall.x[k];
           if (!sameCell(cellOf(c, wall.x[k]), cell) || dot(d, d) >= c.h2) continue;
           if (foundWalls < kMaxNeighbours) w.walls[i * kMaxNeighbours + foundWalls++] = k;
         }
+        if (b.particleCount == 0) continue;
+        // Body particles move a little during the iterations; their distance is recomputed
+        // each time, the list itself is kept for the whole step (like the water's).
+        for (int k = b.bucketStart[bucket]; k >= 0 && k < b.bucketEnd[bucket]; ++k) {
+          int j = b.sorted[k];
+          F3 d = pi - b.x[j];
+          if (!sameCell(cellOf(c, b.x[j]), cell) || dot(d, d) >= c.h2) continue;
+          if (foundBodies < kMaxNeighbours) w.bodyNeighbours[i * kMaxNeighbours + foundBodies++] = j;
+        }
       }
   w.neighbourCount[i] = found;
   w.wallCount[i] = foundWalls;
+  w.bodyCount[i] = foundBodies;
 }
 
 // 6. Density and Lagrange multiplier, recomputed from the current predicted positions with
 //    the neighbour lists of this step: C_i = rho_i / rho_0 - 1,
-//    lambda_i = -C_i / (sum_k |grad_k C_i|^2 + epsilon). Wall particles count in the density
-//    and in grad_i C_i but cannot move.
-FFT_HD inline void computeLambda(int i, Water w, Wall wall, const Params& c) {
+//    lambda_i = -C_i / (sum_k |grad_k C_i|^2 + epsilon). Wall and body particles count in the
+//    density and in grad_i C_i but have no constraint of their own.
+FFT_HD inline void computeLambda(int i, Water w, Wall wall, Bodies b, const Params& c) {
   if (w.state[i] != kActive) return;
   F3 pi = w.p[i];
   float scale = c.mass / c.restDensity;
@@ -218,13 +386,21 @@ FFT_HD inline void computeLambda(int i, Water w, Wall wall, const Params& c) {
     rho += c.mass * poly6(c, dot(d, d));
     gradientI += scale * spikyGradient(c, d);
   }
+  for (int n = 0; n < w.bodyCount[i]; ++n) {
+    int k = w.bodyNeighbours[i * kMaxNeighbours + n];
+    F3 d = pi - b.x[k];
+    rho += b.weight[k] * poly6(c, dot(d, d));
+    gradientI += (b.weight[k] / c.restDensity) * spikyGradient(c, d);
+  }
   w.density[i] = rho;
   w.lambda[i] = -(rho / c.restDensity - 1) / (sumGradient2 + dot(gradientI, gradientI) + c.relaxation);
 }
 
 // 7. PBF correction dp_i = m/rho_0 sum_j (lambda_i + lambda_j + s_corr) grad W(p_i - p_j);
-//    wall particles have no constraint of their own (lambda_j = 0).
-FFT_HD inline void computeCorrection(int i, Water w, Wall wall, const Params& c) {
+//    wall and body particles have no constraint of their own (lambda_j = 0). The part caused
+//    by a body particle is given back to its body with the opposite sign: this carries the
+//    pressure of the water (buoyancy) to the body, not only the collisions.
+FFT_HD inline void computeCorrection(int i, Water w, Wall wall, Bodies b, const Params& c) {
   if (w.state[i] != kActive) return;
   F3 pi = w.p[i], sum = {0, 0, 0};
   for (int n = 0; n < w.neighbourCount[i]; ++n) {
@@ -236,13 +412,25 @@ FFT_HD inline void computeCorrection(int i, Water w, Wall wall, const Params& c)
     F3 d = pi - wall.x[w.walls[i * kMaxNeighbours + n]];
     sum += (w.lambda[i] + artificialPressure(c, dot(d, d))) * spikyGradient(c, d);
   }
-  w.dp[i] = (c.mass / c.restDensity) * sum;
+  F3 fromBodies = {0, 0, 0};
+  for (int n = 0; n < w.bodyCount[i]; ++n) {
+    int k = w.bodyNeighbours[i * kMaxNeighbours + n];
+    F3 d = pi - b.x[k];
+    F3 delta = ((b.weight[k] / c.restDensity) * (w.lambda[i] + artificialPressure(c, dot(d, d)))) * spikyGradient(c, d);
+    fromBodies += delta;
+    RigidBody* body = &b.body[b.owner[k]];
+    F3 reaction = -c.mass * delta;
+    atomicAddFixed(body->push, reaction);
+    atomicAddFixed(body->push + 3, cross(b.x[k] - body->centre, reaction));
+  }
+  w.dp[i] = (c.mass / c.restDensity) * sum + fromBodies;
 }
 
-// 8. Apply the correction, then basin collisions.
-FFT_HD inline void applyCorrection(int i, Water w, const Params& c) {
+// 8. Apply the correction, then basin and body collisions.
+FFT_HD inline void applyCorrection(int i, Water w, Bodies b, const Params& c) {
   if (w.state[i] != kActive) return;
-  w.p[i] = keepOutOfSolids(c, w.p[i] + w.dp[i]);
+  F3 p = keepOutOfSolids(c, w.p[i] + w.dp[i]);
+  w.p[i] = b.count > 0 ? keepOutOfBodies(c, b, p) : p;
 }
 
 // 9. Velocity from the corrected position.
