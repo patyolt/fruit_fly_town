@@ -17,8 +17,14 @@ add_library(fft_core STATIC
   src/materials/RigidMaterial.cpp src/materials/FluidMaterial.cpp src/materials/DeformableMaterial.cpp
   src/solvers/RigidBodySolver.cpp src/solvers/FluidSolver.cpp src/solvers/DeformableSolver.cpp
   src/agents/FlyController.cpp src/interactions/FruitInteraction.cpp
-  src/io/SceneIO.cpp)
+  src/io/SceneIO.cpp
+  src/model/FluidSimulation.cpp src/model/FountainEmitter.cpp src/io/FluidSceneIO.cpp src/io/FluidRun.cpp
+  src/render/FluidSurface.cpp)
 target_include_directories(fft_core PUBLIC include)
+# Water surface for Blender: the header-only, public-domain marching cubes (and the glm
+# headers it uses) from the Polyscope source snapshot; no Polyscope library is linked.
+target_include_directories(fft_core SYSTEM PRIVATE
+  third_party/polyscope/deps/MarchingCubeCpp/include third_party/polyscope/deps/glm)
 target_link_libraries(fft_core PUBLIC Eigen3::Eigen nlohmann_json::nlohmann_json)
 # The fluid solver runs its per-particle loops on all cores when OpenMP is available.
 find_package(OpenMP)
@@ -78,9 +84,14 @@ if(FFT_BUILD_VIEWER)
   add_executable(fft_fluid apps/fluid_lab.cpp)
   target_link_libraries(fft_fluid PRIVATE fft_core polyscope)
   target_compile_definitions(fft_fluid PRIVATE FFT_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+  # Fluid renderer: simulate fluid scenes as saved runs, replay them, render them in Blender
+  # with a reconstructed water surface (also usable without a window).
+  add_executable(fft_fluid_render apps/fluid_render.cpp)
+  target_link_libraries(fft_fluid_render PRIVATE fft_core polyscope)
+  target_compile_definitions(fft_fluid_render PRIVATE FFT_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 endif()
 if(BUILD_TESTING)
-  foreach(module rigid fly fruit io materials fluid coupling)
+  foreach(module rigid fly fruit io materials fluid coupling surface)
     add_executable(test_${module} tests/test_${module}.cpp)
     target_link_libraries(test_${module} PRIVATE fft_core)
     add_test(NAME ${module} COMMAND test_${module})

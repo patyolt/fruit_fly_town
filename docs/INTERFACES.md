@@ -60,6 +60,9 @@ drain, so the number of particles never changes.
 
 Optional:
 
+- `tuning`: PBF parameters `epsilon`, `k`, `delta_q` (× h), `n`, `body_coupling`; defaults
+  are `FluidSolver::Tuning` (found for h = 0.1 m). Finer resolutions need a larger epsilon
+  (about 1500 × (0.1 m / h)², see `scenes/fountain_ball_h07.json`, `_h05.json`).
 - `drain`: `"open"` (default) or `"plugged"`. Plugged adds the basin's `drain_plug` box as a
   solid, so the pool keeps its water while the fountain is off (the fountain then has no
   water to pump).
@@ -76,6 +79,39 @@ with `min`/`max` (m, Z up), an optional `drain` region and an optional `drain_pl
 (`min`/`max`). `FluidSolver::addSolid` turns each box into a collision box and immovable
 wall particles; `FluidSolver::setDrain` parks every particle that enters the drain region
 until `respawn()` puts it back. Particle spacing is h/2.
+
+Both fluid apps read it with `fft::loadFluidScene` (`src/io/FluidSceneIO.cpp`) and run it
+with `fft::FluidSimulation` (`src/model/FluidSimulation.cpp`).
+
+## Fluid runs (`fft_fluid_render`)
+
+One folder per run, `runs/fluid/<YYYY-MM-DD_HH-MM-SS>/` (`_2`, `_3` within one second; never
+overwritten), or `runs/fluid/latest/` for a window simulation that was not saved. A folder
+counts as a run once `run.json` exists (written last). All files are fsynced.
+
+- `scene.json` + `basin.json`: the exact input; `scene.json`'s `basin` points at the copy, so
+  the folder can be simulated again on its own.
+- `run.json`: `schema_version` 1, `kind` `"fluid"`, `fps`, `timestep`, `gravity`, `ground_z`,
+  `smoothing_radius`, `spacing`, `particle_mass`, `rest_density`, `iterations`, `tuning`,
+  `particles` (total, incl. the drain), `wall_particles`, `device`, `solids` (the basin boxes
+  as simulated, incl. a plug), `bodies` (`id`, `shape`, `radius`, `mass`, `kinematic`),
+  `steps`, `simulate_seconds`, `ms_per_step`, `surface_seconds`, and `frames`: per frame
+  `frame` (1 = start), `time`, `particles` (in the pool and jet), `density_error_mean`,
+  `density_error_worst`, `ms_per_step`, `bodies` (`id`, `position`, `rotation` w,x,y,z,
+  `velocity`, `angular_velocity`, `water_force`).
+- `particles.bin` (replay), little-endian: `"FFTP"`, uint32 version 1, uint32 frame count;
+  per frame uint32 n and n × (x, y, z) float32.
+- `surface.bin` (Blender), little-endian: `"FFTS"`, uint32 version 1, uint32 frame count,
+  then a uint64 byte offset per frame; at each offset uint32 V, uint32 T, V × (x, y, z)
+  float32 and T × (a, b, c) uint32 vertex indices, counter-clockwise seen from outside the
+  water. No normals (renderers smooth-shade).
+
+The surface comes from `fft::reconstructSurface` (`src/render/FluidSurface.cpp`): on a grid
+of cell spacing/2, φ(x) = |x − x̄| − 0.75 spacing with x̄ the kernel-weighted mean of the
+particles within 2 spacings (Zhu & Bridson 2005), then marching cubes at φ = 0
+(MarchingCubeCpp, public domain, header-only, from the Polyscope source snapshot).
+`scripts/blender_fluid.py -- RUN_DIR [--render OUTDIR] [--frames A B]` builds the Blender
+scene; `scripts/blender_import.py` stays the importer for `fft_app` runs.
 
 ## Fluid–rigid coupling
 

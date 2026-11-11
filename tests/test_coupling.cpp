@@ -26,15 +26,17 @@ fft::Body sphere(const Vec3& position, double density, bool fixed = false) {
   return b;
 }
 
-// Basin with a 0.8 m x 0.8 m inner area (|x|, |y| < 0.4), floor top at 0.15 m, walls to 0.7 m,
-// filled to kWaterTop, leaving out the space the bodies take.
+// Basin with a 0.8 m x 0.8 m inner area (|x|, |y| < 0.4), floor top at 0.15 m, walls at
+// least 0.15 m above the water (0.7 m by default), filled to waterTop, leaving out the
+// space the bodies take.
 void fillPool(fft::FluidSolver& s, const std::vector<fft::Body>& bodies, double waterTop = kWaterTop) {
+  double wallTop = std::max(0.7, waterTop + 0.15);
   s.setGround(0);
   s.addSolid({{-0.55, -0.55, 0}, {0.55, 0.55, kFloorTop}});
-  s.addSolid({{-0.55, -0.55, kFloorTop}, {-0.4, 0.55, 0.7}});
-  s.addSolid({{0.4, -0.55, kFloorTop}, {0.55, 0.55, 0.7}});
-  s.addSolid({{-0.4, -0.55, kFloorTop}, {0.4, -0.4, 0.7}});
-  s.addSolid({{-0.4, 0.4, kFloorTop}, {0.4, 0.55, 0.7}});
+  s.addSolid({{-0.55, -0.55, kFloorTop}, {-0.4, 0.55, wallTop}});
+  s.addSolid({{0.4, -0.55, kFloorTop}, {0.55, 0.55, wallTop}});
+  s.addSolid({{-0.4, -0.55, kFloorTop}, {0.4, -0.4, wallTop}});
+  s.addSolid({{-0.4, 0.4, kFloorTop}, {0.4, 0.55, wallTop}});
   double sp = s.particleSpacing();
   for (double x = -0.4 + sp / 2; x < 0.4; x += sp)
     for (double y = -0.4 + sp / 2; y < 0.4; y += sp)
@@ -135,6 +137,102 @@ void archimedes() {
   require(std::abs(mean.z() / expected - 1) < 0.15, "Buoyancy on a held sphere must be within 15% of rho g V");
   require(std::abs(near - far) < 0.05, "Water touching a sphere must have about the density of the water around it");
   require(scene.bodies[0].position == ball.position, "A fixed sphere must not move");
+}
+
+// The GPU when there is one (these runs are long), otherwise the CPU.
+Device fastest() { return fft::FluidSolver::gpuAvailable() ? Device::Gpu : Device::Cpu; }
+
+void hydrostaticDepths() {
+  // 2b. Hydrostatic equilibrium: the same sphere held fully submerged at three depths in a
+  //     0.9 m deep pool. Pressure grows with depth on both its top and its bottom, so the net
+  //     force must stay rho g V at every depth (not only at one depth by accident). Between
+  //     the shallowest and the deepest position the force on each half of the sphere changes
+  //     by rho g 0.3 m pi R^2, about 150% of rho g V, so a spread of a few percent means the
+  //     pressure gradient is right to a few percent. Each position keeps >= 0.15 m (three
+  //     spacings) of water above and below: thinner layers (two particles) between sphere
+  //     and floor or surface carry ~5-10% less force at 4 iterations.
+  const double waterTop = 1.05;
+  double expected = 1000 * 9.81 * kVolume, lowest = 1e9, highest = -1e9;
+  for (double centre : {0.45, 0.60, 0.75}) {
+    fft::Body ball = sphere({0, 0, centre}, 1000, true);
+    fft::FluidSolver s({}, fastest());
+    fillPool(s, {ball}, waterTop);
+    fft::Scene scene = sceneWith({ball});
+    double mean = 0;
+    int steps = 600, averaged = 240;  // settle 1.5 s, average over 1 s
+    for (int n = 0; n < steps; ++n) {
+      coupledStep(s, scene);
+      if (n >= steps - averaged) mean += s.bodyForce(0).z() / averaged;
+    }
+    double depth = waterTop - centre;
+    std::printf("hydrostatic: centre %.2f m (%.2f m under the surface): water force %.1f N (%+.1f%% of rho g V)\n",
+                centre, depth, mean, 100 * (mean / expected - 1));
+    require(std::abs(mean / expected - 1) < 0.10, "Buoyancy at every depth must be within 10% of rho g V");
+    lowest = std::min(lowest, mean);
+    highest = std::max(highest, mean);
+  }
+  std::printf("hydrostatic: spread over the depths %.1f N (%.1f%% of rho g V)\n", highest - lowest,
+              100 * (highest - lowest) / expected);
+  require(highest - lowest < 0.08 * expected, "Buoyancy must not depend on depth (spread < 8% of rho g V)");
+}
+
+// Volume of a sphere of radius r below a plane `depth` above its lowest point.
+double capVolume(double r, double depth) {
+  depth = std::clamp(depth, 0.0, 2 * r);
+  return M_PI * depth * depth * (3 * r - depth) / 3;
+}
+
+void transient() {
+  // 5b. A floating sphere (half the water's density) pushed 5 cm below its equilibrium:
+  //     (a) held there, the water pushes up by about the weight of the extra displaced water;
+  //     (b) released, it springs back, overshoots and oscillates with shrinking amplitude.
+  fft::FluidSolver s({}, fastest());
+  fft::Body ball = sphere({0, 0, kWaterTop}, 500);
+  fillPool(s, {ball});
+  fft::Scene scene = sceneWith({ball});
+  fft::Body& b = scene.bodies[0];
+  for (int n = 0; n < 720; ++n) coupledStep(s, scene);  // settle (3 s)
+  double rest = b.position.z(), push = 0.05, g = 9.81;
+
+  b.fixed = true;  // (a) hold it lower
+  b.position.z() = rest - push;
+  b.velocity.setZero();
+  double held = 0;
+  for (int n = 0; n < 240; ++n) {
+    coupledStep(s, scene);
+    if (n >= 180) held += s.bodyForce(0).z() / 60;
+  }
+  double extra = held - b.mass * g;
+  double expected = 1000 * g * (capVolume(kRadius, kRadius + push) - capVolume(kRadius, kRadius));
+  std::printf("transient: rest height %.3f m; held %.0f cm lower the water pushes %.1f N more than the weight "
+              "(rho g dV = %.1f N, %+.0f%%)\n", rest, 100 * push, extra, expected, 100 * (extra / expected - 1));
+  require(std::abs(extra / expected - 1) < 0.2, "Restoring force must be within 20% of rho g dV");
+
+  b.fixed = false;  // (b) release and record the height
+  std::vector<double> z;
+  for (int n = 0; n < 480; ++n) {
+    coupledStep(s, scene);
+    z.push_back(b.position.z() - rest);
+  }
+  std::vector<std::pair<double, double>> peaks;  // (time, height) of the local maxima above rest
+  for (size_t n = 1; n + 1 < z.size(); ++n)
+    if (z[n] > 0 && z[n] >= z[n - 1] && z[n] > z[n + 1]) peaks.push_back({(n + 1) * kDt, z[n]});
+  double lowest = *std::min_element(z.begin(), z.end());
+  std::printf("transient: released from %+.3f m: %zu peaks above rest", -push, peaks.size());
+  for (const auto& [t, height] : peaks) std::printf("  [t %.2f s: %+.3f m]", t, height);
+  std::printf(", lowest after release %+.3f m\n", lowest);
+  require(peaks.size() >= 2, "Released sphere must overshoot and oscillate about its rest height");
+  require(peaks[0].second < push, "The first overshoot must be smaller than the push (no energy gained)");
+  require(peaks[1].second < peaks[0].second, "The oscillation must be damped (shrinking peaks)");
+
+  double period = peaks[1].first - peaks[0].first;
+  double k = 1000 * g * M_PI * kRadius * kRadius;     // waterline stiffness
+  double bound = 2 * M_PI * std::sqrt(b.mass / k);  // period without added mass
+  double decrement = std::log(peaks[0].second / peaks[1].second);
+  double damping = decrement / std::sqrt(4 * M_PI * M_PI + decrement * decrement);
+  std::printf("transient: period %.2f s (no added mass %.2f s), log decrement %.2f, damping ratio %.2f\n", period,
+              bound, decrement, damping);
+  require(period > bound && period < 2 * bound, "Period must lie between 2 pi sqrt(m/k) and twice that (added mass)");
 }
 
 void splash() {
@@ -248,6 +346,8 @@ void gpuMatchesCpu() {
 int main() {
   std::setvbuf(stdout, nullptr, _IONBF, 0);  // measurements are printed even if a check fails
   archimedes();
+  hydrostaticDepths();
+  transient();
   splash();
   momentum(Device::Cpu);
   floatAndSink(Device::Cpu);

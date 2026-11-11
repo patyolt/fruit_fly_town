@@ -1,5 +1,6 @@
 #pragma once
 #include "fft/solvers/FluidKernels.hpp"
+#include <vector>
 namespace fft {
 
 // GPU (CUDA) copy of the fluid particles. Runs the same per-particle phases as the CPU
@@ -28,8 +29,9 @@ class FluidGpu {
   void downloadParticles(const pbf::Water& host) const;  // x, v, density, state
   void downloadNeighbours(const pbf::Water& host) const;
 
-  // Puts one particle back (respawn after the drain).
-  void uploadParticle(int i, pbf::F3 position, pbf::F3 velocity);
+  // Puts particles back (respawn after the drain): one upload and one kernel for all of them.
+  void uploadParticles(const std::vector<int>& indices, const std::vector<pbf::F3>& positions,
+                       const std::vector<pbf::F3>& velocities);
 
  private:
   void release();
@@ -40,6 +42,8 @@ class FluidGpu {
   pbf::Bodies bodies{};  // pointers into GPU memory
   uint32_t* sortKeys = nullptr;      // copy of the buckets, sorted together with `sorted`
   uint32_t* bodySortKeys = nullptr;  // same for the body particles
+  char* respawnBuffer = nullptr;     // reused for uploadParticles (grows when needed)
+  size_t respawnBytes = 0;
   uint32_t tableSize = 0;
 };
 }

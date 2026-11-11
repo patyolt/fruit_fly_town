@@ -6,6 +6,7 @@
 #include <thrust/device_ptr.h>
 #include <thrust/execution_policy.h>
 #include <thrust/sort.h>
+#include <cstring>
 #include <stdexcept>
 #include <string>
 
@@ -74,13 +75,15 @@ void FluidGpu::release() {
                      water.walls,     water.bodyCount,  water.bodyNeighbours, wallX,          wallStart,
                      wallEnd,         sortKeys,         bodies.body,      (void*)bodies.local, (void*)bodies.owner,
                      (void*)bodies.weight, bodies.x,    bodies.bucket,    bodies.sorted,     bodies.bucketStart,
-                     bodies.bucketEnd, bodySortKeys};
+                     bodies.bucketEnd, bodySortKeys,    respawnBuffer};
   for (void* buffer : buffers) cudaFree(buffer);
   water = {};
   bodies = {};
   wallX = nullptr;
   wallStart = wallEnd = nullptr;
   sortKeys = bodySortKeys = nullptr;
+  respawnBuffer = nullptr;
+  respawnBytes = 0;
 }
 
 void FluidGpu::upload(const Water& host, const Wall& hostWall, const Bodies& hostBodies, uint32_t buckets) {
@@ -202,12 +205,39 @@ void FluidGpu::downloadNeighbours(const Water& host) const {
   toHost(host.neighbours, water.neighbours, size_t(water.count) * kMaxNeighbours);
 }
 
-void FluidGpu::uploadParticle(int i, F3 position, F3 velocity) {
-  uint8_t active = kActive;
-  toGpu(water.x + i, &position, 1);
-  toGpu(water.p + i, &position, 1);
-  toGpu(water.v + i, &velocity, 1);
-  toGpu(water.vNew + i, &velocity, 1);
-  toGpu(water.state + i, &active, 1);
+namespace {
+// Respawned particle k goes to slot indices[k] with its position and velocity, active again.
+__global__ void respawnKernel(Water w, int count, const int* indices, const F3* positions, const F3* velocities) {
+  int k = threadIndex();
+  if (k >= count) return;
+  int i = indices[k];
+  w.x[i] = w.p[i] = positions[k];
+  w.v[i] = w.vNew[i] = velocities[k];
+  w.state[i] = kActive;
+}
+}  // namespace
+
+void FluidGpu::uploadParticles(const std::vector<int>& indices, const std::vector<F3>& positions,
+                               const std::vector<F3>& velocities) {
+  int count = int(indices.size());
+  if (count == 0) return;
+  // One buffer: indices, then positions, then velocities.
+  size_t bytes = count * (sizeof(int) + 2 * sizeof(F3));
+  std::vector<char> host(bytes);
+  std::memcpy(host.data(), indices.data(), count * sizeof(int));
+  std::memcpy(host.data() + count * sizeof(int), positions.data(), count * sizeof(F3));
+  std::memcpy(host.data() + count * (sizeof(int) + sizeof(F3)), velocities.data(), count * sizeof(F3));
+  if (bytes > respawnBytes) {
+    cudaFree(respawnBuffer);
+    respawnBuffer = allocate<char>(bytes);
+    respawnBytes = bytes;
+  }
+  char* gpu = respawnBuffer;
+  toGpu(gpu, host.data(), bytes);
+  const int* gi = reinterpret_cast<const int*>(gpu);
+  const F3* gx = reinterpret_cast<const F3*>(gpu + count * sizeof(int));
+  const F3* gv = reinterpret_cast<const F3*>(gpu + count * (sizeof(int) + sizeof(F3)));
+  respawnKernel<<<blocks(count), kThreads>>>(water, count, gi, gx, gv);
+  check(cudaGetLastError(), "respawn kernel");  // the next upload waits for this kernel (same stream)
 }
 }  // namespace fft

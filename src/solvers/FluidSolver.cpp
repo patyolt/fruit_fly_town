@@ -334,16 +334,21 @@ void FluidSolver::parkDrainedParticles() {
 
 void FluidSolver::respawn(const std::vector<Vec3>& positions, const Vec3& velocity) {
   if (positions.size() > parked.size()) throw std::runtime_error("Not enough drained particles to respawn");
+  std::vector<int> slots;
+  std::vector<F3> newX, newV;
   for (const Vec3& position : positions) {
     size_t i = parked.back();
     parked.pop_back();
     x[i] = p[i] = toF3(position);
     v[i] = vNew[i] = toF3(velocity);
     state[i] = kActive;
-#ifdef FFT_CUDA
-    if (gpu && gpu->hasData()) gpu->uploadParticle(int(i), x[i], v[i]);
-#endif
+    slots.push_back(int(i));
+    newX.push_back(x[i]);
+    newV.push_back(v[i]);
   }
+#ifdef FFT_CUDA
+  if (gpu && gpu->hasData()) gpu->uploadParticles(slots, newX, newV);  // all at once
+#endif
   markHostChanged();
 }
 

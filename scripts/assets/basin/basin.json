@@ -1,16 +1,18 @@
 {
   "name": "Fountain basin",
-  "description": "Open-top basin made of solid axis-aligned boxes. Inner water area 1.6 m x 1.6 m, floor top at z = 0.15 m, wall top at z = 0.55 m, walls and floor 0.15 m thick. The floor has a 0.2 m x 0.2 m drain hole near the +x wall: water that falls into the drain region leaves the pool and is pumped back up through the fountain. drain_plug is the solid that closes the hole when a scene sets \"drain\": \"plugged\". Metres, Z up, centred on the origin.",
+  "description": "Open-top basin made of solid axis-aligned boxes. Inner water area 1.6 m x 1.6 m, floor top at z = 0.15 m, wall top at z = 0.55 m, walls and floor 0.15 m thick. The floor has a 0.3 m x 0.3 m drain hole near the +x wall, covered by a grate of two 3 cm bars (four openings of about 0.13 m, so a 0.3 m ball cannot fall through): water that falls into the drain region leaves the pool and is pumped back up through the fountain. drain_plug is the solid that closes the hole when a scene sets \"drain\": \"plugged\". Metres, Z up, centred on the origin.",
   "solids": [
-    { "name": "floor west of the drain",  "min": [-0.95, -0.95, 0.00], "max": [ 0.40,  0.95, 0.15] },
-    { "name": "floor east of the drain",  "min": [ 0.60, -0.95, 0.00], "max": [ 0.95,  0.95, 0.15] },
-    { "name": "floor south of the drain", "min": [ 0.40, -0.95, 0.00], "max": [ 0.60, -0.10, 0.15] },
-    { "name": "floor north of the drain", "min": [ 0.40,  0.10, 0.00], "max": [ 0.60,  0.95, 0.15] },
-    { "name": "wall -x", "min": [-0.95, -0.95, 0.15], "max": [-0.80,  0.95, 0.55] },
-    { "name": "wall +x", "min": [ 0.80, -0.95, 0.15], "max": [ 0.95,  0.95, 0.55] },
-    { "name": "wall -y", "min": [-0.80, -0.95, 0.15], "max": [ 0.80, -0.80, 0.55] },
-    { "name": "wall +y", "min": [-0.80,  0.80, 0.15], "max": [ 0.80,  0.95, 0.55] }
+    { "name": "floor west of the drain", "min": [-0.95, -0.95, 0.0], "max": [0.35, 0.95, 0.15] },
+    { "name": "floor east of the drain", "min": [0.65, -0.95, 0.0], "max": [0.95, 0.95, 0.15] },
+    { "name": "floor south of the drain", "min": [0.35, -0.95, 0.0], "max": [0.65, -0.15, 0.15] },
+    { "name": "floor north of the drain", "min": [0.35, 0.15, 0.0], "max": [0.65, 0.95, 0.15] },
+    { "name": "drain grate along x", "min": [0.35, -0.015, 0.1], "max": [0.65, 0.015, 0.15] },
+    { "name": "drain grate along y", "min": [0.485, -0.15, 0.1], "max": [0.515, 0.15, 0.15] },
+    { "name": "wall -x", "min": [-0.95, -0.95, 0.15], "max": [-0.8, 0.95, 0.55] },
+    { "name": "wall +x", "min": [0.8, -0.95, 0.15], "max": [0.95, 0.95, 0.55] },
+    { "name": "wall -y", "min": [-0.8, -0.95, 0.15], "max": [0.8, -0.8, 0.55] },
+    { "name": "wall +y", "min": [-0.8, 0.8, 0.15], "max": [0.8, 0.95, 0.55] }
   ],
-  "drain": { "min": [0.40, -0.10, -1.0], "max": [0.60, 0.10, 0.10] },
-  "drain_plug": { "min": [0.40, -0.10, 0.00], "max": [0.60, 0.10, 0.15] }
+  "drain": {"min": [0.35, -0.15, -1.0], "max": [0.65, 0.15, 0.1]},
+  "drain_plug": {"min": [0.35, -0.15, 0.0], "max": [0.65, 0.15, 0.15]}
 }

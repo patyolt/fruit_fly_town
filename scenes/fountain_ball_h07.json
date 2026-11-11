@@ -1,0 +1,65 @@
+{
+  "description": "One floating ball (half the density of water) dropped beside a large fountain jet, h = 0.07 m. Same physical setup at three particle counts (fountain_ball_h10 / _h07 / _h05) to see how cost and accuracy scale; epsilon grows as 1/h^2 (the lambda denominator shrinks as h^2). Paths are relative to this file.",
+  "settings": {
+    "fps": 30,
+    "timestep": 0.004166666666666667,
+    "gravity": [
+      0,
+      0,
+      -9.81
+    ],
+    "ground_z": 0
+  },
+  "material": {
+    "density": 1000,
+    "viscosity": 0.01,
+    "smoothing_radius": 0.07,
+    "iterations": 4
+  },
+  "tuning": {
+    "epsilon": 3061,
+    "k": 0.0001,
+    "delta_q": 0.2,
+    "n": 4
+  },
+  "basin": "../scripts/assets/basin/basin.json",
+  "water_block": {
+    "min": [
+      -0.8,
+      -0.8,
+      0.15
+    ],
+    "max": [
+      0.8,
+      0.8,
+      0.45
+    ]
+  },
+  "fountain": {
+    "enabled": true,
+    "nozzle": [
+      0,
+      0,
+      0.55
+    ],
+    "direction": [
+      0,
+      0,
+      1
+    ],
+    "speed": 3.0,
+    "radius": 0.14
+  },
+  "bodies": [
+    {
+      "id": "ball",
+      "radius": 0.15,
+      "density": 500,
+      "position": [
+        -0.4,
+        0.3,
+        0.8
+      ]
+    }
+  ]
+}

@@ -20,6 +20,8 @@ cd ~/eth/fruit-fly-town
 | Open an earlier run in Blender | `build/dev/fft_app` → **Run** list → **Open run in Blender** |
 | Simulate without any window | `build/dev/fft_sim scenes/contact_lab.json [module]` |
 | Run the water fountain (PBF fluid) | `build/dev/fft_fluid` → **Play** |
+| Simulate a fluid scene as a run and render it in Blender | `build/dev/fft_fluid_render` → **Simulate** → **Open run in Blender** |
+| Simulate a fluid run without any window | `build/dev/fft_fluid_render scenes/fountain_ball_h10.json --seconds 10` |
 | Test one physics engine on its own | pick a **Module** in `fft_app`, or pass it to `fft_sim` |
 | Debug the code step by step | VS Code: **Run and Debug** → pick a configuration → F5 |
 
@@ -174,7 +176,8 @@ Files:
   kernel radius h, solver iterations), the basin file, the block of water filled at the
   start (up to 0.45 m) and the fountain (nozzle, direction, speed, radius).
 - `scripts/assets/basin/basin.json`: the basin model, solid boxes (four floor pieces around
-  the drain hole and four walls), the `drain` region and the `drain_plug` box.
+  the 0.3 m drain hole, a two-bar grate over it and four walls), the `drain` region and
+  the `drain_plug` box.
 - `scenes/float.json`, `scenes/splash.json`: the same basin with `"drain": "plugged"` (the
   fountain is off, so an open drain would empty the pool) and a `bodies` list; see
   `docs/INTERFACES.md`.
@@ -230,15 +233,74 @@ moving with the body. One coupled step (exactly `timestep`):
    the rotation), and the summed reaction / dt² is the water's force on it.
 
 Measured by `tests/test_coupling.cpp` (spheres r = 0.15 m, h = 0.1 m): the water force on
-a held, fully submerged sphere is within 1% of ρ g V; water touching a sphere has the
-same density as water at the same depth elsewhere (+1.6%); a sphere shot into free water
-loses 80% of its speed while the total momentum changes by less than 0.01%; spheres of
+a held, fully submerged sphere is within 2% of ρ g V; held at three depths (0.30, 0.45,
+0.60 m under the surface) it stays within 3% of ρ g V at each (spread 3.9%), although the
+force on each half of the sphere changes by about 150% of ρ g V between them, so the
+pressure gradient is right, not only the total at one depth (with less than three
+spacings of water between sphere and floor or surface, the force drops by 5–10%); water
+touching a sphere has the same density as water at the same depth elsewhere (+1.6%); a
+floating sphere held 5 cm below its rest height is pushed up by 14% more than ρ g ΔV, and
+released it springs back, overshoots and oscillates with a period of 0.70 s (0.63 s
+without added mass) and damping ratio 0.23; a sphere shot into free water
+loses 74% of its speed while the total momentum changes by less than 0.01%; spheres of
 density 300 / 500 / 800 kg/m³ float at the heights Archimedes predicts (within 1 cm) and
 a 2000 kg/m³ sphere rests on the floor; GPU and CPU agree to 1e-6 m. In the basin with
 four spheres: GPU 1.6 ms per step (2.6× real time), CPU 9.5 ms. Limits: spheres only, no
 friction between water and body or between body and basin, no sphere-box contacts, and a
 sphere driven in at 4 m/s throws the water up by about 6 cm: a bulge, not a thin splash
 crown (that would need a finer resolution and less damping).
+
+### Fluid runs and the Blender water surface: `fft_fluid_render`
+
+`fft_fluid` stays the interactive testing lab. `fft_fluid_render` is the run + Blender
+path for fluid scenes, like `fft_app`'s Blender renderer:
+
+```bash
+build/dev/fft_fluid_render                                         # window
+build/dev/fft_fluid_render scenes/fountain_ball_h05.json --seconds 10   # no window: simulate, save, summary
+```
+
+- **Window:** pick a fluid scene (`scenes/*.json` with a basin), the seconds to simulate and
+  GPU/CPU, then **Simulate**. It runs as fast as it can, showing the particles (or, slower,
+  the reconstructed surface) while it goes. The finished run is written to
+  `runs/fluid/latest/` (overwritten next time) unless **Auto-save runs** is on;
+  **Save run** keeps it as `runs/fluid/<date_time>/`.
+- **Run** list (newest first): **Replay in Polyscope** (frame slider and Play, water surface
+  and/or particles, ball, density error, the water's force on the ball) and **Open run in
+  Blender** (window, or PNG frames rendered in the background into the run's `render/`).
+- **Command line:** simulates without a window, always saves a run and prints the speed,
+  density error and the ball's motion.
+
+The Blender water is a **continuous surface**, rebuilt for every frame when the run is
+saved: the particles become a scalar field on a grid (cell = half a particle spacing,
+Zhu & Bridson: distance to the kernel-weighted mean of the nearby particles minus a radius)
+and marching cubes extracts its zero level as a triangle mesh (`surface.bin`).
+`scripts/blender_fluid.py` swaps that mesh into one `Water` object on every frame and gives
+it a clear water material (full transmission, IOR 1.33, light blue absorption); the basin,
+the keyframed ball, sun, sky and camera are set up around it, rendered with Cycles on the
+GPU. The water casts no shadow, so the pool floor stays lit through it.
+
+### One ball, large fountain, three particle counts
+
+`scenes/fountain_ball_h10.json`, `_h07.json`, `_h05.json`: the full basin, a fountain with
+a 0.14 m nozzle at 3 m/s (the basin drain is 0.3 m wide with a grate, so the pump gets
+enough water and the ball cannot fall in) and one ball of half the water's density dropped
+beside the jet. Only the resolution changes (epsilon scaled as 1/h²). 10 s each on an
+RTX 2060 SUPER (`fft_fluid_render … --seconds 10`):
+
+| h | water particles | GPU ms/step | × real time | CPU ms/step | density error (mean / worst) | surfaces | run size |
+|---|---|---|---|---|---|---|---|
+| 0.10 m | 6 144 | 1.65 | 2.5 | 14.9 | +0.7% / 46% | 4 s | 165 MB |
+| 0.07 m | 19 044 | 2.22 | 1.9 | 28.9 | +1.3% / 60% | 11 s | 373 MB |
+| 0.05 m | 49 152 | 4.29 | 0.97 | — | +2.6% / 81% | 30 s | 878 MB |
+
+The GPU cost grows much slower than the particle count (8× the particles, 2.6× the time:
+the small runs do not fill the GPU), the CPU about linearly. The mean compression grows at
+finer resolution with this tuning (epsilon ∝ 1/h² softens the constraint a little more than
+needed); the worst values are single particles where the jet lands. The ball floats at
+every resolution; the current toward the drain carries it there at the finest one, where
+it rides on the grate. Reconstructing the surfaces takes longer than simulating at the
+finest resolution, and the runs are large (particles + meshes for 301 frames).
 
 ## 5. Saved runs
 

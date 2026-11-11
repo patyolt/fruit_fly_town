@@ -1,0 +1,97 @@
+#include "fft/io/FluidSceneIO.hpp"
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <stdexcept>
+namespace fft {
+namespace fs = std::filesystem;
+using json = nlohmann::json;
+
+namespace {
+Vec3 readVec3(const json& j) { return {j.at(0).get<double>(), j.at(1).get<double>(), j.at(2).get<double>()}; }
+
+json readJson(const fs::path& path) {
+  std::ifstream file(path);
+  if (!file) throw std::runtime_error("Cannot read " + path.string());
+  return json::parse(file);
+}
+}  // namespace
+
+FluidScene loadFluidScene(const std::string& file) {
+  fs::path path(file);
+  json j = readJson(path);
+  FluidScene s;
+  s.source = j;
+
+  json settings = j.value("settings", json::object());
+  s.fps = settings.value("fps", s.fps);
+  s.timestep = settings.value("timestep", s.timestep);
+  if (settings.contains("gravity")) s.gravity = readVec3(settings["gravity"]);
+  s.groundZ = settings.value("ground_z", s.groundZ);
+
+  json m = j.value("material", json::object());
+  s.material.rest_density = m.value("density", s.material.rest_density);
+  s.material.viscosity = m.value("viscosity", s.material.viscosity);
+  s.material.smoothing_radius = m.value("smoothing_radius", s.material.smoothing_radius);
+  s.material.iterations = m.value("iterations", s.material.iterations);
+  if (!s.material.valid()) throw std::runtime_error("Invalid fluid material in " + path.string());
+
+  // Optional PBF tuning; defaults are FluidSolver::Tuning's (found for h = 0.1 m).
+  json t = j.value("tuning", json::object());
+  s.tuning.relaxation = t.value("epsilon", s.tuning.relaxation);
+  s.tuning.tensileStrength = t.value("k", s.tuning.tensileStrength);
+  s.tuning.tensileDistance = t.value("delta_q", s.tuning.tensileDistance);
+  s.tuning.tensileExponent = t.value("n", s.tuning.tensileExponent);
+  s.tuning.bodyCoupling = t.value("body_coupling", s.tuning.bodyCoupling);
+
+  // The basin model lives in its own asset file; its path is relative to the scene file.
+  json basin = readJson(path.parent_path() / j.at("basin").get<std::string>());
+  s.basinSource = basin;
+  for (const auto& box : basin.at("solids")) s.solids.push_back({readVec3(box.at("min")), readVec3(box.at("max"))});
+  // "drain": "plugged" closes the hole with the basin's plug box, so the pool keeps its
+  // water when the fountain (the pump) is off.
+  std::string drainMode = j.value("drain", std::string("open"));
+  if (drainMode != "open" && drainMode != "plugged") throw std::runtime_error("\"drain\" must be \"open\" or \"plugged\"");
+  if (drainMode == "plugged") {
+    const json& plug = basin.at("drain_plug");
+    s.solids.push_back({readVec3(plug.at("min")), readVec3(plug.at("max"))});
+  } else if (basin.contains("drain")) {
+    s.hasDrain = true;
+    s.drain = {readVec3(basin["drain"].at("min")), readVec3(basin["drain"].at("max"))};
+  }
+
+  s.waterMin = readVec3(j.at("water_block").at("min"));
+  s.waterMax = readVec3(j.at("water_block").at("max"));
+
+  json f = j.value("fountain", json::object());
+  s.fountain.enabled = f.value("enabled", s.fountain.enabled);
+  if (f.contains("nozzle")) s.fountain.nozzle = readVec3(f["nozzle"]);
+  if (f.contains("direction")) s.fountain.direction = readVec3(f["direction"]).normalized();
+  s.fountain.speed = f.value("speed", s.fountain.speed);
+  s.fountain.radius = f.value("radius", s.fountain.radius);
+
+  // Rigid spheres: mass from "density" (kg/m^3) unless "mass" is given.
+  for (const auto& b : j.value("bodies", json::array())) {
+    Body body;
+    body.id = b.value("id", "body " + std::to_string(s.bodies.size() + 1));
+    body.shape = b.value("shape", std::string("sphere"));
+    body.radius = b.value("radius", body.radius);
+    body.position = readVec3(b.at("position"));
+    if (b.contains("velocity")) body.velocity = readVec3(b["velocity"]);
+    body.mass = b.contains("mass") ? b["mass"].get<double>()
+                                   : b.value("density", 500.0) * 4.0 / 3 * M_PI * std::pow(body.radius, 3);
+    body.restitution = b.value("restitution", 0.0);
+    body.friction = b.value("friction", body.friction);
+    Kinematic k;
+    if (b.contains("kinematic")) {
+      k.enabled = true;
+      k.velocity = readVec3(b["kinematic"].at("velocity"));
+      k.until = b["kinematic"].value("until", 1e9);
+      body.fixed = true;  // not moved by gravity or the water
+    }
+    s.bodies.push_back(body);
+    s.motion.push_back(k);
+  }
+  return s;
+}
+}
