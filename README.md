@@ -19,6 +19,7 @@ cd ~/eth/fruit-fly-town
 | Edit a scene and render it in Blender | `build/dev/fft_app` → Renderer **Blender** → **Simulate and open in Blender** |
 | Open an earlier run in Blender | `build/dev/fft_app` → **Run** list → **Open run in Blender** |
 | Simulate without any window | `build/dev/fft_sim scenes/contact_lab.json [module]` |
+| Run the water fountain (PBF fluid) | `build/dev/fft_fluid` → **Play** |
 | Test one physics engine on its own | pick a **Module** in `fft_app`, or pass it to `fft_sim` |
 | Debug the code step by step | VS Code: **Run and Debug** → pick a configuration → F5 |
 
@@ -101,7 +102,8 @@ Works in both modes and in `fft_sim`:
 | `rigid` | only rigid bodies: gravity, ground, sphere collisions |
 | `fly` | rigid + fly steering |
 | `fruit` | rigid + fruit biting |
-| `fluid`, `deformable` | stops with "not implemented yet" |
+| `fluid` | stops: the fluid is not coupled to rigid bodies yet; run it in `fft_fluid` |
+| `deformable` | stops with "not implemented yet" |
 
 ### Saving runs
 
@@ -126,7 +128,48 @@ build/headless/fft_sim scenes/contact_lab.json       # same, from the headless b
 
 It prints the folder it saved, e.g. `Saved run to …/runs/2026-11-09_21-40-12`.
 
-## 4. Saved runs
+## 4. The fluid lab: `fft_fluid`
+
+A separate app for the water: Position Based Fluids (Macklin & Müller 2013) in a basin
+with a fountain, shown live in Polyscope. It is not coupled to the rigid bodies yet.
+
+```bash
+build/dev/fft_fluid                       # opens scenes/fountain.json
+build/dev/fft_fluid path/to/fluid.json    # another fluid scene
+```
+
+- **Play / Pause / Step / Reset**, real-time pacing like `fft_app`; **Reload scene**
+  re-reads the scene and basin files.
+- **Fountain on** toggles the jet. Once `max_particles` exist, the fountain becomes a pump
+  and reuses the lowest particles in the pool, so the water keeps flowing.
+- **Colour by speed / density error**, **Show wall particles** (the basin's boundary particles).
+- **PBF tuning (live)**: epsilon, artificial pressure k, Δq and n, applied immediately.
+- **Statistics**: particle counts, simulated time, ms per step, mean/worst density error,
+  fastest particle.
+
+Files:
+
+- `scenes/fountain.json`: time settings, fluid material (rest density, XSPH viscosity,
+  kernel radius h, solver iterations), the basin file, the block of still water and the
+  fountain (nozzle, direction, speed, radius, max particles).
+- `scripts/assets/basin/basin.json`: the basin model, five solid boxes (floor and walls).
+
+How the solver works (`src/solvers/FluidSolver.cpp`), per step of exactly `timestep`:
+
+1. Gravity, then predict positions.
+2. Find neighbours with a hash map from grid cell (size h) to particles.
+3. Repeat `iterations` times: density constraint ρ/ρ₀ − 1 and its Lagrange multiplier λ
+   per particle; position corrections with the artificial pressure s_corr against
+   clustering; keep particles out of the basin (geometric non-penetration).
+4. Velocities from the corrected positions, XSPH viscosity.
+
+The basin walls are made of immovable water particles (two lattice layers inside each wall)
+that count in the density, plus the geometric constraint. The free surface has no
+constraint. Particle spacing is h/2; the mass is chosen so a fully surrounded particle has
+exactly the rest density. The default tuning (epsilon 1500, k 0.0001, Δq 0.2h, n 4) was
+found by experiment; see the comment in `FluidSolver.hpp`.
+
+## 5. Saved runs
 
 Each saved run gets its own folder, named by date and time (`<run>` below, e.g.
 `2026-11-09_20-53-26`); earlier runs are never overwritten:
@@ -162,7 +205,7 @@ WAYLAND_DISPLAY= ~/.local/bin/blender --factory-startup --gpu-backend opengl \
   --render runs/<run>/render
 ```
 
-## 5. VS Code (connected to WSL)
+## 6. VS Code (connected to WSL)
 
 - **Ctrl+Shift+B**: build and test (task *FFT: Build and test*). Task *FFT: Run regression
   tests* runs only the tests.
@@ -170,7 +213,7 @@ WAYLAND_DISPLAY= ~/.local/bin/blender --factory-startup --gpu-backend opengl \
 - **Run and Debug** → **Fruit Fly Town: Headless simulation**: `fft_sim` on
   `contact_lab.json` in the debugger (saves a run).
 
-## 6. Docker (same toolchain, no GUI)
+## 7. Docker (same toolchain, no GUI)
 
 ```bash
 docker compose run --rm dev        # headless build + tests in a container
@@ -191,9 +234,10 @@ angles in degrees.
 
 Working: gravity, rotation integration, ground contacts, sphere/sphere normal impulses,
 bounded-thrust fruit-seeking flies, proximity-triggered fruit shrinking, materials,
-scene/animation JSON. Not implemented: box-box/sphere-box contact, manifolds,
-stacking, friction impulses, fluids (PBF), deformables. The fluid/deformable engines
-fail with an explicit error instead of faking results.
+scene/animation JSON, and a standalone PBF fountain (`fft_fluid`). Not implemented:
+box-box/sphere-box contact, manifolds, stacking, friction impulses, fluid coupling with
+rigid bodies and Blender output for the fluid, vorticity confinement and surface tension,
+deformables. Unfinished engines fail with an explicit error instead of faking results.
 See `docs/STATUS.md` and `docs/PROJECT_PLAN.md`.
 
 ## Repository map
@@ -202,5 +246,6 @@ One class per `.hpp/.cpp` pair so people can work in parallel:
 `src/solvers/` RigidBody/Fluid/Deformable solvers; `src/materials/` Rigid/Fluid/Deformable
 materials; `src/agents/` fly control; `src/interactions/` bites; `src/model/` scene and
 simulation loop; `src/io/` JSON; `apps/` executables (`fruit_fly_town.cpp` = editor,
-`simulate.cpp` = terminal `fft_sim`); `scripts/blender_import.py` Blender renderer;
+`simulate.cpp` = terminal `fft_sim`, `fluid_lab.cpp` = `fft_fluid`);
+`scripts/blender_import.py` Blender renderer; `scripts/assets/` models such as the basin;
 `tests/` one regression suite per module; `docs/` interfaces, plan and `run-graph.html`.

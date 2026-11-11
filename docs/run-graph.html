@@ -111,7 +111,7 @@ td.what { min-width: 260px; }
     </div>
     <figure>
       <div class="scroll">
-        <svg class="map" viewBox="0 0 1000 560" role="img" aria-label="Module map: fft_app and fft_sim call SceneIO; fft_app also steps Simulation directly, draws with Polyscope and starts Blender. SceneIO reads and writes the JSON files and runs Simulation. Simulation steps FlyController, the solvers and FruitInteraction, which all read and write the Scene. Scene holds Bodies built on Eigen and Materials.">
+        <svg class="map" viewBox="0 0 1000 560" role="img" aria-label="Module map: fft_app and fft_sim call SceneIO; fft_app also steps Simulation directly, draws with Polyscope and starts Blender. SceneIO reads and writes the JSON files and runs Simulation. Simulation steps FlyController and the rigid solver and FruitInteraction, which read and write the Scene. The separate fluid lab fft_fluid drives FluidSolver directly and draws with Polyscope. Scene holds Bodies built on Eigen and Materials.">
           <defs>
             <marker id="m0" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0L10 5L0 10z"/></marker>
             <marker id="m0h" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah hot" d="M0 0L10 5L0 10z"/></marker>
@@ -134,6 +134,8 @@ td.what { min-width: 260px; }
           <path class="e" d="M610 426 V454 H410 V478" marker-end="url(#m0)"/>
           <path class="e" d="M480 508 H508" marker-end="url(#m0)"/>
           <path class="e" d="M260 508 H232" marker-end="url(#m0)"/>
+          <path class="e" d="M130 96 V148" marker-end="url(#m0)"/>
+          <path class="e hot" d="M40 96 V112 H12 V444 H300 V428" marker-end="url(#m0h)"/>
           <!-- labels -->
           <text class="l" x="615" y="16" text-anchor="middle">starts with std::system()</text>
           <text class="l" x="230" y="116" text-anchor="middle">draws with</text>
@@ -145,8 +147,12 @@ td.what { min-width: 260px; }
           <text class="l" x="770" y="228" text-anchor="middle">parse / dump</text>
           <text class="l" x="370" y="338" text-anchor="middle">step(scene, dt) every timestep</text>
           <text class="l" x="370" y="458" text-anchor="middle">read and write bodies</text>
+          <text class="l" x="200" y="440" text-anchor="middle">fft_fluid: FluidSolver::step()</text>
 
           <!-- nodes -->
+          <a href="#fluid" aria-label="Open the fluid submodule"><g class="n"><rect x="25" y="40" width="210" height="56" rx="6"/>
+            <text class="t" x="130" y="62" text-anchor="middle">fft_fluid (fluid lab)</text>
+            <text class="s" x="130" y="82" text-anchor="middle">apps/fluid_lab.cpp</text></g></a>
           <a href="#apps" aria-label="Open the app submodule"><g class="n"><rect x="255" y="40" width="230" height="56" rx="6"/>
             <text class="t" x="370" y="62" text-anchor="middle">fft_app (editor)</text>
             <text class="s" x="370" y="82" text-anchor="middle">apps/fruit_fly_town.cpp</text></g></a>
@@ -194,7 +200,7 @@ td.what { min-width: 260px; }
             <text class="s" x="860" y="522" text-anchor="middle">CMake · tests/</text></g></a>
         </svg>
       </div>
-      <figcaption>Arrows point from the caller to what it uses. The red edges carry the physics: both the live Polyscope view and the Blender path end up in <code>Simulation</code>, which runs the engines on the shared <code>Scene</code>. Physics code never includes Polyscope, ImGui or Blender.</figcaption>
+      <figcaption>Arrows point from the caller to what it uses. The fluid runs in its own app, <code>fft_fluid</code>, which drives <code>FluidSolver</code> directly; it is not part of the rigid-body <code>Simulation</code> yet. The red edges carry the physics: both the live Polyscope view and the Blender path end up in <code>Simulation</code>, which runs the engines on the shared <code>Scene</code>. Physics code never includes Polyscope, ImGui or Blender.</figcaption>
     </figure>
   </section>
 
@@ -209,6 +215,7 @@ td.what { min-width: 260px; }
       <a href="#physics">Physics engines</a>
       <a href="#materials">Materials</a>
       <a href="#blender">Blender</a>
+      <a href="#fluid">Fluid (PBF)</a>
       <a href="#build">Build and tests</a>
     </nav>
 
@@ -526,7 +533,7 @@ td.what { min-width: 260px; }
               <text class="s" x="878" y="199" text-anchor="middle">bite_rate, distance</text></g>
           </svg>
         </div>
-        <figcaption><code>rigid</code> runs only the middle engine; <code>fly</code> and <code>fruit</code> add theirs on top. <code>FluidSolver</code> and <code>DeformableSolver</code> are only called from the constructor, where they stop the run with "not implemented yet" instead of producing fake motion. The output frames never change the step: a frame at time t shows the state after round(t / timestep) steps, so it can be up to half a step early or late, and frames repeat a state when timestep is longer than 1/fps. Each frame records the time it shows.</figcaption>
+        <figcaption><code>rigid</code> runs only the middle engine; <code>fly</code> and <code>fruit</code> add theirs on top. Inside this rigid-body <code>Simulation</code>, <code>FluidSolver</code> and <code>DeformableSolver</code> are only called from the constructor, where they stop the run instead of producing fake motion. The fluid runs in <code>fft_fluid</code> (see Fluid (PBF)). The output frames never change the step: a frame at time t shows the state after round(t / timestep) steps, so it can be up to half a step early or late, and frames repeat a state when timestep is longer than 1/fps. Each frame records the time it shows.</figcaption>
       </figure>
       <figure>
         <div class="scroll">
@@ -667,6 +674,106 @@ td.what { min-width: 260px; }
       </figure>
     </div>
 
+    <!-- FLUID -->
+    <div class="view" id="view-fluid" hidden>
+      <div class="view-head"><h3>Fluid (PBF): apps/fluid_lab.cpp and src/solvers/FluidSolver.cpp</h3><p class="note">Position Based Fluids (Macklin &amp; M&uuml;ller 2013) in the fountain basin, in its own app. Numbers are line numbers.</p></div>
+      <figure>
+        <div class="scroll">
+          <svg viewBox="0 0 1000 310" role="img" aria-label="fft_fluid reads the fountain scene and the basin model, builds a FluidSolver with wall particles and a block of water, then for every display frame runs whole physics steps: the fountain emits or pumps particles and FluidSolver::step advances the water.">
+            <defs><marker id="k1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0L10 5L0 10z"/></marker>
+            <marker id="k1h" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah hot" d="M0 0L10 5L0 10z"/></marker></defs>
+            <path class="e" d="M220 56 H245 V90 H268" marker-end="url(#k1)"/>
+            <path class="e" d="M220 136 H245 V110 H268" marker-end="url(#k1)"/>
+            <path class="e" d="M490 80 H515 V65 H538" marker-end="url(#k1)"/>
+            <path class="e" d="M490 110 H515 V150 H538" marker-end="url(#k1)"/>
+            <path class="e" d="M380 140 V218" marker-end="url(#k1)"/>
+            <path class="e" d="M490 255 H538" marker-end="url(#k1)"/>
+            <path class="e hot" d="M760 240 H798" marker-end="url(#k1h)"/>
+            <text class="l" x="388" y="185">Play / Step</text>
+            <text class="l" x="779" y="232" text-anchor="middle">then</text>
+            <text class="l" x="650" y="296" text-anchor="middle">both repeat for every physics step of exactly dt</text>
+            <g class="n file"><rect x="20" y="30" width="200" height="52" rx="6"/>
+              <text class="t" x="120" y="51" text-anchor="middle">scenes/fountain.json</text>
+              <text class="s" x="120" y="70" text-anchor="middle">time, material, water, jet</text></g>
+            <g class="n file"><rect x="20" y="110" width="200" height="52" rx="6"/>
+              <text class="t" x="120" y="131" text-anchor="middle">basin.json</text>
+              <text class="s" x="120" y="150" text-anchor="middle">scripts/assets/basin/</text></g>
+            <g class="n"><rect x="270" y="50" width="220" height="90" rx="6"/>
+              <text class="t" x="380" y="73" text-anchor="middle">FluidApp::reset() :202</text>
+              <text class="s" x="380" y="93" text-anchor="middle">loadFluidScene() :61</text>
+              <text class="s" x="380" y="111" text-anchor="middle">addSolid() per box</text>
+              <text class="s" x="380" y="129" text-anchor="middle">fillBlock() :97</text></g>
+            <g class="n core"><rect x="540" y="30" width="220" height="70" rx="6"/>
+              <text class="t" x="650" y="53" text-anchor="middle">FluidSolver(material) :10</text>
+              <text class="s" x="650" y="73" text-anchor="middle">spacing h/2, mass so a full</text>
+              <text class="s" x="650" y="89" text-anchor="middle">lattice has rest density</text></g>
+            <g class="n core"><rect x="540" y="120" width="220" height="60" rx="6"/>
+              <text class="t" x="650" y="143" text-anchor="middle">rebuildBoundary() :243</text>
+              <text class="s" x="650" y="163" text-anchor="middle">wall particle lattice</text></g>
+            <g class="n"><rect x="270" y="220" width="220" height="70" rx="6"/>
+              <text class="t" x="380" y="243" text-anchor="middle">advanceFrame() :239</text>
+              <text class="s" x="380" y="263" text-anchor="middle">steps to the nearest step,</text>
+              <text class="s" x="380" y="279" text-anchor="middle">then drawWater() :225</text></g>
+            <g class="n"><rect x="540" y="210" width="220" height="60" rx="6"/>
+              <text class="t" x="650" y="233" text-anchor="middle">FountainEmitter::update() :123</text>
+              <text class="s" x="650" y="253" text-anchor="middle">emit disc, or pump at max</text></g>
+            <g class="n core"><rect x="800" y="210" width="180" height="60" rx="6"/>
+              <text class="t" x="890" y="233" text-anchor="middle">FluidSolver::step() :119</text>
+              <text class="s" x="890" y="253" text-anchor="middle">one PBF step (below)</text></g>
+          </svg>
+        </div>
+        <figcaption>The fountain adds a disc of particles each time the previous disc has moved one spacing, so new particles start at the rest distance. Once <code>max_particles</code> exist it becomes a pump and moves the lowest particles in the pool back to the nozzle, so the water keeps flowing with a constant amount. The tuning sliders change <code>FluidSolver::tuning</code> while it runs.</figcaption>
+      </figure>
+      <figure>
+        <div class="scroll">
+          <svg viewBox="0 0 1000 350" role="img" aria-label="One PBF step: apply gravity and predict positions, find neighbours with the hash map, then repeat: compute densities and lambdas, compute position corrections with artificial pressure, keep particles out of the walls. Finally compute velocities from the corrected positions, apply XSPH viscosity and commit the positions.">
+            <defs><marker id="k2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0L10 5L0 10z"/></marker></defs>
+            <g class="n group"><rect x="20" y="140" width="960" height="112" rx="10"/></g>
+            <text class="t" x="36" y="160">repeat material.iterations times (4)</text>
+            <path class="e" d="M210 75 H238" marker-end="url(#k2)"/>
+            <path class="e" d="M345 110 V128 H165 V163" marker-end="url(#k2)"/>
+            <path class="e" d="M290 200 H368" marker-end="url(#k2)"/>
+            <path class="e" d="M640 200 H718" marker-end="url(#k2)"/>
+            <path class="e" d="M840 235 V244 H165 V237" marker-end="url(#k2)"/>
+            <path class="e" d="M500 252 V273" marker-end="url(#k2)"/>
+            <path class="e" d="M540 305 H598" marker-end="url(#k2)"/>
+            <text class="l" x="508" y="268">after the last iteration</text>
+            <g class="n"><rect x="20" y="40" width="190" height="70" rx="6"/>
+              <text class="t" x="115" y="63" text-anchor="middle">1  predict  :119</text>
+              <text class="s" x="115" y="83" text-anchor="middle">v += g dt</text>
+              <text class="s" x="115" y="99" text-anchor="middle">p* = x + v dt</text></g>
+            <g class="n"><rect x="240" y="40" width="210" height="70" rx="6"/>
+              <text class="t" x="345" y="63" text-anchor="middle">2  findNeighbours() :99</text>
+              <text class="s" x="345" y="83" text-anchor="middle">hash map: cell -&gt; particles</text>
+              <text class="s" x="345" y="99" text-anchor="middle">27 cells, keep r &lt; h</text></g>
+            <g class="n ext"><rect x="490" y="40" width="490" height="70" rx="6"/>
+              <text class="t" x="506" y="63">Data (one entry per particle)</text>
+              <text class="s" x="506" y="83">std::vector: position, velocity, predicted, lambda, density</text>
+              <text class="s" x="506" y="99">unordered_map&lt;cell, particles&gt;: water grid, wall grid</text></g>
+            <g class="n core"><rect x="40" y="165" width="250" height="70" rx="6"/>
+              <text class="t" x="165" y="188" text-anchor="middle">computeLambdas() :150</text>
+              <text class="s" x="165" y="208" text-anchor="middle">rho_i over water + wall</text>
+              <text class="s" x="165" y="224" text-anchor="middle">C_i = rho_i/rho_0 - 1, lambda_i</text></g>
+            <g class="n core"><rect x="370" y="165" width="270" height="70" rx="6"/>
+              <text class="t" x="505" y="188" text-anchor="middle">computeCorrections() :181</text>
+              <text class="s" x="505" y="208" text-anchor="middle">dp from lambda_i + lambda_j</text>
+              <text class="s" x="505" y="224" text-anchor="middle">+ s_corr :65 (anti-clustering)</text></g>
+            <g class="n core"><rect x="720" y="165" width="240" height="70" rx="6"/>
+              <text class="t" x="840" y="188" text-anchor="middle">keepOutOfSolids() :216</text>
+              <text class="s" x="840" y="208" text-anchor="middle">p* += dp, then push out</text>
+              <text class="s" x="840" y="224" text-anchor="middle">of walls and ground</text></g>
+            <g class="n"><rect x="240" y="275" width="300" height="60" rx="6"/>
+              <text class="t" x="390" y="298" text-anchor="middle">4  v = (p* - x) / dt</text>
+              <text class="s" x="390" y="318" text-anchor="middle">applyViscosity() :200 (XSPH)</text></g>
+            <g class="n"><rect x="600" y="275" width="200" height="60" rx="6"/>
+              <text class="t" x="700" y="298" text-anchor="middle">commit</text>
+              <text class="s" x="700" y="318" text-anchor="middle">position = p*</text></g>
+          </svg>
+        </div>
+        <figcaption>Walls are immovable water particles: a lattice with the rest spacing, its first layer half a spacing inside every exposed wall face and two layers deep. They count in each particle's density and in grad C, but have no lambda of their own (lambda_j = 0). The geometric constraint keeps particle centres half a spacing outside the walls, so water touches the wall at exactly the rest distance. The free surface has no constraint; s_corr = -k (W(r)/W(&Delta;q))^n prevents clustering. Defaults (epsilon 1500, k 0.0001, &Delta;q 0.2h, n 4) were found by experiment; the paper's k = 0.1 explodes at this scale.</figcaption>
+      </figure>
+    </div>
+
     <!-- BUILD -->
     <div class="view" id="view-build" hidden>
       <div class="view-head"><h3>Build and tests</h3><p class="note">Everything physics lives in one static library, <code>fft_core</code>; the apps and tests are thin programs linked against it.</p></div>
@@ -702,17 +809,17 @@ td.what { min-width: 260px; }
               <text class="t" x="830" y="52" text-anchor="middle">fft_sim</text>
               <text class="s" x="830" y="72" text-anchor="middle">every preset</text></g>
             <g class="n"><rect x="680" y="117" width="300" height="56" rx="6"/>
-              <text class="t" x="830" y="139" text-anchor="middle">fft_app (dev preset only)</text>
+              <text class="t" x="830" y="139" text-anchor="middle">fft_app, fft_fluid (dev only)</text>
               <text class="s" x="830" y="159" text-anchor="middle">+ polyscope, imgui, glfw</text></g>
             <g class="n"><rect x="680" y="210" width="300" height="56" rx="6"/>
-              <text class="t" x="830" y="232" text-anchor="middle">tests: rigid, fly, fruit, io, materials</text>
+              <text class="t" x="830" y="232" text-anchor="middle">tests: rigid, fly, fruit, io, materials, fluid</text>
               <text class="s" x="830" y="252" text-anchor="middle">run by ctest</text></g>
             <g class="n file"><rect x="20" y="252" width="220" height="56" rx="6"/>
               <text class="t" x="130" y="274" text-anchor="middle">Dockerfile + compose.yaml</text>
               <text class="s" x="130" y="294" text-anchor="middle">runs build.sh headless</text></g>
           </svg>
         </div>
-        <figcaption>One test program per engine (<code>tests/test_rigid.cpp</code>, <code>test_fly.cpp</code>, <code>test_fruit.cpp</code>) plus <code>test_io.cpp</code> (load, save, validation, fluid stop) and <code>test_materials.cpp</code>. <code>bootstrap_wsl.sh</code> installs packages and Blender, then calls <code>build.sh</code>.</figcaption>
+        <figcaption>One test program per engine (<code>tests/test_rigid.cpp</code>, <code>test_fly.cpp</code>, <code>test_fruit.cpp</code>) plus <code>test_io.cpp</code> (load, save, validation, fluid stop) and <code>test_fluid.cpp</code> (lattice density, hash map against brute force, settling pool, coupling refusal) and <code>test_materials.cpp</code>. <code>bootstrap_wsl.sh</code> installs packages and Blender, then calls <code>build.sh</code>.</figcaption>
       </figure>
     </div>
   </section>
@@ -768,8 +875,27 @@ td.what { min-width: 260px; }
         <tr><td>FlyController::step()</td><td class="where">src/agents/FlyController.cpp:25</td><td class="what">Steers each fly toward the nearest fruit with thrust capped at <code>fly_force</code>, including gravity compensation.</td></tr>
         <tr><td>RigidBodySolver::step()</td><td class="where">src/solvers/RigidBodySolver.cpp:89</td><td class="what">Gravity and integration, one-point ground contact with restitution and friction, then sphere-sphere impulses repeated <code>solver_iterations</code> times.</td></tr>
         <tr><td>FruitInteraction::step()</td><td class="where">src/interactions/FruitInteraction.cpp:20</td><td class="what">Shrinks a fruit's radius while a fly is within reach and scales its mass to keep density constant.</td></tr>
-        <tr><td>FluidSolver, DeformableSolver</td><td class="where">src/solvers/FluidSolver.cpp:6, DeformableSolver.cpp:6</td><td class="what">Placeholders that throw "not implemented yet". Their parameters live in <code>src/materials/</code>.</td></tr>
+        <tr><td>DeformableSolver, FluidSolver::step(Scene&amp;)</td><td class="where">src/solvers/DeformableSolver.cpp:6, FluidSolver.cpp:281</td><td class="what">Throw: the deformable solver is not written yet, and the fluid is not coupled to the rigid-body scene yet (it runs in <code>fft_fluid</code>).</td></tr>
         <tr><td>Body::inverseInertia()</td><td class="where">src/model/Body.cpp:4</td><td class="what">World-space inverse inertia for a sphere or box from its current mass, size and rotation; zero for fixed bodies.</td></tr>
+      </table></div>
+    </div>
+
+    <div class="group">
+      <h3>Fluid lab (fft_fluid) and PBF</h3>
+      <div class="tablewrap"><table>
+        <tr><td>fft_fluid main()</td><td class="where">apps/fluid_lab.cpp:321</td><td class="what">Picks the scene (argument or <code>scenes/fountain.json</code>), starts Polyscope and hands <code>FluidApp::ui()</code> to its frame loop.</td></tr>
+        <tr><td>loadFluidScene()</td><td class="where">apps/fluid_lab.cpp:61</td><td class="what">Reads the fluid scene and the basin model it points to.</td></tr>
+        <tr><td>FluidApp::reset()</td><td class="where">apps/fluid_lab.cpp:202</td><td class="what">Builds the solver, adds the basin boxes, fills the water block, creates the fountain and draws everything.</td></tr>
+        <tr><td>advanceFrame(), playRealTime()</td><td class="where">apps/fluid_lab.cpp:239, :254</td><td class="what">Whole physics steps up to the step nearest to the frame time, at real-time pace (slow motion when behind).</td></tr>
+        <tr><td>FountainEmitter::update()</td><td class="where">apps/fluid_lab.cpp:123</td><td class="what">Emits a disc of particles every spacing/speed seconds; at <code>max_particles</code> it pumps the lowest particles back to the nozzle.</td></tr>
+        <tr><td>FluidSolver()</td><td class="where">src/solvers/FluidSolver.cpp:10</td><td class="what">Kernel radius h, spacing h/2, kernel constants, and the particle mass that gives rest density inside a full lattice.</td></tr>
+        <tr><td>addSolid(), rebuildBoundary()</td><td class="where">src/solvers/FluidSolver.cpp:42, :243</td><td class="what">Stores a solid box and rebuilds the wall particles: lattice points inside the solids within two spacings of open space.</td></tr>
+        <tr><td>step(dt, gravity)</td><td class="where">src/solvers/FluidSolver.cpp:119</td><td class="what">One PBF step: predict, neighbours, iterations of lambdas/corrections/collisions, velocities, viscosity, commit.</td></tr>
+        <tr><td>findNeighbours(), cellKey()</td><td class="where">src/solvers/FluidSolver.cpp:99, :76</td><td class="what">Hash map from grid cell (size h) to particles; each particle checks its 27 cells and keeps water and wall particles closer than h.</td></tr>
+        <tr><td>computeLambdas()</td><td class="where">src/solvers/FluidSolver.cpp:150</td><td class="what">Density from water and wall particles (poly6), constraint C = rho/rho_0 - 1 and its Lagrange multiplier lambda (spiky gradients).</td></tr>
+        <tr><td>computeCorrections(), artificialPressure()</td><td class="where">src/solvers/FluidSolver.cpp:181, :65</td><td class="what">Position correction from both particles' lambdas plus the artificial pressure s_corr.</td></tr>
+        <tr><td>keepOutOfSolids()</td><td class="where">src/solvers/FluidSolver.cpp:216</td><td class="what">Geometric non-penetration: pushes a particle out of a box through the nearest face and above the ground.</td></tr>
+        <tr><td>applyViscosity()</td><td class="where">src/solvers/FluidSolver.cpp:200</td><td class="what">XSPH: blends each velocity towards its neighbours' by the material's viscosity factor.</td></tr>
       </table></div>
     </div>
 
@@ -789,7 +915,7 @@ td.what { min-width: 260px; }
 
 <script>
 (function () {
-  var names = ["run", "apps", "io", "model", "physics", "materials", "blender", "build"];
+  var names = ["run", "apps", "io", "model", "physics", "materials", "blender", "fluid", "build"];
   function show(scroll) {
     var h = (location.hash || "").slice(1);
     var name = names.indexOf(h) >= 0 ? h : "run";

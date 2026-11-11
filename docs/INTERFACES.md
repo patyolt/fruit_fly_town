@@ -48,3 +48,15 @@ Each engine is a class with `step(Scene&, double dt)` in its own header/source p
 `fluid`, `deformable`). Rigid motion always runs; fly/fruit add their engine on top.
 Unimplemented engines (fluid, deformable) throw, also when a body uses such a material.
 Physics must not depend on Polyscope or Blender.
+
+## Fluid scene (`fft_fluid`)
+
+A separate JSON file, e.g. `scenes/fountain.json`: `settings` (fps, timestep, gravity,
+ground_z), `material` (density = rest density, viscosity = XSPH factor, smoothing_radius =
+kernel radius h, iterations), `basin` (path to the basin model, relative to the scene file),
+`water_block` (min/max of the still water filled at the start) and `fountain` (enabled,
+nozzle, direction, speed, radius, max_particles).
+
+The basin model `scripts/assets/basin/basin.json` lists `solids`, each an axis-aligned box
+with `min`/`max` (m, Z up). `FluidSolver::addSolid` turns each box into a collision box and
+immovable wall particles. Particle spacing is h/2.

@@ -1,0 +1,11 @@
+{
+  "name": "Fountain basin",
+  "description": "Open-top basin made of five solid axis-aligned boxes: a floor and four walls. Inner water area 1.6 m x 1.6 m, floor top at z = 0.15 m, wall top at z = 0.55 m, walls and floor 0.15 m thick. Metres, Z up, centred on the origin. The fluid solver samples immovable boundary particles on these boxes and keeps water out of them.",
+  "solids": [
+    { "name": "floor",  "min": [-0.95, -0.95, 0.00], "max": [ 0.95,  0.95, 0.15] },
+    { "name": "wall -x", "min": [-0.95, -0.95, 0.15], "max": [-0.80,  0.95, 0.55] },
+    { "name": "wall +x", "min": [ 0.80, -0.95, 0.15], "max": [ 0.95,  0.95, 0.55] },
+    { "name": "wall -y", "min": [-0.80, -0.95, 0.15], "max": [ 0.80, -0.80, 0.55] },
+    { "name": "wall +y", "min": [-0.80,  0.80, 0.15], "max": [ 0.80,  0.95, 0.55] }
+  ]
+}
