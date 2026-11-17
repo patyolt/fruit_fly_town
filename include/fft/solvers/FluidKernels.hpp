@@ -12,6 +12,11 @@
 // momentum). Many water particles add to the same body at once, so these sums use atomic
 // adds on 64-bit fixed-point numbers: integer sums do not depend on the order of the adds,
 // so a run gives the same result every time.
+//
+// Deformable bodies (two-way coupling): their body particles are embedded in the tet mesh and
+// placed by the host before each step (owner = kDeformable). They count in the density like
+// rigid body particles; the reaction of every correction they cause (density constraint and
+// collisions) is summed per particle, and the host spreads it over the mesh vertices.
 #include <cmath>
 #include <cstdint>
 
@@ -94,6 +99,7 @@ constexpr int kMaxSolids = 32;
 constexpr int kMaxBodies = 16;
 constexpr int kMaxNeighbours = 64;       // per particle and per kind (water / wall / body)
 constexpr uint32_t kNoBucket = 0xffffffffu;
+constexpr int kDeformable = -1;          // owner of body particles that belong to a deformable body
 
 // Particle states
 constexpr uint8_t kParked = 0;       // in the drain, waiting to be respawned; not simulated
@@ -166,9 +172,10 @@ struct Bodies {
   RigidBody* body;
   int particleCount;
   const F3* local;      // offset from the centre, body frame
-  const int* owner;     // body index
+  const int* owner;     // body index, or kDeformable (position set by the host)
   const float* weight;  // mass-equivalent volume weight psi (= water mass for one rest volume)
   F3* x;                // world position
+  long long* reaction;  // deformable particles: water reaction summed over the step (3 per particle, kg m)
   uint32_t* bucket;
   int* sorted;
   int *bucketStart, *bucketEnd;
@@ -237,8 +244,23 @@ FFT_HD inline F3 keepOutOfSolids(const Params& c, F3 p) {
 }
 
 // Keeps a water particle `radius` outside every sphere; the push -m delta goes to the body.
-// It acts along the normal through the centre, so it has no torque on a sphere.
-FFT_HD inline F3 keepOutOfBodies(const Params& c, Bodies b, F3 p) {
+// It acts along the normal through the centre, so it has no torque on a sphere. Deformable
+// body particles lie half a spacing inside the body surface, so water particle i keeps one
+// spacing (2 radius) away from each of its deformable neighbours; the push goes to that
+// particle.
+FFT_HD inline F3 keepOutOfBodies(int i, Water w, const Params& c, Bodies b, F3 p) {
+  for (int n = 0; n < w.bodyCount[i]; ++n) {
+    int k = w.bodyNeighbours[i * kMaxNeighbours + n];
+    if (b.owner[k] != kDeformable) continue;
+    F3 d = p - b.x[k];
+    float minimum = 2 * c.radius, distance2 = dot(d, d);
+    if (distance2 >= minimum * minimum) continue;
+    float distance = sqrtf(distance2);
+    F3 normal = distance > 1e-6f ? (1.0f / distance) * d : F3{0, 0, 1};
+    F3 delta = (minimum - distance) * normal;
+    p += delta;
+    atomicAddFixed(b.reaction + 3 * k, -c.mass * delta);
+  }
   for (int k = 0; k < b.count; ++k) {
     RigidBody* body = &b.body[k];
     F3 d = p - body->centre;
@@ -257,6 +279,7 @@ FFT_HD inline F3 keepOutOfBodies(const Params& c, Bodies b, F3 p) {
 
 // Body particle k at the body's current pose.
 FFT_HD inline void placeBodyParticle(int k, Bodies b) {
+  if (b.owner[k] == kDeformable) return;  // placed by the host
   const RigidBody& body = b.body[b.owner[k]];
   b.x[k] = body.centre + rotate(body.rotation, b.local[k]);
 }
@@ -270,6 +293,7 @@ FFT_HD inline void computeBodyBucket(int k, Bodies b, const Params& c) {
 // half a spacing inside the body surface, so the body surface ends up at the wall). The
 // pushes are averaged per body in updateBody; a sphere has no friction, so no torque.
 FFT_HD inline void collideBodyParticle(int k, Bodies b, const Params& c) {
+  if (b.owner[k] == kDeformable) return;  // deformables meet the basin in DeformableContact
   RigidBody* body = &b.body[b.owner[k]];
   if (body->inverseMass == 0) return;
   F3 delta = keepOutOfSolids(c, b.x[k]) - b.x[k];
@@ -418,8 +442,12 @@ FFT_HD inline void computeCorrection(int i, Water w, Wall wall, Bodies b, const 
     F3 d = pi - b.x[k];
     F3 delta = ((b.weight[k] / c.restDensity) * (w.lambda[i] + artificialPressure(c, dot(d, d)))) * spikyGradient(c, d);
     fromBodies += delta;
-    RigidBody* body = &b.body[b.owner[k]];
     F3 reaction = -c.mass * delta;
+    if (b.owner[k] == kDeformable) {
+      atomicAddFixed(b.reaction + 3 * k, reaction);
+      continue;
+    }
+    RigidBody* body = &b.body[b.owner[k]];
     atomicAddFixed(body->push, reaction);
     atomicAddFixed(body->push + 3, cross(b.x[k] - body->centre, reaction));
   }
@@ -430,7 +458,7 @@ FFT_HD inline void computeCorrection(int i, Water w, Wall wall, Bodies b, const 
 FFT_HD inline void applyCorrection(int i, Water w, Bodies b, const Params& c) {
   if (w.state[i] != kActive) return;
   F3 p = keepOutOfSolids(c, w.p[i] + w.dp[i]);
-  w.p[i] = b.count > 0 ? keepOutOfBodies(c, b, p) : p;
+  w.p[i] = b.particleCount > 0 ? keepOutOfBodies(i, w, c, b, p) : p;
 }
 
 // 9. Velocity from the corrected position.

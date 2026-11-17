@@ -75,7 +75,7 @@ void FluidGpu::release() {
                      water.walls,     water.bodyCount,  water.bodyNeighbours, wallX,          wallStart,
                      wallEnd,         sortKeys,         bodies.body,      (void*)bodies.local, (void*)bodies.owner,
                      (void*)bodies.weight, bodies.x,    bodies.bucket,    bodies.sorted,     bodies.bucketStart,
-                     bodies.bucketEnd, bodySortKeys,    respawnBuffer};
+                     bodies.bucketEnd, bodySortKeys,    respawnBuffer,    bodies.reaction};
   for (void* buffer : buffers) cudaFree(buffer);
   water = {};
   bodies = {};
@@ -139,6 +139,7 @@ void FluidGpu::upload(const Water& host, const Wall& hostWall, const Bodies& hos
   bodies.owner = owner;
   bodies.weight = weight;
   bodies.x = allocate<F3>(nb);
+  bodies.reaction = allocate<long long>(3 * nb);
   bodies.bucket = allocate<uint32_t>(nb);
   bodies.sorted = allocate<int>(nb);
   bodies.bucketStart = allocate<int>(buckets);
@@ -147,11 +148,14 @@ void FluidGpu::upload(const Water& host, const Wall& hostWall, const Bodies& hos
   check(cudaMemset(bodies.bucketStart, 0xff, buckets * sizeof(int)), "reset body grid");  // -1 = empty
 }
 
-void FluidGpu::step(const Params& c, int iterations, RigidBody* rigid, int rigidCount) {
+void FluidGpu::step(const Params& c, int iterations, RigidBody* rigid, int rigidCount, const F3* bodyX,
+                    long long* reaction) {
   if (rigidCount != bodies.count) throw std::runtime_error("FluidGpu: body count changed without upload");
   int n = water.count, b = blocks(n), nb = bodies.particleCount, bb = blocks(nb);
   Wall wall{wallCount, wallX, wallStart, wallEnd};
   toGpu(bodies.body, rigid, rigidCount);
+  if (bodyX) toGpu(bodies.x, bodyX, nb);  // deformable particles, placed by the host
+  if (reaction) check(cudaMemset(bodies.reaction, 0, 3 * nb * sizeof(long long)), "reset reactions");
 
   // 0 body particles at the predicted pose, sorted into their own grid
   if (nb > 0) {
@@ -189,6 +193,7 @@ void FluidGpu::step(const Params& c, int iterations, RigidBody* rigid, int rigid
   commitKernel<<<b, kThreads>>>(water, c);     // 11 commit, drain
   check(cudaGetLastError(), "kernel launch");
   toHost(rigid, bodies.body, rigidCount);
+  if (reaction) toHost(reaction, bodies.reaction, 3 * size_t(nb));
 }
 
 void FluidGpu::downloadState(uint8_t* state) const { toHost(state, water.state, water.count); }

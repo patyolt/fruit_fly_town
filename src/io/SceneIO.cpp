@@ -80,8 +80,13 @@ Material readMaterial(const json& m) {
   if (type == "DEFORMABLE") {
     DeformableMaterial d;
     d.density = m.value("density", d.density);
-    d.stiffness = m.value("stiffness", d.stiffness);
+    d.youngs_modulus = m.value("youngs_modulus", m.value("stiffness", d.youngs_modulus));  // "stiffness": old name
+    d.poisson_ratio = m.value("poisson_ratio", d.poisson_ratio);
     d.damping = m.value("damping", d.damping);
+    d.mass_damping = m.value("mass_damping", d.mass_damping);
+    d.yield_strength = m.value("yield_strength", d.yield_strength);
+    d.hardening = m.value("hardening", d.hardening);
+    d.friction = m.value("friction", d.friction);
     return d;
   }
   throw std::runtime_error("Unknown material type: " + type);
@@ -131,7 +136,11 @@ json materialToJson(const Material& m) {
             {"smoothing_radius", f->smoothing_radius},
             {"iterations", f->iterations}};
   const auto& d = std::get<DeformableMaterial>(m);
-  return {{"type", "DEFORMABLE"}, {"density", d.density}, {"stiffness", d.stiffness}, {"damping", d.damping}};
+  return {{"type", "DEFORMABLE"},          {"density", d.density},
+          {"youngs_modulus", d.youngs_modulus}, {"poisson_ratio", d.poisson_ratio},
+          {"damping", d.damping},               {"mass_damping", d.mass_damping},
+          {"yield_strength", d.yield_strength}, {"hardening", d.hardening},
+          {"friction", d.friction}};
 }
 
 json bodyToJson(const Body& b) {

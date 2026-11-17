@@ -1,16 +1,13 @@
 #pragma once
 #include "fft/materials/FluidMaterial.hpp"
+#include "fft/model/DeformableBody.hpp"
 #include "fft/model/Scene.hpp"
+#include "fft/model/SolidBox.hpp"
 #include "fft/solvers/FluidKernels.hpp"
 #include <memory>
 #include <vector>
 namespace fft {
 class FluidGpu;
-
-// A solid axis-aligned box the fluid cannot enter, e.g. the floor or a wall of the basin.
-struct SolidBox {
-  Vec3 min, max;
-};
 
 // Position Based Fluids (Macklin & Mueller 2013) on its own set of particles.
 //
@@ -33,6 +30,13 @@ struct SolidBox {
 //    particles then move with it. Bodies also collide with the basin through their
 //    particles. Gravity, integration, the ground and sphere-sphere contacts stay with
 //    RigidBodySolver, which runs before the fluid step (see step(dt, gravity, bodies)).
+//  - Deformable bodies (two-way coupling, any tet mesh): two layers of body particles, half
+//    and one and a half spacings inside the rest surface, are embedded in the tets with
+//    barycentric weights and follow the deformed mesh. They count in the water density, and
+//    water keeps one spacing away from them. The reaction of every correction they cause is
+//    summed per particle and spread over the tet's four vertices with the same weights; after
+//    the step it changes the vertices' velocities and positions (like the rigid bodies'
+//    moved / dt). DeformableSolver and DeformableContact run before the fluid step.
 //
 // Units: m, kg, s. Each step has exactly the given length.
 class FluidSolver {
@@ -68,6 +72,9 @@ class FluidSolver {
   // expects the bodies in this order. Fixed bodies (Body::fixed, e.g. kinematic ones moved
   // by the caller) push the water and have the water's force measured, but never move.
   size_t addBody(const Body& body);
+  // A deformable body coupled with the water. Returns its index; step() then expects the
+  // deformables in this order (the mesh must stay the same, the state may change).
+  size_t addDeformable(const DeformableBody& body);
   Tuning tuning;
 
   // One PBF step of exactly dt seconds, without rigid bodies.
@@ -76,6 +83,9 @@ class FluidSolver {
   // One coupled step. The bodies must already be advanced by RigidBodySolver::step (their
   // predicted pose); the water then moves them and changes their velocities.
   void step(double dt, const Vec3& gravity, std::vector<Body>& bodies);
+  // Same with deformable bodies (already advanced by DeformableSolver and their contacts):
+  // the water's reaction changes their vertex velocities and positions.
+  void step(double dt, const Vec3& gravity, std::vector<Body>& bodies, const std::vector<DeformableBody*>& deformables);
 
   // Coupling with the rigid-body Scene of fft_app is not implemented yet: throws.
   void step(Scene& scene, double dt) const;
@@ -103,6 +113,13 @@ class FluidSolver {
   Vec3 bodyForce(size_t body) const { return force[body]; }    // N, from the water, last step
   Vec3 bodyTorque(size_t body) const { return torque[body]; }  // N m about the centre, last step
 
+  // Deformable bodies
+  size_t deformableCount() const { return deformableForces.size(); }
+  std::vector<Vec3> deformableParticles() const;  // world positions in the last step
+  // The water's force on each vertex in the last step (N) and its sum.
+  const std::vector<Vec3>& deformableVertexForces(size_t d) const { return deformableForces[d]; }
+  Vec3 deformableForce(size_t d) const;
+
  private:
   pbf::Params params(double dt, const Vec3& gravity) const;
   pbf::Water hostWater() const;
@@ -112,6 +129,7 @@ class FluidSolver {
   void stepCpu(const pbf::Params& c);
   void sortBodyParticles(const pbf::Params& c);
   void parkDrainedParticles();
+  void applyDeformableReactions(double dt, const std::vector<DeformableBody*>& deformables);
   void markHostChanged() { hostCacheValid = false; }
   void downloadIfNeeded() const;
   void syncFromGpu() const;  // GPU -> host arrays (positions, velocities, densities, states)
@@ -157,6 +175,16 @@ class FluidSolver {
   mutable std::vector<uint32_t> bodyBucket;
   mutable std::vector<int> bodySorted, bodyBucketStart, bodyBucketEnd;
   std::vector<Vec3> force, torque;
+  mutable std::vector<long long> bodyReaction;  // per body particle (deformables only), 3 each
+
+  // Deformable body particles: which deformable, tet and barycentric weights
+  struct Embedding {
+    int deformable, tet, particle;
+    Eigen::Vector4d weight;
+  };
+  std::vector<Embedding> embedded;
+  std::vector<size_t> deformableVertexCount;
+  std::vector<std::vector<Vec3>> deformableForces;
 
   // Double-precision copies for read access
   mutable bool hostCacheValid = false;

@@ -137,6 +137,72 @@ size_t FluidSolver::addBody(const Body& body) {
   return size_t(owner);
 }
 
+// Deformable body particles: each surface triangle of the rest mesh gets about one particle
+// per spacing^2 in two layers, half and one and a half spacings inside the surface (like the
+// rigid spheres' two shells). Each particle is embedded in the tet that contains it (rest
+// configuration) with barycentric weights; it then follows the deformed mesh. Its weight is
+// the water mass for its share of the layer volume (area per particle * spacing).
+size_t FluidSolver::addDeformable(const DeformableBody& body) {
+  syncFromGpu();
+  const TetMesh& mesh = body.mesh();
+  int owner = int(deformableForces.size());
+  auto locate = [&](const Vec3& point, int& tet, Eigen::Vector4d& weight) {
+    for (size_t t = 0; t < mesh.tets.size(); ++t) {
+      Vec3 local = body.restInverse(t) * (point - mesh.vertices[mesh.tets[t][0]]);
+      weight << 1 - local.sum(), local.x(), local.y(), local.z();
+      if (weight.minCoeff() >= -1e-9) {
+        tet = int(t);
+        return true;
+      }
+    }
+    return false;
+  };
+  size_t before = embedded.size();
+  for (const auto& f : mesh.surface) {
+    const Vec3 &a = mesh.vertices[f[0]], &b = mesh.vertices[f[1]], &c = mesh.vertices[f[2]];
+    Vec3 normal = (b - a).cross(c - a);
+    double area = normal.norm() / 2;
+    normal.normalize();
+    // m x m sub-triangles, one particle at each one's centroid (m^2 ~ area / spacing^2).
+    int m = std::max(1, int(std::lround(std::sqrt(area) / spacing)));
+    std::vector<Vec3> points;
+    for (int i = 0; i < m; ++i)
+      for (int j = 0; j < m - i; ++j) {
+        points.push_back(a + (i + 1.0 / 3) / m * (b - a) + (j + 1.0 / 3) / m * (c - a));
+        if (i + j < m - 1) points.push_back(a + (i + 2.0 / 3) / m * (b - a) + (j + 2.0 / 3) / m * (c - a));
+      }
+    float weight = float(mass * (area / points.size()) / (spacing * spacing));
+    for (double depth : {spacing / 2, 1.5 * spacing})
+      for (const Vec3& point : points) {
+        Embedding e{owner, -1, int(bodyLocal.size()), Eigen::Vector4d::Zero()};
+        if (!locate(point - depth * normal, e.tet, e.weight)) continue;  // thinner than the layer
+        embedded.push_back(e);
+        bodyLocal.push_back({0, 0, 0});  // unused: the host places deformable particles
+        bodyOwner.push_back(kDeformable);
+        bodyWeight.push_back(weight);
+      }
+  }
+  if (embedded.size() == before) throw std::runtime_error("Deformable body is too small for the fluid particles");
+  deformableVertexCount.push_back(body.x.size());
+  deformableForces.push_back(std::vector<Vec3>(body.x.size(), Vec3::Zero()));
+  tableSize = 0;  // grid and GPU buffers must be rebuilt
+  markHostChanged();
+  return size_t(owner);
+}
+
+Vec3 FluidSolver::deformableForce(size_t d) const {
+  Vec3 sum = Vec3::Zero();
+  for (const Vec3& f : deformableForces[d]) sum += f;
+  return sum;
+}
+
+std::vector<Vec3> FluidSolver::deformableParticles() const {
+  std::vector<Vec3> points;
+  if (bodyX.size() != bodyLocal.size()) return points;  // not placed yet (before the first step)
+  for (const Embedding& e : embedded) points.push_back(toVec3(bodyX[e.particle]));
+  return points;
+}
+
 // All constants one step needs, in the float form the kernels use.
 Params FluidSolver::params(double dt, const Vec3& gravity) const {
   Params c{};
@@ -181,8 +247,8 @@ Wall FluidSolver::hostWall() const {
 
 Bodies FluidSolver::hostBodies() const {
   return {int(rigid.size()),      rigid.data(),       int(bodyLocal.size()),  bodyLocal.data(),
-          bodyOwner.data(),       bodyWeight.data(),  bodyX.data(),           bodyBucket.data(),
-          bodySorted.data(),      bodyBucketStart.data(), bodyBucketEnd.data()};
+          bodyOwner.data(),       bodyWeight.data(),  bodyX.data(),           bodyReaction.data(),
+          bodyBucket.data(),      bodySorted.data(),  bodyBucketStart.data(), bodyBucketEnd.data()};
 }
 
 // Bucket table with about twice as many buckets as particles, the per-particle arrays, and
@@ -203,6 +269,7 @@ void FluidSolver::prepareGrid() {
 
   size_t bodyParticleCount = bodyLocal.size();
   bodyX.assign(bodyParticleCount, {0, 0, 0});
+  bodyReaction.assign(3 * bodyParticleCount, 0);
   bodyBucket.assign(bodyParticleCount, kNoBucket);
   bodySorted.assign(bodyParticleCount, 0);
   bodyBucketStart.assign(tableSize, -1);
@@ -230,9 +297,18 @@ void FluidSolver::step(double dt, const Vec3& gravity) {
   step(dt, gravity, none);
 }
 
-void FluidSolver::step(double dt, const Vec3& gravity, std::vector<Body>& bodies) {
+void FluidSolver::step(double dt, const Vec3& gravity, std::vector<Body>& bodies) { step(dt, gravity, bodies, {}); }
+
+void FluidSolver::step(double dt, const Vec3& gravity, std::vector<Body>& bodies,
+                       const std::vector<DeformableBody*>& deformables) {
   if (bodies.size() != rigid.size())
     throw std::runtime_error("FluidSolver::step needs the " + std::to_string(rigid.size()) + " bodies added with addBody");
+  if (deformables.size() != deformableForces.size())
+    throw std::runtime_error("FluidSolver::step needs the " + std::to_string(deformableForces.size()) +
+                             " deformable bodies added with addDeformable");
+  for (size_t d = 0; d < deformables.size(); ++d)
+    if (deformables[d]->x.size() != deformableVertexCount[d])
+      throw std::runtime_error("FluidSolver::step: a deformable body's mesh changed after addDeformable");
   if (size() == 0) return;
   if (tableSize == 0) {
     syncFromGpu();
@@ -245,10 +321,21 @@ void FluidSolver::step(double dt, const Vec3& gravity, std::vector<Body>& bodies
 #endif
   }
   for (size_t b = 0; b < bodies.size(); ++b) rigid[b] = toRigidBody(bodies[b]);  // predicted pose
+  // Deformable particles at the deformed mesh (after the FEM step and its contacts).
+  for (const Embedding& e : embedded) {
+    const DeformableBody& body = *deformables[e.deformable];
+    const auto& tet = body.mesh().tets[e.tet];
+    Vec3 point = Vec3::Zero();
+    for (int i = 0; i < 4; ++i) point += e.weight[i] * body.x[tet[i]];
+    bodyX[e.particle] = toF3(point);
+  }
+  std::fill(bodyReaction.begin(), bodyReaction.end(), 0);
   Params c = params(dt, gravity);
 #ifdef FFT_CUDA
   if (onDevice == Device::Gpu) {
-    gpu->step(c, material.iterations, rigid.data(), int(rigid.size()));
+    bool withDeformables = !embedded.empty();
+    gpu->step(c, material.iterations, rigid.data(), int(rigid.size()), withDeformables ? bodyX.data() : nullptr,
+              withDeformables ? bodyReaction.data() : nullptr);
     gpu->downloadState(state.data());  // only the states: the host must see drained particles
   } else
 #endif
@@ -268,8 +355,29 @@ void FluidSolver::step(double dt, const Vec3& gravity, std::vector<Body>& bodies
     force[b] = toVec3(r.reaction) / (dt * dt);  // kg m per step -> N
     torque[b] = toVec3(r.reaction + 3) / (dt * dt);
   }
+  applyDeformableReactions(dt, deformables);
   parkDrainedParticles();
   markHostChanged();
+}
+
+// The reaction of each deformable particle (kg m per step) goes to its tet's vertices with
+// the embedding weights: force = reaction / dt^2. Like the rigid bodies, the vertices then
+// move by force dt^2 / m and change velocity by force dt / m (times the coupling share).
+void FluidSolver::applyDeformableReactions(double dt, const std::vector<DeformableBody*>& deformables) {
+  for (auto& forces : deformableForces) std::fill(forces.begin(), forces.end(), Vec3::Zero());
+  for (const Embedding& e : embedded) {
+    const auto& tet = deformables[e.deformable]->mesh().tets[e.tet];
+    Vec3 f = toVec3(&bodyReaction[3 * e.particle]) / (dt * dt);
+    for (int i = 0; i < 4; ++i) deformableForces[e.deformable][tet[i]] += e.weight[i] * f;
+  }
+  for (size_t d = 0; d < deformables.size(); ++d) {
+    DeformableBody& body = *deformables[d];
+    for (size_t i = 0; i < body.x.size(); ++i) {
+      Vec3 dv = tuning.bodyCoupling * dt / body.masses()[i] * deformableForces[d][i];
+      body.v[i] += dv;
+      body.x[i] += dt * dv;
+    }
+  }
 }
 
 // Copies the particles from the GPU into the host arrays (does nothing on the CPU).
@@ -396,6 +504,7 @@ std::vector<int> FluidSolver::neighboursOf(size_t i) const {
 std::vector<Vec3> FluidSolver::bodyParticles() const {
   std::vector<Vec3> points;
   for (size_t k = 0; k < bodyLocal.size(); ++k) {
+    if (bodyOwner[k] == kDeformable) continue;
     const RigidBody& body = rigid[bodyOwner[k]];
     points.push_back(toVec3(body.centre + rotate(body.rotation, bodyLocal[k])));
   }

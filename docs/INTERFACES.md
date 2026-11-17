@@ -9,7 +9,9 @@ live (debug), or Blender (`scripts/blender_import.py`) renders the recorded anim
 gravity, ground_z, solver_iterations, enable_fly, enable_biting, fly_force, bite_rate,
 bite_distance. `physical_materials`: name → `{type: RIGID|FLUID|DEFORMABLE, ...}`
 (RIGID: density, friction, restitution; FLUID: density, viscosity, smoothing_radius,
-iterations; DEFORMABLE: density, stiffness, damping). `bodies`: unique id, optional
+iterations; DEFORMABLE: density, youngs_modulus (Pa; the old name `stiffness` is still
+read), poisson_ratio, damping (β, s), mass_damping (α, 1/s), yield_strength (Pa, 0 =
+elastic), hardening (Pa), friction). `bodies`: unique id, optional
 material, kind (rigid/fruit/fly), shape (box/sphere), position, rotation, size (full
 box dimensions), radius, mass, fixed, friction, restitution, velocity, angular_velocity.
 A RIGID material overrides the body's friction/restitution. Missing fields take the C++
@@ -46,7 +48,8 @@ scene** writes the scene file itself.
 Each engine is a class with `step(Scene&, double dt)` in its own header/source pair;
 `Simulation(scene, module)` runs `all` or a single module (`rigid`, `fly`, `fruit`,
 `fluid`, `deformable`). Rigid motion always runs; fly/fruit add their engine on top.
-Unimplemented engines (fluid, deformable) throw, also when a body uses such a material.
+Unimplemented engines (fluid, deformable) throw, also when a body uses such a material;
+the fluid and deformable solvers run in their standalone apps (below).
 Physics must not depend on Polyscope or Blender.
 
 ## Fluid scene (`fft_fluid`)
@@ -139,3 +142,21 @@ water's reaction on each body is summed with atomic adds on 64-bit fixed-point i
 `FluidSolver` keeps host copies; with `Device::Gpu`, `FluidGpu` (CUDA, built only when
 CMake finds `nvcc`) owns the particles and the host reads the particle states after each
 step and the positions only when they are read.
+
+## Deformable bodies (`fft_deform`, `fft_deform_fluid`)
+
+No new file format: the deformable labs set their scene up in C++, `fft_deform_fluid` reads
+the basin and water from a fluid scene (`scenes/deform_basin.json`, fountain off, drain
+plugged). `TetMesh` (rest vertices, positively oriented tets, outward surface triangles;
+`TetMesh::sphere(radius, refinement, shells)`), `DeformableBody(mesh, DeformableMaterial)`
+(positions `x`, velocities `v`, lumped masses, per-tet plastic strain), and
+`DeformableSimulation(body, timestep)` with `groundZ`, `solids` (static boxes), `rigid`
+(a `Scene` whose bodies touch the deformable, stepped by RigidBodySolver), optional
+`guideRigidBodies` and `addWater(fluidScene, device)`. `DeformableSolver::step(body, dt,
+gravity, externalForces, contacts)` is the FEM step alone. Water: `FluidSolver::
+addDeformable(body)` returns its index; `step(dt, gravity, rigidBodies, {&body, ...})` then
+expects the deformables in that order and changes their vertex velocities and positions;
+`deformableForce(i)` / `deformableVertexForces(i)` give the water's force in the last step.
+Body particles of deformables have owner `kDeformable` (-1) in `FluidKernels.hpp`; the host
+places them before each step and reads their reactions back (`FluidGpu::step` uploads the
+positions and downloads the reactions when deformables exist).

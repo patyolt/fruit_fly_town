@@ -1,0 +1,235 @@
+// Fruit Fly Town deformable fluid lab: a corotational FEM fruit dropped into the PBF basin,
+// shown live in Polyscope. Fluid-structure interaction both ways: the water's pressure and
+// collisions push (and squash) the fruit, the fruit displaces the water and splashes.
+//
+//   fft_deform_fluid [scenes/deform_basin.json]
+//
+// The fluid scene file gives the time settings, the water material, the basin and the still
+// water (its fountain and rigid bodies are not used); the fruit is set up in the panel.
+#include "deform_view.hpp"
+#include "fft/io/FluidSceneIO.hpp"
+#include <polyscope/point_cloud.h>
+#include <chrono>
+#include <filesystem>
+#include <iostream>
+#include <memory>
+
+namespace fs = std::filesystem;
+using fft::Vec3;
+
+namespace {
+const fs::path root = FFT_SOURCE_DIR;
+
+struct Fruit {
+  double radius = .15;
+  Vec3 position{0, 0, .9};  // centre at the start
+  double speed = 0;         // m/s downwards at the start
+  int refinement = 1, shells = 3;
+  fft::DeformableMaterial material;
+};
+
+void drawBasin(const std::vector<fft::SolidBox>& solids) {
+  Eigen::MatrixXd v(8 * solids.size(), 3);
+  Eigen::MatrixXi f(12 * solids.size(), 3);
+  const int quads[6][4] = {{0, 2, 3, 1}, {4, 5, 7, 6}, {0, 1, 5, 4}, {2, 6, 7, 3}, {0, 4, 6, 2}, {1, 3, 7, 5}};
+  for (size_t k = 0; k < solids.size(); ++k) {
+    for (int i = 0; i < 8; ++i) {
+      Vec3 c((i & 1) ? solids[k].max.x() : solids[k].min.x(), (i & 2) ? solids[k].max.y() : solids[k].min.y(),
+             (i & 4) ? solids[k].max.z() : solids[k].min.z());
+      v.row(8 * k + i) = c.transpose();
+    }
+    for (int q = 0; q < 6; ++q) {
+      int o = int(8 * k);
+      f.row(12 * k + 2 * q) << o + quads[q][0], o + quads[q][1], o + quads[q][2];
+      f.row(12 * k + 2 * q + 1) << o + quads[q][0], o + quads[q][2], o + quads[q][3];
+    }
+  }
+  auto* mesh = polyscope::registerSurfaceMesh("basin", v, f);
+  mesh->setSurfaceColor({.62f, .6f, .56f});
+  mesh->setTransparency(.35f);
+}
+
+struct DeformFluidLab {
+  fs::path scenePath;
+  fft::FluidScene scene;
+  Fruit fruit;
+  std::unique_ptr<fft::DeformableSimulation> sim;
+  deform::BodyView view;
+  deform::Playback playback;
+  deform::History heightHistory, forceHistory;
+  bool useGpu = fft::FluidSolver::gpuAvailable();
+  bool showBodyParticles = false, showForces = false;
+  double startEnergy = 0, msPerStep = 0, restDiameter = 0;
+  std::string status;
+
+  void reset() {
+    scene = fft::loadFluidScene(scenePath.string());
+    fft::DeformableBody body(fft::TetMesh::sphere(fruit.radius, fruit.refinement, fruit.shells), fruit.material);
+    body.translate(fruit.position);
+    body.setVelocity({0, 0, -fruit.speed});
+    sim = std::make_unique<fft::DeformableSimulation>(body, scene.timestep);
+    sim->gravity = scene.gravity;
+    sim->groundZ = scene.groundZ;
+    sim->addWater(scene, useGpu ? fft::FluidSolver::Device::Gpu : fft::FluidSolver::Device::Cpu);
+    restDiameter = sim->body.extent(2);
+    startEnergy = sim->body.kineticEnergy() + sim->body.elasticEnergy() + sim->body.gravityEnergy(sim->gravity);
+    heightHistory.values.clear();
+    forceHistory.values.clear();
+    playback.reset();
+    playback.fps = scene.fps;
+    polyscope::removeAllStructures();
+    polyscope::options::groundPlaneHeightMode = polyscope::GroundPlaneHeightMode::Manual;
+    polyscope::options::groundPlaneHeight = float(scene.groundZ);
+    drawBasin(scene.solids);
+    view.reset(sim->body);
+    drawWater();
+    status.clear();
+  }
+
+  void drawWater() {
+    const fft::FluidSolver& water = *sim->water;
+    std::vector<Vec3> points;
+    std::vector<double> speed;
+    for (size_t i = 0; i < water.size(); ++i) {
+      if (!water.isActive(i)) continue;
+      points.push_back(water.positions()[i]);
+      speed.push_back(water.velocities()[i].norm());
+    }
+    auto* cloud = polyscope::registerPointCloud("water", deform::toMatrix(points));
+    cloud->setPointRadius(water.particleSpacing() / 2, false);
+    auto* q = cloud->addScalarQuantity("speed (m/s)", speed);
+    q->setColorMap("blues");
+    q->setEnabled(true);
+    auto* body = polyscope::registerPointCloud("fruit particles", deform::toMatrix(water.deformableParticles()));
+    body->setPointRadius(water.particleSpacing() / 4, false);
+    body->setPointColor({.3f, .3f, .3f});
+    body->setEnabled(showBodyParticles);
+    auto* mesh = polyscope::getSurfaceMesh("fruit");
+    auto* forces = mesh->addVertexVectorQuantity("water force (N)", deform::toMatrix(water.deformableVertexForces(0)));
+    forces->setEnabled(showForces);
+  }
+
+  void advanceFrame() {
+    long before = sim->stepCount();
+    auto start = std::chrono::steady_clock::now();
+    sim->advanceTo(playback.nextTime());
+    long taken = sim->stepCount() - before;
+    double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    if (taken > 0) msPerStep = ms / taken;
+    heightHistory.add(sim->body.centreOfMass().z());
+    forceHistory.add(sim->water->deformableForce(0).z());
+    view.draw(sim->body);
+    drawWater();
+  }
+
+  // Free surface away from the fruit: highest water particle plus half a spacing.
+  double surfaceHeight() const {
+    const fft::FluidSolver& w = *sim->water;
+    Vec3 c = sim->body.centreOfMass();
+    double top = -1e9;
+    for (size_t i = 0; i < w.size(); ++i)
+      if (w.isActive(i) && (w.positions()[i] - c).head<2>().norm() > fruit.radius * 2) top = std::max(top, w.positions()[i].z());
+    return top + w.particleSpacing() / 2;
+  }
+
+  void statistics() {
+    const auto& b = sim->body;
+    const auto& w = *sim->water;
+    double g = -sim->gravity.z(), surface = surfaceHeight();
+    double submerged = 0;  // share of the volume below the surface, by tet centroids
+    for (size_t t = 0; t < b.mesh().tets.size(); ++t) {
+      Vec3 c = Vec3::Zero();
+      for (int i = 0; i < 4; ++i) c += b.x[b.mesh().tets[t][i]] / 4;
+      if (c.z() < surface) submerged += b.restVolume(t);
+    }
+    submerged /= b.mesh().volume();
+    double fastest = 0;
+    for (size_t i = 0; i < w.size(); ++i)
+      if (w.isActive(i)) fastest = std::max(fastest, w.velocities()[i].norm());
+    ImGui::Text("Time %.2f s   step %ld   %.2f ms per step on the %s", sim->time(), sim->stepCount(), msPerStep,
+                useGpu ? "GPU (water)" : "CPU");
+    ImGui::Text("Water: %zu particles, surface z %.3f m, fastest %.2f m/s", w.size(), surface, fastest);
+    ImGui::Text("Fruit: centre z %.3f m, speed %.2f m/s, %.0f%% under water", b.centreOfMass().z(),
+                b.momentum().norm() / b.totalMass(), 100 * submerged);
+    ImGui::Text("Water force up %.1f N; weight %.1f N; rho g V (fully under) %.1f N", w.deformableForce(0).z(),
+                b.totalMass() * g, scene.material.rest_density * g * b.mesh().volume());
+    ImGui::Text("Archimedes: floats %.0f%% under water (density %.0f / %.0f)",
+                100 * std::min(1.0, b.material().density / scene.material.rest_density), b.material().density,
+                scene.material.rest_density);
+    ImGui::Text("Height %.1f%% of the rest diameter, volume %+.2f%%, largest von Mises %.3g Pa",
+                100 * b.extent(2) / restDiameter, 100 * (b.volume() / b.mesh().volume() - 1), view.maxStress);
+    ImGui::Text("Plastic strain %.3f", b.maxPlasticStrain());
+    deform::energyStats(b, sim->gravity, startEnergy);
+    heightHistory.plot("fruit centre z (m)", "height");
+    forceHistory.plot("water force up (N)", "force");
+  }
+
+  void ui() {
+    ImGui::PushItemWidth(170);
+    ImGui::TextWrapped("Fluid scene: %s", scenePath.c_str());
+    try {
+      ImGui::SeparatorText("Playback");
+      if (ImGui::Button(playback.playing ? "Pause" : "Play")) playback.playing = !playback.playing;
+      ImGui::SameLine();
+      if (ImGui::Button("Step")) advanceFrame();
+      ImGui::SameLine();
+      if (ImGui::Button("Reset (drop the fruit)")) reset();
+      if (playback.tick()) advanceFrame();
+      if (playback.playing && playback.behind)
+        ImGui::TextColored({1, .6f, .2f, 1}, "Slower than real time: playing in slow motion");
+      ImGui::BeginDisabled(!fft::FluidSolver::gpuAvailable());
+      if (ImGui::Checkbox("Water on the GPU (restarts)", &useGpu)) reset();
+      ImGui::EndDisabled();
+
+      ImGui::SeparatorText("Material (live)");
+      if (deform::materialEditor(fruit.material)) sim->body.setMaterial(fruit.material);
+      ImGui::TextDisabled("Density below the water's floats, above it sinks.");
+
+      if (ImGui::CollapsingHeader("Fruit start and mesh (restart)")) {
+        bool changed = deform::drag("radius (m)", fruit.radius, .005f, .06, .4, "%.3f");
+        changed |= ImGui::DragScalarN("start centre (m)", ImGuiDataType_Double, fruit.position.data(), 3, .01f);
+        changed |= deform::drag("start speed down (m/s)", fruit.speed, .05f, 0, 20, "%.2f");
+        changed |= ImGui::SliderInt("icosphere refinement", &fruit.refinement, 0, 3);
+        changed |= ImGui::SliderInt("tet layers", &fruit.shells, 1, 6);
+        if (changed) reset();
+      }
+      ImGui::SeparatorText("Coupling");
+      ImGui::SliderScalar("water -> fruit share", ImGuiDataType_Double, &sim->water->tuning.bodyCoupling, &kZero, &kOne, "%.2f");
+      ImGui::SeparatorText("View");
+      view.ui(sim->body);
+      if (ImGui::Checkbox("Show the fruit's water particles", &showBodyParticles))
+        polyscope::getPointCloud("fruit particles")->setEnabled(showBodyParticles);
+      if (ImGui::Checkbox("Show the water force on the vertices", &showForces)) drawWater();
+      ImGui::SeparatorText("Statistics");
+      statistics();
+    } catch (const std::exception& e) {
+      status = e.what();
+      playback.playing = false;
+    }
+    if (!status.empty()) ImGui::TextWrapped("%s", status.c_str());
+    ImGui::PopItemWidth();
+  }
+
+  static constexpr double kZero = 0, kOne = 1;
+};
+}  // namespace
+
+int main(int argc, char** argv) {
+  if (argc > 2) {
+    std::cerr << "Usage: fft_deform_fluid [fluid_scene.json]\n";
+    return 2;
+  }
+  try {
+    deform::initPolyscope("Fruit Fly Town: deformable fluid lab");
+    DeformFluidLab app;
+    app.scenePath = fs::absolute(argc == 2 ? fs::path(argv[1]) : root / "scenes" / "deform_basin.json");
+    app.fruit.material.density = 700;
+    app.fruit.material.youngs_modulus = 1e5;
+    app.reset();
+    polyscope::state::userCallback = [&] { app.ui(); };
+    polyscope::show();
+  } catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 1;
+  }
+}

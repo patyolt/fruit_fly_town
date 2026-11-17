@@ -22,7 +22,11 @@ class FluidGpu {
 
   // One PBF step on the GPU. The rigid bodies (count <= kMaxBodies) are uploaded before and
   // downloaded after the step: their moves, turns and reaction sums come back in `rigid`.
-  void step(const pbf::Params& c, int iterations, pbf::RigidBody* rigid, int rigidCount);
+  // With deformable bodies, bodyX (all body particles; the deformable ones placed by the host)
+  // is uploaded first and the per-particle reactions come back in `reaction` (both nullptr
+  // without deformables).
+  void step(const pbf::Params& c, int iterations, pbf::RigidBody* rigid, int rigidCount,
+            const pbf::F3* bodyX = nullptr, long long* reaction = nullptr);
 
   // Copies back to the host arrays of `host` (same sizes as uploaded).
   void downloadState(uint8_t* state) const;

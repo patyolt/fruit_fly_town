@@ -423,9 +423,12 @@ struct App {
       ImGui::TextDisabled("FluidSolver not implemented yet");
     } else if (auto* d = std::get_if<fft::DeformableMaterial>(&m)) {
       changed |= dragD("Density", d->density, 1, 1e-6, 1e5);
-      changed |= dragD("Stiffness", d->stiffness, 10, 1e-6, 1e9);
-      changed |= dragD("Damping", d->damping, .01f, 0, 100);
-      ImGui::TextDisabled("DeformableSolver not implemented yet");
+      changed |= dragD("Young's modulus (Pa)", d->youngs_modulus, 1000, 1, 1e10);
+      changed |= dragD("Poisson ratio", d->poisson_ratio, .005f, 0, .49);
+      changed |= dragD("Damping (s)", d->damping, .001f, 0, 10);
+      changed |= dragD("Yield strength (Pa)", d->yield_strength, 100, 0, 1e9);
+      changed |= dragD("Hardening (Pa)", d->hardening, 100, 0, 1e9);
+      ImGui::TextDisabled("Not in this scene yet: try fft_deform / fft_deform_fluid");
     }
   }
 

@@ -22,6 +22,8 @@ cd ~/eth/fruit-fly-town
 | Run the water fountain (PBF fluid) | `build/dev/fft_fluid` → **Play** |
 | Simulate a fluid scene as a run and render it in Blender | `build/dev/fft_fluid_render` → **Simulate** → **Open run in Blender** |
 | Simulate a fluid run without any window | `build/dev/fft_fluid_render scenes/fountain_ball_h10.json --seconds 10` |
+| Drop a deformable (FEM) ball, load it with a weight, make it plastic | `build/dev/fft_deform` → **Play** |
+| Drop a deformable ball into the water basin | `build/dev/fft_deform_fluid` → **Play** |
 | Test one physics engine on its own | pick a **Module** in `fft_app`, or pass it to `fft_sim` |
 | Debug the code step by step | VS Code: **Run and Debug** → pick a configuration → F5 |
 
@@ -109,7 +111,7 @@ Works in both modes and in `fft_sim`:
 | `fly` | rigid + fly steering |
 | `fruit` | rigid + fruit biting |
 | `fluid` | stops: the fluid is not coupled to this scene yet; run it (with rigid spheres) in `fft_fluid` |
-| `deformable` | stops with "not implemented yet" |
+| `deformable` | stops: deformables are not part of this scene yet; run them in `fft_deform` / `fft_deform_fluid` |
 
 ### Saving runs
 
@@ -302,7 +304,102 @@ every resolution; the current toward the drain carries it there at the finest on
 it rides on the grate. Reconstructing the surfaces takes longer than simulating at the
 finest resolution, and the runs are large (particles + meshes for 301 frames).
 
-## 5. Saved runs
+## 5. The deformable labs: `fft_deform` and `fft_deform_fluid`
+
+Two standalone apps for the deformable-fruit solver (corotational linear tetrahedral FEM,
+implicit, with optional plasticity), kept apart from `fft_app` while it is developed. The
+scenes are set up in C++; every parameter is in the panel.
+
+```bash
+build/dev/fft_deform                                  # ball + ground plane (+ a heavy weight)
+build/dev/fft_deform_fluid                            # ball dropped into the water basin
+build/dev/fft_deform_fluid path/to/fluid_scene.json   # other basin / water (fft_fluid format)
+```
+
+**`fft_deform`**: a ball (radius 0.15 m, 127 vertices, 560 tets) dropped from 0.5 m onto
+the ground.
+
+- **Play / Step / Reset (drop the ball)**, real-time pacing as in the other apps.
+- **Material (live)**: Young's modulus E, Poisson ratio ν, density, stiffness damping β,
+  mass damping α, yield strength (0 = purely elastic), hardening H, friction μ. Changes
+  apply immediately, also in the middle of a run; **Forget plastic deformation** resets the
+  plastic state (the current shape stays).
+- **Ball and mesh (restart)**: radius, drop height, icosphere refinement and tet layers
+  (refinement 2 / 4 layers: 649 vertices, 3200 tets), steps per second (120–960).
+- **Heavy weight**: mass, size; **Drop weight on the ball** drops a rigid box onto it
+  (default 40 kg, 3× the ball), **Lift weight off** removes it. With **weight on a vertical
+  guide** (default) it moves like a press platen: only up and down, no tilting. Untick it
+  to see why: a board on a free ball rolls off like a balance board.
+- **View**: colour by von Mises stress or plastic strain; **Show tets** (add a slice plane
+  in Polyscope's *View* menu to look inside).
+- **Statistics**: height and width relative to the rest diameter (and the largest
+  compression so far), volume change, largest stress and plastic strain, contact forces of
+  the ground and the weight, kinetic / elastic / gravity energy and how much has been
+  dissipated, with plots of the height and total energy.
+
+Things to try: the default ball compresses by ~19% of its diameter on impact, bounces and
+settles back to its resting shape. Drop the weight: the ball stays ~10% flatter while
+loaded and springs back when it is lifted. Set the yield strength to 3e4 Pa and the
+hardening to 3e4 Pa, reset, drop the weight: the ball flattens more, and after lifting it
+stays ~10% flatter (permanent deformation).
+
+**`fft_deform_fluid`**: the fountain basin of `fft_fluid` full of still water
+(`scenes/deform_basin.json`, drain plugged, fountain off, 6144 particles) and a fruit
+(default 700 kg/m³, E = 1e5 Pa) dropped from 0.9 m. Same material panel as above, plus the
+fruit's start position, speed and mesh, **Water on the GPU**, the **water → fruit share**
+of the coupling, **Show the fruit's water particles** and **Show the water force on the
+vertices** (arrows). Statistics: water surface, fastest water particle (splash), how much
+of the fruit is under water against Archimedes, the water's force against the weight and
+ρgV, deformation and energies. Lighter than water floats, heavier sinks to the floor.
+
+### How the deformable solver works
+
+`DeformableBody` (mesh, positions, velocities, lumped masses, plastic state),
+`DeformableSolver` (the FEM step), `DeformableContact` (ground, static boxes and rigid
+bodies) and `DeformableSimulation` (the step order used by both apps and the tests). Every
+step (exactly `timestep` long):
+
+1. For each tet: deformation gradient F = D_s D_m⁻¹, its rotation R (polar decomposition,
+   via SVD), corotated small strain ε = B (Rᵀx − X). Elasticity is linear in the rotated
+   frame, so a turning fruit has no artificial stress.
+2. Plasticity (yield strength > 0): von Mises yield σ_vm > σ_y + H·α → radial return moves
+   the excess into the plastic strain ε_p (α grows: linear isotropic hardening). The stress
+   uses ε − ε_p, so unloading leaves a permanent deformation.
+3. Element stiffness K_e = V Bᵀ E B (E from Young's modulus and Poisson ratio), rotated
+   R K_e Rᵀ, assembled into a sparse global K; elastic forces f = −R K_e (Rᵀx − X) + R V Bᵀ E ε_p.
+4. Backward Euler on M ü + C u̇ + K u = f_ext with Rayleigh damping C = αM + βK:
+   (M + dt C + dt² K) v′ = M v + dt (f + f_ext + M g), x′ = x + dt v′.
+5. Contacts are constraints of that solve: a vertex that would end up inside the ground, a
+   static box or a rigid body gets its normal velocity fixed so it lands on the surface
+   (filtered conjugate gradient, Baraff & Witkin 1998). New contacts stick (static
+   friction); beyond μ times the normal impulse they slide; pulling contacts are released;
+   repeated until the set of contacts settles. A rigid body gets the opposite impulse.
+   (Projecting vertices out after an unconstrained implicit solve does not work: the
+   solve then lets the whole ball follow its contact vertices into the ground, and it
+   rests squashed.)
+6. With water: the coupled PBF step (below).
+
+**Water coupling.** Two layers of body particles, half and one and a half spacings inside
+the fruit's surface, are embedded in its tets (barycentric weights) and follow the
+deformed mesh. They count in the water density like the rigid spheres' particles, and
+water keeps one spacing away from them. The reaction of every correction they cause is
+summed per particle (fixed-point atomics, CPU and GPU), spread over the tet's four
+vertices with the same weights, and changes the vertices' velocities and positions after
+the step, so momentum goes both ways and the pressure acts locally (it can squash the
+fruit). Measured (`tests/test_deformable_fluid.cpp`): buoyancy on a held fruit within ~1% of
+ρgV (CPU and GPU), a 500 kg/m³ fruit floats ~43% submerged (Archimedes 50%) after a splash
+of ~2 m/s, a 1500 kg/m³ fruit sinks and rests, its volume ~4% smaller under the water
+pressure (−p/K ≈ 3%). Limits: the last water under a sunk fruit is not squeezed out below
+half a particle spacing (2–3 cm at h = 0.1 m), so it rests on a thin water film; the
+water's reaction reaches the vertices once per step (not every PBF iteration as for the
+rigid spheres).
+
+**Numbers.** Backward Euler damps fast vibrations: with 240 steps/s the default ball
+bounces back to ~1/10 of its drop height; more steps per second keep more of the bounce.
+With 127 vertices the resting ball sags ~7% of its diameter (a point-like contact on a
+coarse mesh); finer meshes sag less. One step of the default ball takes about 3 ms on the CPU.
+
+## 6. Saved runs
 
 Each saved run gets its own folder, named by date and time (`<run>` below, e.g.
 `2026-11-09_20-53-26`); earlier runs are never overwritten:
@@ -338,7 +435,7 @@ WAYLAND_DISPLAY= ~/.local/bin/blender --factory-startup --gpu-backend opengl \
   --render runs/<run>/render
 ```
 
-## 6. VS Code (connected to WSL)
+## 7. VS Code (connected to WSL)
 
 - **Ctrl+Shift+B**: build and test (task *FFT: Build and test*). Task *FFT: Run regression
   tests* runs only the tests.
@@ -346,7 +443,7 @@ WAYLAND_DISPLAY= ~/.local/bin/blender --factory-startup --gpu-backend opengl \
 - **Run and Debug** → **Fruit Fly Town: Headless simulation**: `fft_sim` on
   `contact_lab.json` in the debugger (saves a run).
 
-## 7. Docker (same toolchain, no GUI)
+## 8. Docker (same toolchain, no GUI)
 
 ```bash
 docker compose run --rm dev                  # headless build + tests in a container (CPU)
@@ -395,11 +492,13 @@ angles in degrees.
 
 Working: gravity, rotation integration, ground contacts, sphere/sphere normal impulses,
 bounded-thrust fruit-seeking flies, proximity-triggered fruit shrinking, materials,
-scene/animation JSON, and a standalone PBF fountain (`fft_fluid`) with two-way coupled
-rigid spheres. Not implemented: box-box/sphere-box contact, manifolds, stacking, friction
+scene/animation JSON, a standalone PBF fountain (`fft_fluid`) with two-way coupled
+rigid spheres, and standalone deformable fruit (`fft_deform`, `fft_deform_fluid`:
+corotational FEM, elastoplastic, contacts with ground, boxes and rigid bodies, two-way
+coupled with the water). Not implemented: box-box/sphere-box contact, manifolds, stacking, friction
 impulses, fluid coupling with boxes and with the `fft_app` scene, Blender output for the
 fluid, vorticity confinement and surface tension,
-deformables. Unfinished engines fail with an explicit error instead of faking results.
+deformables in the `fft_app` scene. Unfinished engines fail with an explicit error instead of faking results.
 See `docs/STATUS.md` and `docs/PROJECT_PLAN.md`.
 
 ## Repository map
@@ -408,7 +507,9 @@ One class per `.hpp/.cpp` pair so people can work in parallel:
 `src/solvers/` RigidBody/Fluid/Deformable solvers; `src/materials/` Rigid/Fluid/Deformable
 materials; `src/agents/` fly control; `src/interactions/` bites; `src/model/` scene and
 simulation loop; `src/io/` JSON; `apps/` executables (`fruit_fly_town.cpp` = editor,
-`simulate.cpp` = terminal `fft_sim`, `fluid_lab.cpp` = `fft_fluid`);
+`simulate.cpp` = terminal `fft_sim`, `fluid_lab.cpp` = `fft_fluid`, `deform_lab.cpp` =
+`fft_deform`, `deform_fluid_lab.cpp` = `fft_deform_fluid`, `deform_view.hpp` their shared
+panel and drawing);
 `scripts/blender_import.py` Blender renderer; `scripts/assets/` models such as the basin;
 `src/solvers/FluidGpu.cu` + `include/fft/solvers/FluidKernels.hpp` the GPU/CPU fluid phases;
 `tests/` one regression suite per module; `docs/` interfaces, plan and `run-graph.html`.
