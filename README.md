@@ -625,3 +625,16 @@ panel and drawing);
 `src/solvers/FluidGpu.cu` + `include/fft/solvers/FluidKernels.hpp` the GPU/CPU fluid phases;
 `src/solvers/TledGpu.cu` + `include/fft/solvers/TledKernels.hpp` the GPU/CPU TLED loops;
 `tests/` one regression suite per module; `docs/` interfaces, plan and `run-graph.html`.
+
+## References
+
+- M. Macklin, M. Müller. *Position Based Fluids*. ACM Transactions on Graphics 32(4)
+  (SIGGRAPH 2013). [Preprint](https://mmacklin.com/pbf_sig_preprint.pdf). The water solver of
+  `fft_fluid` and `fft_deform_fluid`.
+- M. Macklin, M. Müller, N. Chentanez, T.-Y. Kim. *Unified Particle Physics for Real-Time
+  Applications*. ACM Transactions on Graphics 33(4) (SIGGRAPH 2014).
+  [doi:10.1145/2601097.2601152](https://dl.acm.org/doi/10.1145/2601097.2601152). Particle-based
+  coupling of fluids with rigid and deformable bodies.
+- Z. Zeng, H. Courtecuisse. *Efficient parallelization strategy for real-time FE simulations*.
+  arXiv:2306.05893, 2023. [arXiv](https://arxiv.org/abs/2306.05893). Parallel (GPU) real-time
+  finite element simulation.
