@@ -35,7 +35,8 @@ inline bool drag(const char* label, double& v, float speed, double lo, double hi
 inline bool materialEditor(fft::DeformableMaterial& m, bool tled = false) {
   bool changed = false;
   changed |= drag("Young's modulus E (Pa)", m.youngs_modulus, 1000, 1e3, 1e8, "%.3g");
-  changed |= drag("Poisson ratio nu", m.poisson_ratio, .002f, 0, .49, "%.3f");
+  // nu = 0.5 (incompressible) makes the bulk modulus infinite; 0.499 is as close as the solvers go.
+  changed |= drag("Poisson ratio nu", m.poisson_ratio, .001f, 0, .499, "%.3f");
   changed |= drag("density (kg/m^3)", m.density, 5, 50, 5000, "%.0f");
   ImGui::BeginDisabled(tled);
   changed |= drag("damping beta (s)", m.damping, .0005f, 0, .2, "%.4f");

@@ -154,6 +154,11 @@ build/dev/fft_fluid path/to/fluid.json    # another fluid scene
   re-reads the scene and basin files.
 - **Run on the GPU** (on by default when CUDA and an NVIDIA GPU are available) switches
   between the CUDA and the CPU (OpenMP) solver; the scene restarts.
+- **particle size h** (0.04–0.15 m, starts at the scene's smoothing radius) restarts the
+  scene with the same water, basin and fountain at that particle size: the spacing is h/2,
+  so the particle count grows as 1/h³ (about 1.8 k at 0.15 m, 19 k at 0.07 m, 96 k at
+  0.04 m), and epsilon is scaled by (h_scene/h)² as in the `fountain_ball_h*` scenes.
+  The scene file is not changed.
 - **Fountain on** toggles the jet.
 - **Colour by speed / density error**, **Show wall particles** (the basin's boundary
   particles), **Show body particles** (the spheres' boundary particles).
@@ -328,7 +333,9 @@ the ground.
   nodal-averaged pressure tet), the integrator (central difference or explicit Newmark),
   the GPU, and the timestep safety factor; it shows the critical timestep and the number of
   explicit substeps per step. Switching keeps the current state.
-- **Material (live)**: Young's modulus E, Poisson ratio ν, density, stiffness damping β,
+- **Material (live)**: Young's modulus E, Poisson ratio ν (up to 0.499: ν = 0.5 would make
+  the bulk modulus infinite; near it the solvers get slower, TLED needs ~10× the substeps),
+  density, stiffness damping β,
   mass damping α, yield strength (0 = purely elastic), hardening H, friction μ. Changes
   apply immediately, also in the middle of a run; **Forget plastic deformation** resets the
   plastic state (the current shape stays).

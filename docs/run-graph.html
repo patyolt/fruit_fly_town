@@ -895,10 +895,10 @@ td.what { min-width: 260px; }
     <div class="group">
       <h3>Fluid lab (fft_fluid) and PBF</h3>
       <div class="tablewrap"><table>
-        <tr><td>fft_fluid main()</td><td class="where">apps/fluid_lab.cpp:252</td><td class="what">Picks the scene (argument or <code>scenes/fountain.json</code>), starts Polyscope and hands <code>FluidApp::ui()</code> to its frame loop.</td></tr>
+        <tr><td>fft_fluid main()</td><td class="where">apps/fluid_lab.cpp:264</td><td class="what">Picks the scene (argument or <code>scenes/fountain.json</code>), starts Polyscope and hands <code>FluidApp::ui()</code> to its frame loop.</td></tr>
         <tr><td>loadFluidScene()</td><td class="where">src/io/FluidSceneIO.cpp:20</td><td class="what">Reads the fluid scene, the basin model with its solids, drain and drain plug, and the rigid spheres (free or kinematic).</td></tr>
-        <tr><td>FluidApp::reset()</td><td class="where">apps/fluid_lab.cpp:90</td><td class="what">Loads the scene and builds a <code>FluidSimulation</code> on the GPU or CPU (basin, drain, water around the bodies, bodies, fountain), then draws everything.</td></tr>
-        <tr><td>advanceFrame(), playRealTime()</td><td class="where">apps/fluid_lab.cpp:140, :153</td><td class="what">Whole physics steps up to the step nearest to the frame time, at real-time pace (slow motion when behind).</td></tr>
+        <tr><td>FluidApp::reset()</td><td class="where">apps/fluid_lab.cpp:92</td><td class="what">Loads the scene and applies the particle-size slider (h, epsilon scaled by 1/h²) and builds a <code>FluidSimulation</code> on the GPU or CPU (basin, drain, water around the bodies, bodies, fountain), then draws everything.</td></tr>
+        <tr><td>advanceFrame(), playRealTime()</td><td class="where">apps/fluid_lab.cpp:149, :162</td><td class="what">Whole physics steps up to the step nearest to the frame time, at real-time pace (slow motion when behind).</td></tr>
         <tr><td>FountainEmitter::update()</td><td class="where">src/model/FountainEmitter.cpp:17</td><td class="what">The pump: every spacing/speed seconds, if enough water is in the drain, <code>respawn()</code>s a disc of it at the nozzle.</td></tr>
         <tr><td>FluidSolver()</td><td class="where">src/solvers/FluidSolver.cpp:66</td><td class="what">Device choice, kernel radius h, spacing h/2 and the particle mass that gives rest density inside a full lattice.</td></tr>
         <tr><td>addSolid(), setDrain(), rebuildBoundary()</td><td class="where">src/solvers/FluidSolver.cpp:99, :106, :412</td><td class="what">Stores the solid boxes and the drain region; wall particles are the lattice points inside the solids within two spacings of open space.</td></tr>

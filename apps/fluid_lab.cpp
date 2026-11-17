@@ -26,6 +26,7 @@ using fft::Vec3;
 namespace {
 const fs::path root = FFT_SOURCE_DIR;
 const double kZero = 0, kOne = 1;  // slider limits
+const double kSmallestH = .04, kLargestH = .15;  // particle size slider, m
 
 // ---------- drawing
 
@@ -85,10 +86,18 @@ struct FluidApp {
   bool showWalls = false;
   bool showBodyParticles = false;
   bool useGpu = fft::FluidSolver::gpuAvailable();  // CUDA build with an NVIDIA GPU
+  double particleSize = 0;  // smoothing radius h in m chosen with the slider; 0 = the scene's
   std::string status;
 
   void reset() {
     scene = fft::loadFluidScene(scenePath.string());
+    // Particle size: the water block, basin and fountain stay the same, so the particle
+    // count grows as 1/h^3 (spacing h/2). epsilon scales as 1/h^2 like the scaling scenes
+    // (the lambda denominator shrinks as h^2).
+    double sceneH = scene.material.smoothing_radius;
+    if (particleSize <= 0) particleSize = sceneH;
+    scene.material.smoothing_radius = particleSize;
+    scene.tuning.relaxation *= (sceneH / particleSize) * (sceneH / particleSize);
     auto device = useGpu ? fft::FluidSolver::Device::Gpu : fft::FluidSolver::Device::Cpu;
     sim = std::make_unique<fft::FluidSimulation>(scene, device);
     solver = sim->solver.get();
@@ -219,6 +228,9 @@ struct FluidApp {
       if (ImGui::Checkbox("Run on the GPU (restarts the scene)", &useGpu)) reset();
       ImGui::EndDisabled();
       if (!fft::FluidSolver::gpuAvailable()) ImGui::TextDisabled("No GPU: built without CUDA or no NVIDIA GPU found");
+      ImGui::SliderScalar("particle size h (m)", ImGuiDataType_Double, &particleSize, &kSmallestH, &kLargestH, "%.3f");
+      if (ImGui::IsItemDeactivatedAfterEdit()) reset();
+      ImGui::TextDisabled("Restarts the scene with the same water: smaller h, more particles (x8 per half)");
 
       ImGui::SeparatorText("View");
       if (ImGui::RadioButton("Colour by speed", colorBy == 0)) colorBy = 0, drawWater();
