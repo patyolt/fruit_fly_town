@@ -150,10 +150,23 @@ the basin and water from a fluid scene (`scenes/deform_basin.json`, fountain off
 plugged). `TetMesh` (rest vertices, positively oriented tets, outward surface triangles;
 `TetMesh::sphere(radius, refinement, shells)`), `DeformableBody(mesh, DeformableMaterial)`
 (positions `x`, velocities `v`, lumped masses, per-tet plastic strain), and
-`DeformableSimulation(body, timestep)` with `groundZ`, `solids` (static boxes), `rigid`
-(a `Scene` whose bodies touch the deformable, stepped by RigidBodySolver), optional
-`guideRigidBodies` and `addWater(fluidScene, device)`. `DeformableSolver::step(body, dt,
-gravity, externalForces, contacts)` is the FEM step alone. Water: `FluidSolver::
+`DeformableSimulation(body, timestep)` with `groundZ`, `solids` (static boxes), `plates`
+(`ContactPlate`: corners a, b, c, contact side along (b−a)×(c−a), prescribed `velocity`),
+`rigid` (a `Scene` whose bodies touch the deformable, stepped by RigidBodySolver), optional
+`guideRigidBodies` and `addWater(fluidScene, device)`. `useTled(TledSolver::Options)` /
+`useCorotational()` choose the FEM solver between steps; with TLED a step is
+`substeps` explicit substeps (rigid bodies and plates move with them, the water steps once).
+`elasticEnergy()` and `vonMises()` follow the active solver's material model.
+`DeformableSolver::step(body, dt, gravity, externalForces, contacts)` and
+`TledSolver::step/substep(body, dt, gravity, externalForces, contacts)` are the FEM steps
+alone. `TledSolver::Options`: `material` (`HyperelasticMaterial`: model, polynomial C01,
+C20, C11, C02, D2, Arruda–Boyce locking stretch, fibre stiffness and direction, isochoric
+and volumetric Prony terms {alpha, tau}, at most 2 each; μ and κ come from the body's
+E and ν), `element`, `integrator`, `device`, `timestepSafety`. With TLED, `body.v` holds the
+central difference's half-step velocity (x_n+1 − x_n)/dt or explicit Newmark's U̇_n; outside
+changes to `x` and `v` (the water coupling) carry over. TLED throws for plastic materials
+(yield strength > 0). `DeformableContact::massAlongNormal` gives the obstacle's effective
+mass for the Heinstein response (infinite for static obstacles and plates). Water: `FluidSolver::
 addDeformable(body)` returns its index; `step(dt, gravity, rigidBodies, {&body, ...})` then
 expects the deformables in that order and changes their vertex velocities and positions;
 `deformableForce(i)` / `deformableVertexForces(i)` give the water's force in the last step.

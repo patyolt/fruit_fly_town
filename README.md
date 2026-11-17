@@ -306,8 +306,10 @@ finest resolution, and the runs are large (particles + meshes for 301 frames).
 
 ## 5. The deformable labs: `fft_deform` and `fft_deform_fluid`
 
-Two standalone apps for the deformable-fruit solver (corotational linear tetrahedral FEM,
-implicit, with optional plasticity), kept apart from `fft_app` while it is developed. The
+Two standalone apps for the deformable-fruit solvers, kept apart from `fft_app` while they
+are developed: a corotational linear tetrahedral FEM (implicit, with optional plasticity)
+and TLED, the nonlinear explicit FEM of NiftySim (hyperelastic and visco-hyperelastic
+materials, CPU or CUDA; see [TLED](#tled-niftysim-total-lagrangian-explicit-dynamics)). The
 scenes are set up in C++; every parameter is in the panel.
 
 ```bash
@@ -320,6 +322,12 @@ build/dev/fft_deform_fluid path/to/fluid_scene.json   # other basin / water (fft
 the ground.
 
 - **Play / Step / Reset (drop the ball)**, real-time pacing as in the other apps.
+- **Solver (live)**: *Corotational implicit* or *TLED explicit (NiftySim)*; for TLED the
+  constitutive model (neo-Hookean, polynomial, Arruda–Boyce, transversely isotropic) and its
+  parameters, a visco-hyperelastic Prony term (α, τ), the element (linear tet or
+  nodal-averaged pressure tet), the integrator (central difference or explicit Newmark),
+  the GPU, and the timestep safety factor; it shows the critical timestep and the number of
+  explicit substeps per step. Switching keeps the current state.
 - **Material (live)**: Young's modulus E, Poisson ratio ν, density, stiffness damping β,
   mass damping α, yield strength (0 = purely elastic), hardening H, friction μ. Changes
   apply immediately, also in the middle of a run; **Forget plastic deformation** resets the
@@ -330,6 +338,9 @@ the ground.
   (default 40 kg, 3× the ball), **Lift weight off** removes it. With **weight on a vertical
   guide** (default) it moves like a press platen: only up and down, no tilting. Untick it
   to see why: a board on a free ball rolls off like a balance board.
+- **Contact plate**: **Lower plate onto the ball** moves a rigid plate (NiftySim's analytic
+  contact plate) down at 0.1 m/s until it squeezes the ball to 60% of its diameter; **Lift
+  plate** raises it again.
 - **View**: colour by von Mises stress or plastic strain; **Show tets** (add a slice plane
   in Polyscope's *View* menu to look inside).
 - **Statistics**: height and width relative to the rest diameter (and the largest
@@ -341,7 +352,9 @@ Things to try: the default ball compresses by ~19% of its diameter on impact, bo
 settles back to its resting shape. Drop the weight: the ball stays ~10% flatter while
 loaded and springs back when it is lifted. Set the yield strength to 3e4 Pa and the
 hardening to 3e4 Pa, reset, drop the weight: the ball flattens more, and after lifting it
-stays ~10% flatter (permanent deformation).
+stays ~10% flatter (permanent deformation). Switch to TLED and reset: the ball bounces much
+higher (no numerical damping) and rocks on the ground afterwards; set ν to 0.49 and compare
+the linear tet with the averaged-pressure tet under the weight (the linear tet locks).
 
 **`fft_deform_fluid`**: the fountain basin of `fft_fluid` full of still water
 (`scenes/deform_basin.json`, drain plugged, fountain off, 6144 particles) and a fruit
@@ -350,7 +363,8 @@ fruit's start position, speed and mesh, **Water on the GPU**, the **water → fr
 of the coupling, **Show the fruit's water particles** and **Show the water force on the
 vertices** (arrows). Statistics: water surface, fastest water particle (splash), how much
 of the fruit is under water against Archimedes, the water's force against the weight and
-ρgV, deformation and energies. Lighter than water floats, heavier sinks to the floor.
+ρgV, deformation and energies. Lighter than water floats, heavier sinks to the floor. The
+solver panel is the same as in `fft_deform`; the water coupling works with both solvers.
 
 ### How the deformable solver works
 
@@ -398,6 +412,96 @@ rigid spheres).
 bounces back to ~1/10 of its drop height; more steps per second keep more of the bounce.
 With 127 vertices the resting ball sags ~7% of its diameter (a point-like contact on a
 coarse mesh); finer meshes sag less. One step of the default ball takes about 3 ms on the CPU.
+
+### TLED (NiftySim): total Lagrangian explicit dynamics
+
+`TledSolver` implements the solver of *NiftySim: a GPU-based nonlinear finite element
+package for simulation of soft tissue biomechanics* (Johnsen, Taylor et al., Int J CARS
+10:1077–1095, 2015) for the same `DeformableBody`. It is geometrically exact (large
+rotations and strains) and materially nonlinear. The per-element and per-node code is in
+`TledKernels.hpp` and runs on the CPU (double) and in CUDA kernels (`TledGpu.cu`, float).
+One explicit step is the paper's Algorithm 1:
+
+1. **Element loop** (total Lagrangian: the shape-function derivatives ∂h of the rest mesh
+   are computed once): F = I + Σ Uᵢ ∂hᵢ; the second Piola–Kirchhoff stress
+   S = 2 ∂Ψ/∂C of the material (`HyperelasticMaterial`); the element forces
+   f = V ∂h S Fᵀ, stored per element. The **nodal-averaged pressure tet** (the default)
+   first averages J = det F over each node's elements (volume-weighted) and uses
+   F̃ = (J̃/J)^⅓ F with the element mean J̃. This avoids the volumetric locking of the
+   linear tet.
+2. **Node loop**: R_eff = M g + f_ext − R_int (gathered from the element slots, no
+   atomics; the GPU layout of the paper's Fig. 6), then the **central difference** update
+   Uₙ₊₁ = A R_eff + B Uₙ + C Uₙ₋₁ (eqs. 10–11) or the **explicit Newmark** update (eq. 12).
+   Damping is mass-proportional only, D = α_D M (α_D = *mass damping α* in the panel).
+3. **Contacts** (prediction–correction): a predicted vertex inside the ground, a box, a
+   plate or a rigid body gets Heinstein's explicit Lagrange-multiplier force
+   f = −n β_s m_s g / dt² (eq. 23), with β_s = m_m / (m_s + m_m). Here m_m is the
+   obstacle's mass along n; it is infinite for the ground, boxes and plates, which gives the
+   −g n correction of eq. 22. The force goes into a second evaluation of the update formula.
+   Rigid bodies get the opposite impulse. Coulomb friction is added the same way: the paper
+   mentions friction only for its mesh contacts and gives no formula.
+   **Contact plates** (`ContactPlate`) follow the paper's Algorithm 2.
+4. **Dirichlet constraints** (`TledSolver::fix`) are substituted at the end of the step.
+
+Explicit steps are stable only below the critical timestep, estimated as the smallest
+element altitude divided by the dilatational wave speed √((κ + 4μ₀/3)/ρ). Each
+`DeformableSimulation` step runs as many substeps as needed to stay below
+*timestep safety* × that estimate (default 0.5; 8 substeps of the default ball at 240
+steps/s). The rigid bodies and plates move with the substeps; the water steps once per
+step.
+
+**Materials** (paper appendix), with μ = E/(2(1+ν)) and κ = E/(3(1−2ν)) from the panel:
+- **neo-Hookean**: Ψ = μ/2 (Ī₁−3) + κ/2 (J−1)².
+- **polynomial** (N = 2): C₁₀ + C₀₁ = μ/2, plus C₂₀, C₁₁, C₀₂, D₁ = 2/κ and D₂.
+- **Arruda–Boyce**: locking stretch λ_m, exactly as the paper's eq. 34.
+- **transversely isotropic**: η/2 (Ī₄−1)² along a fibre direction a₀.
+- **Visco-hyperelasticity** (eqs. 30–31): Prony series α(t) = α_∞ + Σ αᵢ e^(−t/τᵢ),
+  separately for the isochoric and volumetric stress (up to 2 terms each). Internal
+  variables are updated with backward Euler, qᵢ ← (dt Sₑ + τᵢ qᵢ)/(dt + τᵢ), and
+  S = Sₑ − Σ αᵢ qᵢ. This is the material's own dissipation; a fruit-like default is
+  α = 0.3, τ = 20 ms.
+
+TLED has no elastoplasticity, so it refuses materials with a yield strength (the panel
+switches the yield strength off) and does not use the stiffness damping β.
+
+**Measured** (`tests/test_tled.cpp`):
+- **Stress formula**: S = 2 ∂Ψ/∂C for all four models (finite differences, error ≤ 4e-10).
+- **Rigid motion**: zero internal force under a 143° rotation (1e-11 N) without a
+  corotational frame.
+- **Patch test**: exact under a large homogeneous deformation (interior forces 4e-13 N,
+  Σ f Xᵀ = V P to 1e-15).
+- **Cantilever, locking**: at ν = 0.49 the linear tet keeps 30% of its ν = 0.3 deflection
+  and the averaged-pressure tet 79%.
+- **Energy**: the undamped linear tet keeps its energy to +0.075% (falling as dt²).
+- **Critical timestep**: a step at 3× the estimate diverges.
+- **Visco-hyperelastic relaxation**: matches the analytic Prony curve to 0.01%.
+- **Ball drop from 0.5 m**: 26% compression, rebound of the centre to 0.40 m, energy never
+  grows, back to its resting shape.
+- **40 kg weight**: 12% compression that holds while loaded, contact force 392 N = its
+  weight, recovers to 98.7% when lifted.
+- **Contact momentum**: kept exactly in contact with a free rigid sphere.
+- **Plate**: plate and ground forces balance.
+- **All models and both integrators**: a dropped ball comes to sit on the ground.
+- **Floating**: a 500 kg/m³ TLED fruit floats 46% submerged.
+- **GPU = CPU**: within 0.4 mm after a 2 s drop.
+
+**Speed**:
+
+| Ball | TLED, CPU | TLED, GPU | Corotational |
+|---|---|---|---|
+| default (560 tets) | 1.2 ms per step | 3.9 ms | 2.9 ms |
+| 3200 tets | 14 ms | 16 ms | 34 ms |
+
+The GPU uploads the positions and downloads the prediction every substep, because contacts
+and constraints run on the CPU. That only pays off for much larger meshes.
+
+**Limits**:
+- Nothing damps rolling except the material's viscosity, so a TLED ball that landed
+  off-centre rocks and rolls for a while.
+- The averaged-pressure tet's forces are not exactly the gradient of an energy; it keeps its
+  energy only approximately (within ~6%).
+- Not implemented from the paper: hexahedra with hourglass control, membranes and shells,
+  reduced-order modelling, mesh–mesh and self contact (BVH), and the XML/VTK front end.
 
 ## 6. Saved runs
 
@@ -494,8 +598,8 @@ Working: gravity, rotation integration, ground contacts, sphere/sphere normal im
 bounded-thrust fruit-seeking flies, proximity-triggered fruit shrinking, materials,
 scene/animation JSON, a standalone PBF fountain (`fft_fluid`) with two-way coupled
 rigid spheres, and standalone deformable fruit (`fft_deform`, `fft_deform_fluid`:
-corotational FEM, elastoplastic, contacts with ground, boxes and rigid bodies, two-way
-coupled with the water). Not implemented: box-box/sphere-box contact, manifolds, stacking, friction
+corotational FEM with plasticity or TLED/NiftySim hyperelastic explicit FEM on CPU or GPU,
+contacts with ground, boxes, plates and rigid bodies, two-way coupled with the water). Not implemented: box-box/sphere-box contact, manifolds, stacking, friction
 impulses, fluid coupling with boxes and with the `fft_app` scene, Blender output for the
 fluid, vorticity confinement and surface tension,
 deformables in the `fft_app` scene. Unfinished engines fail with an explicit error instead of faking results.
@@ -512,4 +616,5 @@ simulation loop; `src/io/` JSON; `apps/` executables (`fruit_fly_town.cpp` = edi
 panel and drawing);
 `scripts/blender_import.py` Blender renderer; `scripts/assets/` models such as the basin;
 `src/solvers/FluidGpu.cu` + `include/fft/solvers/FluidKernels.hpp` the GPU/CPU fluid phases;
+`src/solvers/TledGpu.cu` + `include/fft/solvers/TledKernels.hpp` the GPU/CPU TLED loops;
 `tests/` one regression suite per module; `docs/` interfaces, plan and `run-graph.html`.

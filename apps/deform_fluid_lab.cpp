@@ -1,4 +1,4 @@
-// Fruit Fly Town deformable fluid lab: a corotational FEM fruit dropped into the PBF basin,
+// Fruit Fly Town deformable fluid lab: an FEM fruit (corotational or TLED) dropped into the PBF basin,
 // shown live in Polyscope. Fluid-structure interaction both ways: the water's pressure and
 // collisions push (and squash) the fruit, the fruit displaces the water and splashes.
 //
@@ -55,6 +55,7 @@ struct DeformFluidLab {
   Fruit fruit;
   std::unique_ptr<fft::DeformableSimulation> sim;
   deform::BodyView view;
+  deform::SolverPanel solver;
   deform::Playback playback;
   deform::History heightHistory, forceHistory;
   bool useGpu = fft::FluidSolver::gpuAvailable();
@@ -71,8 +72,9 @@ struct DeformFluidLab {
     sim->gravity = scene.gravity;
     sim->groundZ = scene.groundZ;
     sim->addWater(scene, useGpu ? fft::FluidSolver::Device::Gpu : fft::FluidSolver::Device::Cpu);
+    solver.apply(*sim, fruit.material);
     restDiameter = sim->body.extent(2);
-    startEnergy = sim->body.kineticEnergy() + sim->body.elasticEnergy() + sim->body.gravityEnergy(sim->gravity);
+    startEnergy = deform::totalEnergy(*sim);
     heightHistory.values.clear();
     forceHistory.values.clear();
     playback.reset();
@@ -81,7 +83,7 @@ struct DeformFluidLab {
     polyscope::options::groundPlaneHeightMode = polyscope::GroundPlaneHeightMode::Manual;
     polyscope::options::groundPlaneHeight = float(scene.groundZ);
     drawBasin(scene.solids);
-    view.reset(sim->body);
+    view.reset(*sim);
     drawWater();
     status.clear();
   }
@@ -118,7 +120,7 @@ struct DeformFluidLab {
     if (taken > 0) msPerStep = ms / taken;
     heightHistory.add(sim->body.centreOfMass().z());
     forceHistory.add(sim->water->deformableForce(0).z());
-    view.draw(sim->body);
+    view.draw(*sim);
     drawWater();
   }
 
@@ -159,7 +161,7 @@ struct DeformFluidLab {
     ImGui::Text("Height %.1f%% of the rest diameter, volume %+.2f%%, largest von Mises %.3g Pa",
                 100 * b.extent(2) / restDiameter, 100 * (b.volume() / b.mesh().volume() - 1), view.maxStress);
     ImGui::Text("Plastic strain %.3f", b.maxPlasticStrain());
-    deform::energyStats(b, sim->gravity, startEnergy);
+    deform::energyStats(*sim, startEnergy);
     heightHistory.plot("fruit centre z (m)", "height");
     forceHistory.plot("water force up (N)", "force");
   }
@@ -181,8 +183,10 @@ struct DeformFluidLab {
       if (ImGui::Checkbox("Water on the GPU (restarts)", &useGpu)) reset();
       ImGui::EndDisabled();
 
+      ImGui::SeparatorText("Solver (live)");
+      solver.ui(*sim, fruit.material);
       ImGui::SeparatorText("Material (live)");
-      if (deform::materialEditor(fruit.material)) sim->body.setMaterial(fruit.material);
+      if (deform::materialEditor(fruit.material, solver.tled)) sim->body.setMaterial(fruit.material);
       ImGui::TextDisabled("Density below the water's floats, above it sinks.");
 
       if (ImGui::CollapsingHeader("Fruit start and mesh (restart)")) {
@@ -196,7 +200,7 @@ struct DeformFluidLab {
       ImGui::SeparatorText("Coupling");
       ImGui::SliderScalar("water -> fruit share", ImGuiDataType_Double, &sim->water->tuning.bodyCoupling, &kZero, &kOne, "%.2f");
       ImGui::SeparatorText("View");
-      view.ui(sim->body);
+      view.ui(*sim);
       if (ImGui::Checkbox("Show the fruit's water particles", &showBodyParticles))
         polyscope::getPointCloud("fruit particles")->setEnabled(showBodyParticles);
       if (ImGui::Checkbox("Show the water force on the vertices", &showForces)) drawWater();

@@ -15,9 +15,10 @@ endif()
 add_library(fft_core STATIC
   src/model/Body.cpp src/model/Scene.cpp src/model/Simulation.cpp
   src/materials/RigidMaterial.cpp src/materials/FluidMaterial.cpp src/materials/DeformableMaterial.cpp
+  src/materials/HyperelasticMaterial.cpp
   src/model/TetMesh.cpp src/model/DeformableBody.cpp src/model/DeformableSimulation.cpp
   src/interactions/DeformableContact.cpp
-  src/solvers/RigidBodySolver.cpp src/solvers/FluidSolver.cpp src/solvers/DeformableSolver.cpp
+  src/solvers/RigidBodySolver.cpp src/solvers/FluidSolver.cpp src/solvers/DeformableSolver.cpp src/solvers/TledSolver.cpp
   src/agents/FlyController.cpp src/interactions/FruitInteraction.cpp
   src/io/SceneIO.cpp
   src/model/FluidSimulation.cpp src/model/FountainEmitter.cpp src/io/FluidSceneIO.cpp src/io/FluidRun.cpp
@@ -57,13 +58,13 @@ if(FFT_CUDA AND CMAKE_CUDA_COMPILER)
   enable_language(CUDA)
   set(CMAKE_CUDA_STANDARD 20)
   find_package(CUDAToolkit REQUIRED)
-  target_sources(fft_core PRIVATE src/solvers/FluidGpu.cu)
+  target_sources(fft_core PRIVATE src/solvers/FluidGpu.cu src/solvers/TledGpu.cu)
   set_target_properties(fft_core PROPERTIES CUDA_ARCHITECTURES "${CMAKE_CUDA_ARCHITECTURES}")
   target_compile_definitions(fft_core PRIVATE FFT_CUDA)
   target_link_libraries(fft_core PUBLIC CUDA::cudart)
-  message(STATUS "Fluid solver: CPU and GPU (CUDA ${CMAKE_CUDA_COMPILER_VERSION})")
+  message(STATUS "Fluid and TLED solvers: CPU and GPU (CUDA ${CMAKE_CUDA_COMPILER_VERSION})")
 else()
-  message(STATUS "Fluid solver: CPU only (no CUDA compiler found; see scripts/bootstrap_wsl.sh)")
+  message(STATUS "Fluid and TLED solvers: CPU only (no CUDA compiler found; see scripts/bootstrap_wsl.sh)")
 endif()
 add_executable(fft_sim apps/simulate.cpp)
 target_link_libraries(fft_sim PRIVATE fft_core)
@@ -91,8 +92,8 @@ if(FFT_BUILD_VIEWER)
   add_executable(fft_fluid_render apps/fluid_render.cpp)
   target_link_libraries(fft_fluid_render PRIVATE fft_core polyscope)
   target_compile_definitions(fft_fluid_render PRIVATE FFT_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
-  # Deformable labs (corotational FEM): a sphere on the ground (impact, a heavy weight,
-  # plasticity) and a sphere dropped into the PBF basin.
+  # Deformable labs (corotational implicit FEM or TLED): a sphere on the ground (impact, a
+  # heavy weight, plasticity) and a sphere dropped into the PBF basin.
   add_executable(fft_deform apps/deform_lab.cpp)
   target_link_libraries(fft_deform PRIVATE fft_core polyscope)
   add_executable(fft_deform_fluid apps/deform_fluid_lab.cpp)
@@ -100,7 +101,7 @@ if(FFT_BUILD_VIEWER)
   target_compile_definitions(fft_deform_fluid PRIVATE FFT_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 endif()
 if(BUILD_TESTING)
-  foreach(module rigid fly fruit io materials fluid coupling surface deformable deformable_fluid)
+  foreach(module rigid fly fruit io materials fluid coupling surface deformable deformable_fluid tled)
     add_executable(test_${module} tests/test_${module}.cpp)
     target_link_libraries(test_${module} PRIVATE fft_core)
     add_test(NAME ${module} COMMAND test_${module})

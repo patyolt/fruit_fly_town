@@ -1,7 +1,9 @@
-// Fruit Fly Town deformable lab: a corotational FEM ball and a rigid ground plane, shown
-// live in Polyscope. Drop it to see impact, bounce and elastic recovery; drop a heavy rigid
-// weight on it to see sustained compression, lift the weight to see the recovery; give the
-// material a yield strength to see permanent (plastic) deformation.
+// Fruit Fly Town deformable lab: an FEM ball and a rigid ground plane, shown live in
+// Polyscope. Drop it to see impact, bounce and elastic recovery; drop a heavy rigid weight on
+// it to see sustained compression, lift the weight to see the recovery; give the material a
+// yield strength to see permanent (plastic) deformation (corotational solver), or switch to
+// TLED (NiftySim's nonlinear explicit FEM) and its hyperelastic models; squeeze the ball with
+// a contact plate.
 //
 //   fft_deform
 //
@@ -53,6 +55,7 @@ struct DeformLab {
   Setup setup;
   std::unique_ptr<fft::DeformableSimulation> sim;
   deform::BodyView view;
+  deform::SolverPanel solver;
   deform::Playback playback;
   deform::History heightHistory, energyHistory;
   double restDiameter = 0, startEnergy = 0, msPerStep = 0;
@@ -67,8 +70,9 @@ struct DeformLab {
 
   void reset() {
     sim = std::make_unique<fft::DeformableSimulation>(makeBody(), setup.timestep);
+    solver.apply(*sim, setup.material);
     restDiameter = sim->body.extent(2);
-    startEnergy = sim->body.kineticEnergy() + sim->body.elasticEnergy() + sim->body.gravityEnergy(sim->gravity);
+    startEnergy = deform::totalEnergy(*sim);
     lowestHeight = 1e9;
     heightHistory.values.clear();
     energyHistory.values.clear();
@@ -76,8 +80,40 @@ struct DeformLab {
     polyscope::removeAllStructures();
     polyscope::options::groundPlaneHeightMode = polyscope::GroundPlaneHeightMode::Manual;
     polyscope::options::groundPlaneHeight = float(sim->groundZ);
-    view.reset(sim->body);
+    view.reset(*sim);
+    drawPlate();
     status.clear();
+  }
+
+  // Contact plate (NiftySim's analytic plate): lowered onto the ball at 0.1 m/s, stops at 60%
+  // of the rest diameter above the ground, can be lifted again.
+  void lowerPlate() {
+    double top = sim->body.maxCoordinate(2) + .01, side = .4;
+    Vec3 c = sim->body.centreOfMass();
+    fft::ContactPlate plate{{c.x() - side, c.y() - side, top}, {c.x() - side, c.y() + side, top},
+                            {c.x() + side, c.y() - side, top}};  // normal -z: pushes down
+    plate.velocity = {0, 0, -.1};
+    sim->plates = {plate};
+  }
+  void movePlate() {
+    if (sim->plates.empty()) return;
+    fft::ContactPlate& p = sim->plates[0];
+    if (p.velocity.z() < 0 && p.a.z() <= sim->groundZ + .6 * restDiameter) p.velocity.setZero();
+    if (p.velocity.z() > 0 && p.a.z() > sim->body.maxCoordinate(2) + .2) sim->plates.clear();
+  }
+  void drawPlate() {
+    if (sim->plates.empty()) {
+      if (polyscope::hasSurfaceMesh("plate")) polyscope::removeSurfaceMesh("plate");
+      return;
+    }
+    const fft::ContactPlate& p = sim->plates[0];
+    Eigen::MatrixXd v(4, 3);
+    v.row(0) = p.a.transpose(), v.row(1) = p.b.transpose(), v.row(2) = (p.b + p.c - p.a).transpose(), v.row(3) = p.c.transpose();
+    Eigen::MatrixXi f(2, 3);
+    f << 0, 1, 2, 0, 2, 3;
+    auto* mesh = polyscope::registerSurfaceMesh("plate", v, f);
+    mesh->setSurfaceColor({.55f, .7f, .85f});
+    mesh->setTransparency(.6f);
   }
 
   fft::Body* weight() { return sim->rigid.bodies.empty() ? nullptr : &sim->rigid.bodies[0]; }
@@ -107,9 +143,11 @@ struct DeformLab {
     const auto& b = sim->body;
     lowestHeight = std::min(lowestHeight, b.extent(2));
     heightHistory.add(b.extent(2) / restDiameter);
-    energyHistory.add(b.kineticEnergy() + b.elasticEnergy() + b.gravityEnergy(sim->gravity));
-    view.draw(b);
+    energyHistory.add(deform::totalEnergy(*sim));
+    view.draw(*sim);
     drawWeight(weight());
+    movePlate();
+    drawPlate();
   }
 
   void setupUi() {
@@ -126,7 +164,8 @@ struct DeformLab {
     }
     if (changed) reset();
     ImGui::TextDisabled("%zu vertices, %zu tets", sim->body.x.size(), sim->body.mesh().tets.size());
-    ImGui::TextDisabled("Backward Euler damps the bounce; more steps per second keep more of it.");
+    ImGui::TextDisabled("Corotational: backward Euler damps the bounce; more steps per second keep");
+    ImGui::TextDisabled("more of it. TLED: explicit substeps, the bounce is not damped numerically.");
   }
 
   void weightUi() {
@@ -144,6 +183,13 @@ struct DeformLab {
       drawWeight(nullptr);
     }
     ImGui::EndDisabled();
+    ImGui::SeparatorText("Contact plate");
+    if (ImGui::Button("Lower plate onto the ball")) lowerPlate();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(sim->plates.empty());
+    if (ImGui::Button("Lift plate")) sim->plates[0].velocity = {0, 0, .2};
+    ImGui::EndDisabled();
+    ImGui::TextDisabled("A rigid plate with prescribed motion (squeezes to 60%% of the diameter).");
   }
 
   void statistics() {
@@ -155,11 +201,11 @@ struct DeformLab {
                 100 * lowestHeight / restDiameter, 100 * b.extent(0) / restDiameter);
     ImGui::Text("Volume %+.2f%%, largest von Mises stress %.3g Pa, plastic strain %.3f",
                 100 * (b.volume() / b.mesh().volume() - 1), view.maxStress, b.maxPlasticStrain());
-    ImGui::Text("Contact force: ground %.1f N, weight %.1f N (ball weight %.1f N)", sim->staticContactForce.z(),
-                -sim->rigidContactForce.z(), b.totalMass() * -sim->gravity.z());
+    ImGui::Text("Contact force: ground %.1f N, weight %.1f N, plate %.1f N (ball weight %.1f N)", sim->staticContactForce.z(),
+                -sim->rigidContactForce.z(), -sim->plateContactForce.z(), b.totalMass() * -sim->gravity.z());
     if (const fft::Body* w = weight())
       ImGui::Text("Weight: z %.3f m, %.1f kg = %.1f N", w->position.z(), w->mass, w->mass * -sim->gravity.z());
-    deform::energyStats(b, sim->gravity, startEnergy);
+    deform::energyStats(*sim, startEnergy);
     heightHistory.plot("height / diameter", "height");
     energyHistory.plot("total energy (J)", "energy");
   }
@@ -177,13 +223,17 @@ struct DeformLab {
       if (playback.playing && playback.behind)
         ImGui::TextColored({1, .6f, .2f, 1}, "Slower than real time: playing in slow motion");
 
+      ImGui::SeparatorText("Solver (live)");
+      solver.ui(*sim, setup.material);
       ImGui::SeparatorText("Material (live)");
-      if (deform::materialEditor(setup.material)) sim->body.setMaterial(setup.material);
+      if (deform::materialEditor(setup.material, solver.tled)) sim->body.setMaterial(setup.material);
+      ImGui::BeginDisabled(solver.tled);
       if (ImGui::Button("Forget plastic deformation")) sim->body.resetPlasticity();
+      ImGui::EndDisabled();
       setupUi();
       weightUi();
       ImGui::SeparatorText("View");
-      view.ui(sim->body);
+      view.ui(*sim);
       ImGui::SeparatorText("Statistics");
       statistics();
     } catch (const std::exception& e) {

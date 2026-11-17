@@ -1,5 +1,6 @@
 #include "fft/interactions/DeformableContact.hpp"
 #include <cmath>
+#include <limits>
 namespace fft {
 
 namespace {
@@ -39,33 +40,49 @@ bool insideBox(const SolidBox& box, const Vec3& p, Vec3& normal, double& depth) 
 }  // namespace
 
 DeformableContact::DeformableContact(double ground, const std::vector<SolidBox>& boxes, std::vector<Body>& bodies,
-                                     bool verticalGuide)
-    : groundZ(ground), solids(boxes), rigid(bodies), guided(verticalGuide) {}
+                                     bool verticalGuide, const std::vector<ContactPlate>& contactPlates)
+    : groundZ(ground), solids(boxes), rigid(bodies), guided(verticalGuide), plates(contactPlates) {}
 
 bool DeformableContact::find(const Vec3& p, Hit& hit) const {
   bool found = false;
-  auto consider = [&](const Vec3& normal, double depth, const Vec3& velocity, int index) {
+  auto consider = [&](const Vec3& normal, double depth, const Vec3& velocity, int index, int plate) {
     if (found && depth <= hit.depth) return;
-    hit = {normal, depth, velocity, index};
+    hit = {normal, depth, velocity, index, plate};
     found = true;
   };
-  if (p.z() < groundZ) consider(Vec3::UnitZ(), groundZ - p.z(), Vec3::Zero(), -1);
+  if (p.z() < groundZ) consider(Vec3::UnitZ(), groundZ - p.z(), Vec3::Zero(), -1, -1);
   Vec3 normal;
   double depth;
   for (const SolidBox& box : solids)
-    if (insideBox(box, p, normal, depth)) consider(normal, depth, Vec3::Zero(), -1);
+    if (insideBox(box, p, normal, depth)) consider(normal, depth, Vec3::Zero(), -1, -1);
+  for (size_t k = 0; k < plates.size(); ++k)
+    if (plates[k].inside(p, depth)) consider(plates[k].normal(), depth, plates[k].velocity, -1, int(k));
   for (size_t k = 0; k < rigid.size(); ++k) {
     const Body& b = rigid[k];
     if (!insideRigid(b, p, normal, depth)) continue;
     Vec3 velocity = b.fixed ? Vec3::Zero() : Vec3(b.velocity + b.angular_velocity.cross(p - b.position));
-    consider(normal, depth, velocity, int(k));
+    consider(normal, depth, velocity, int(k), -1);
   }
   return found;
 }
 
+double DeformableContact::massAlongNormal(const Hit& hit, const Vec3& point) const {
+  if (hit.rigid < 0) return std::numeric_limits<double>::infinity();
+  const Body& b = rigid[hit.rigid];
+  if (b.fixed) return std::numeric_limits<double>::infinity();
+  const Vec3& n = hit.normal;
+  double inverse = guided ? b.inverseMass() * n.z() * n.z()
+                          : b.inverseMass() + n.dot((b.inverseInertia() * (point - b.position).cross(n)).cross(point - b.position));
+  return inverse > 0 ? 1 / inverse : std::numeric_limits<double>::infinity();
+}
+
 void DeformableContact::react(const Hit& hit, const Vec3& point, const Vec3& impulse) {
-  if (hit.rigid < 0) {
-    fromStatic += impulse;
+  if (hit.plate >= 0) {
+    fromPlates += impulse;
+    return;
+  }
+  if (hit.rigid < 0 || rigid[hit.rigid].fixed) {
+    (hit.rigid < 0 ? fromStatic : fromRigid) += impulse;
     return;
   }
   fromRigid += impulse;

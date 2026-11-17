@@ -1,5 +1,6 @@
 // Shared Polyscope/ImGui pieces of the deformable labs (fft_deform, fft_deform_fluid):
-// drawing the FEM body, the material editor, playback pacing and body statistics.
+// drawing the FEM body, the material editor, the solver choice (corotational implicit FEM or
+// TLED), playback pacing and body statistics.
 #pragma once
 #include "fft/model/DeformableSimulation.hpp"
 #include <polyscope/polyscope.h>
@@ -28,21 +29,117 @@ inline bool drag(const char* label, double& v, float speed, double lo, double hi
   return changed;
 }
 
-// Material parameters; returns true when one changed (the caller applies them live).
-inline bool materialEditor(fft::DeformableMaterial& m) {
+// Material parameters; returns true when one changed (the caller applies them live). TLED
+// uses E, nu (initial shear and bulk moduli), density, alpha (= alpha_D) and friction; it has
+// no stiffness damping and no plasticity, so those fields are disabled then.
+inline bool materialEditor(fft::DeformableMaterial& m, bool tled = false) {
   bool changed = false;
   changed |= drag("Young's modulus E (Pa)", m.youngs_modulus, 1000, 1e3, 1e8, "%.3g");
   changed |= drag("Poisson ratio nu", m.poisson_ratio, .002f, 0, .49, "%.3f");
   changed |= drag("density (kg/m^3)", m.density, 5, 50, 5000, "%.0f");
+  ImGui::BeginDisabled(tled);
   changed |= drag("damping beta (s)", m.damping, .0005f, 0, .2, "%.4f");
+  ImGui::EndDisabled();
   changed |= drag("mass damping alpha (1/s)", m.mass_damping, .01f, 0, 20, "%.2f");
+  ImGui::BeginDisabled(tled);
   changed |= drag("yield strength (Pa, 0 = elastic)", m.yield_strength, 500, 0, 1e7, "%.3g");
   changed |= drag("hardening H (Pa)", m.hardening, 500, 0, 1e7, "%.3g");
+  ImGui::EndDisabled();
   changed |= drag("friction mu", m.friction, .01f, 0, 2, "%.2f");
-  ImGui::TextDisabled("Stiffness-proportional damping C = alpha M + beta K. Yield: von Mises,");
-  ImGui::TextDisabled("sigma_vm > yield + H * plastic strain leaves a permanent deformation.");
+  if (tled) {
+    ImGui::TextDisabled("TLED: mu and kappa from E and nu; damping D = alpha M (also slows free fall);");
+    ImGui::TextDisabled("no stiffness damping, no plasticity (use the Prony term for dissipation).");
+  } else {
+    ImGui::TextDisabled("Stiffness-proportional damping C = alpha M + beta K. Yield: von Mises,");
+    ImGui::TextDisabled("sigma_vm > yield + H * plastic strain leaves a permanent deformation.");
+  }
   return changed;
 }
+
+// Which FEM solver steps the body: the corotational implicit DeformableSolver or NiftySim's
+// TLED (TledSolver) with its hyperelastic models, element types, integrators and the GPU.
+struct SolverPanel {
+  bool tled = false;
+  fft::TledSolver::Options options;
+  bool viscous = true;  // one isochoric Prony term
+  double viscoAlpha = .3, viscoTau = .02;
+
+  SolverPanel() { options.material.locking_stretch = 2; }
+
+  // Puts the choice into the simulation (TLED refuses plastic materials: the yield strength is
+  // switched off then, visibly in the material panel).
+  void apply(fft::DeformableSimulation& sim, fft::DeformableMaterial& material) {
+    if (!tled) {
+      sim.useCorotational();
+      return;
+    }
+    if (material.plastic()) {
+      material.yield_strength = 0;
+      sim.body.setMaterial(material);
+    }
+    options.material.isochoric_relaxation.clear();
+    if (viscous) options.material.isochoric_relaxation.push_back({viscoAlpha, viscoTau});
+    sim.useTled(options);
+  }
+
+  template <class E>
+  static bool combo(const char* label, E& value, std::initializer_list<const char*> names) {
+    int index = int(value);
+    bool changed = false;
+    if (ImGui::BeginCombo(label, names.begin()[index])) {
+      for (int k = 0; k < int(names.size()); ++k)
+        if (ImGui::Selectable(names.begin()[k], k == index)) value = E(k), changed = true;
+      ImGui::EndCombo();
+    }
+    return changed;
+  }
+
+  void ui(fft::DeformableSimulation& sim, fft::DeformableMaterial& material) {
+    using Model = fft::HyperelasticMaterial::Model;
+    bool changed = ImGui::RadioButton("Corotational implicit (plasticity)", !tled) && tled;
+    if (changed) tled = false;
+    ImGui::SameLine();
+    if (ImGui::RadioButton("TLED explicit (NiftySim)", tled) && !tled) tled = changed = true;
+    if (tled) {
+      auto& h = options.material;
+      changed |= combo("model", h.model, {"neo-Hookean", "polynomial", "Arruda-Boyce", "transversely isotropic"});
+      if (h.model == Model::Polynomial) {
+        changed |= drag("C01 (Pa, C10 = mu/2 - C01)", h.c01, 100, 0, material.lameMu() / 2 * .999, "%.4g");
+        changed |= drag("C20 (Pa)", h.c20, 100, -1e6, 1e6, "%.4g");
+        changed |= drag("C11 (Pa)", h.c11, 100, -1e6, 1e6, "%.4g");
+        changed |= drag("C02 (Pa)", h.c02, 100, -1e6, 1e6, "%.4g");
+        changed |= drag("D2 (1/Pa, 0 = none)", h.d2, 1e-7f, 0, 1, "%.3g");
+      }
+      if (h.model == Model::ArrudaBoyce) changed |= drag("locking stretch lambda_m", h.locking_stretch, .01f, 1.05, 20, "%.2f");
+      if (h.model == Model::TransverselyIsotropic) {
+        changed |= drag("fibre stiffness eta (Pa)", h.fibre_stiffness, 1000, 0, 1e8, "%.3g");
+        changed |= ImGui::DragScalarN("fibre direction a0", ImGuiDataType_Double, h.fibre_direction.data(), 3, .01f);
+        if (h.fibre_direction.norm() < 1e-6) h.fibre_direction = fft::Vec3::UnitZ();
+      }
+      changed |= ImGui::Checkbox("visco-hyperelastic (isochoric Prony term)", &viscous);
+      if (viscous) {
+        changed |= drag("Prony alpha (relaxing share)", viscoAlpha, .005f, .01, .95, "%.2f");
+        changed |= drag("Prony tau (s)", viscoTau, .001f, 1e-3, 10, "%.3f");
+      }
+      changed |= combo("element", options.element, {"linear tet", "nodal-averaged pressure tet"});
+      changed |= combo("integrator", options.integrator, {"central difference", "explicit Newmark"});
+      ImGui::BeginDisabled(!fft::TledSolver::gpuAvailable());
+      bool gpu = options.device == fft::TledSolver::Device::Gpu;
+      if (ImGui::Checkbox("element and node loops on the GPU (CUDA, float)", &gpu)) {
+        options.device = gpu ? fft::TledSolver::Device::Gpu : fft::TledSolver::Device::Cpu;
+        changed = true;
+      }
+      ImGui::EndDisabled();
+      changed |= drag("timestep safety (x critical)", options.timestepSafety, .01f, .05, 1, "%.2f");
+    }
+    if (changed) apply(sim, material);
+    if (sim.usesTled()) {
+      double critical = sim.tled->criticalTimestep(sim.body);
+      ImGui::TextDisabled("Critical timestep %.3g ms: %d explicit substeps per %.3g ms step", 1e3 * critical,
+                          sim.tled->substeps(sim.body, sim.timestep), 1e3 * sim.timestep);
+    }
+  }
+};
 
 // Tet ids per vertex, to average per-tet values (stress, plastic strain) on the vertices.
 inline std::vector<std::vector<int>> tetsOfVertices(const fft::TetMesh& mesh) {
@@ -60,7 +157,8 @@ struct BodyView {
   std::vector<std::vector<int>> vertexTets;
   double maxStress = 0;
 
-  void reset(const fft::DeformableBody& body) {
+  void reset(const fft::DeformableSimulation& sim) {
+    const fft::DeformableBody& body = sim.body;
     vertexTets = tetsOfVertices(body.mesh());
     Eigen::MatrixXi faces(body.mesh().surface.size(), 3);
     for (size_t f = 0; f < body.mesh().surface.size(); ++f) faces.row(f) = body.mesh().surface[f].transpose();
@@ -71,16 +169,17 @@ struct BodyView {
     for (size_t t = 0; t < body.mesh().tets.size(); ++t) tets.row(t) = body.mesh().tets[t].transpose();
     auto* volume = polyscope::registerTetMesh("fruit tets", toMatrix(body.x), tets);
     volume->setEnabled(showTets);
-    draw(body);
+    draw(sim);
   }
 
-  void draw(const fft::DeformableBody& body) {
+  void draw(const fft::DeformableSimulation& sim) {
+    const fft::DeformableBody& body = sim.body;
     auto* mesh = polyscope::getSurfaceMesh("fruit");
     mesh->updateVertexPositions(toMatrix(body.x));
     polyscope::getVolumeMesh("fruit tets")->updateVertexPositions(toMatrix(body.x));
-    std::vector<double> stress(body.mesh().tets.size());
+    std::vector<double> stress = sim.vonMises();  // of the active solver's material model
     maxStress = 0;
-    for (size_t t = 0; t < stress.size(); ++t) maxStress = std::max(maxStress, stress[t] = body.vonMises(t));
+    for (double s : stress) maxStress = std::max(maxStress, s);
     if (colorBy == 2) {
       mesh->removeAllQuantities();
       return;
@@ -96,13 +195,13 @@ struct BodyView {
     q->setEnabled(true);
   }
 
-  void ui(const fft::DeformableBody& body) {
+  void ui(const fft::DeformableSimulation& sim) {
     bool changed = ImGui::RadioButton("Colour by von Mises stress", &colorBy, 0);
     ImGui::SameLine();
     changed |= ImGui::RadioButton("plastic strain", &colorBy, 1);
     ImGui::SameLine();
     changed |= ImGui::RadioButton("none", &colorBy, 2);
-    if (changed) draw(body);
+    if (changed) draw(sim);
     if (ImGui::Checkbox("Show tets (use a slice plane)", &showTets))
       polyscope::getVolumeMesh("fruit tets")->setEnabled(showTets);
   }
@@ -144,9 +243,14 @@ struct History {
   }
 };
 
-// Energies of the body (J): kinetic, elastic, gravity (zero at z = 0) and their sum.
-inline void energyStats(const fft::DeformableBody& b, const Vec3& gravity, double startEnergy) {
-  double kinetic = b.kineticEnergy(), elastic = b.elasticEnergy(), potential = b.gravityEnergy(gravity);
+// Energies of the body (J): kinetic, elastic (of the active solver's model), gravity (zero at
+// z = 0) and their sum.
+inline double totalEnergy(const fft::DeformableSimulation& sim) {
+  return sim.body.kineticEnergy() + sim.elasticEnergy() + sim.body.gravityEnergy(sim.gravity);
+}
+inline void energyStats(const fft::DeformableSimulation& sim, double startEnergy) {
+  const fft::DeformableBody& b = sim.body;
+  double kinetic = b.kineticEnergy(), elastic = sim.elasticEnergy(), potential = b.gravityEnergy(sim.gravity);
   double total = kinetic + elastic + potential;
   ImGui::Text("Energy: kinetic %.2f J, elastic %.2f J, gravity %.2f J", kinetic, elastic, potential);
   ImGui::Text("        total %.2f J, dissipated since the start %.2f J", total, startEnergy - total);

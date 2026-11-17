@@ -18,6 +18,11 @@ struct TetMesh {
   // refinement 1, shells 3: 127 vertices, 560 tets.
   static TetMesh sphere(double radius, int refinement = 1, int shells = 3);
 
+  // The box [lo, hi] as nx x ny x nz cubes, each split into 6 tets around its main diagonal
+  // (Kuhn split: neighbouring cubes share matching faces). Vertex (i, j, k) has the id
+  // i + (nx + 1) (j + (ny + 1) k).
+  static TetMesh box(const Vec3& lo, const Vec3& hi, int nx, int ny, int nz);
+
   double volume() const;           // sum of the tet volumes
   void orientAndFindSurface();     // flips negative tets, rebuilds `surface`
 };

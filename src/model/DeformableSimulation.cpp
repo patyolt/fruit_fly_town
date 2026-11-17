@@ -33,14 +33,36 @@ void DeformableSimulation::addWater(const FluidScene& scene, FluidSolver::Device
   water->addDeformable(body);
 }
 
+void DeformableSimulation::useTled(const TledSolver::Options& options) {
+  if (tled)
+    tled->setOptions(options);
+  else
+    tled = std::make_unique<TledSolver>(body, options);
+}
+
+void DeformableSimulation::useCorotational() { tled.reset(); }
+
 void DeformableSimulation::step() {
   rigid.gravity = gravity;
   rigid.ground_z = groundZ;
-  RigidBodySolver{}.step(rigid, timestep);
-  DeformableContact contacts(groundZ, solids, rigid.bodies, guideRigidBodies);
-  DeformableSolver{}.step(body, timestep, gravity, {}, &contacts);
-  rigidContactForce = contacts.rigidImpulse() / timestep;
-  staticContactForce = contacts.staticImpulse() / timestep;
+  substeps = tled ? tled->substeps(body, timestep) : 1;
+  const double h = timestep / substeps;
+  Vec3 fromRigid = Vec3::Zero(), fromStatic = Vec3::Zero(), fromPlates = Vec3::Zero();
+  for (int k = 0; k < substeps; ++k) {
+    RigidBodySolver{}.step(rigid, h);
+    for (ContactPlate& plate : plates) plate.move(h);
+    DeformableContact contacts(groundZ, solids, rigid.bodies, guideRigidBodies, plates);
+    if (tled)
+      tled->substep(body, h, gravity, {}, &contacts);
+    else
+      DeformableSolver{}.step(body, h, gravity, {}, &contacts);
+    fromRigid += contacts.rigidImpulse();
+    fromStatic += contacts.staticImpulse();
+    fromPlates += contacts.plateImpulse();
+  }
+  rigidContactForce = fromRigid / timestep;
+  staticContactForce = fromStatic / timestep;
+  plateContactForce = fromPlates / timestep;
   if (water) {
     std::vector<Body> none;
     water->step(timestep, gravity, none, {&body});
@@ -51,5 +73,14 @@ void DeformableSimulation::step() {
 void DeformableSimulation::advanceTo(double t) {
   long target = std::lround(t / timestep);
   while (steps < target) step();
+}
+
+double DeformableSimulation::elasticEnergy() const { return tled ? tled->strainEnergy(body) : body.elasticEnergy(); }
+
+std::vector<double> DeformableSimulation::vonMises() const {
+  if (tled) return tled->vonMises(body);
+  std::vector<double> result(body.mesh().tets.size());
+  for (size_t t = 0; t < result.size(); ++t) result[t] = body.vonMises(t);
+  return result;
 }
 }

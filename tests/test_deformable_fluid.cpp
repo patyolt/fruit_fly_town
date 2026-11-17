@@ -1,6 +1,7 @@
-// Fluid-structure interaction of the PBF water with a corotational FEM sphere: buoyancy on a
-// held sphere, floating and sinking of dropped spheres (with the splash and the deformation
-// the water causes), and GPU = CPU. Every check prints the measured value.
+// Fluid-structure interaction of the PBF water with a deformable FEM sphere: buoyancy on a
+// held sphere, floating (corotational implicit FEM and TLED) and sinking of dropped spheres
+// (with the splash and the deformation the water causes), and GPU = CPU. Every check prints
+// the measured value.
 #include "check.hpp"
 #include "fft/model/DeformableSimulation.hpp"
 #include <algorithm>
@@ -90,9 +91,15 @@ void buoyancy() {
 }
 
 // A light fruit (500 kg/m^3) dropped into the pool splashes, then floats about half under
-// water; its deformation comes only from the water (and the impact) and is small.
-void floating() {
+// water; its deformation comes only from the water (and the impact) and is small. With TLED
+// (visco-hyperelastic neo-Hookean) the same coupling moves the explicit solver's vertices.
+void floating(bool tled) {
   fft::DeformableSimulation sim = sphereInPool(500, {0, 0, .9});
+  if (tled) {
+    fft::TledSolver::Options o;
+    o.material.isochoric_relaxation = {{.3, .02}};
+    sim.useTled(o);
+  }
   double fastest = 0, mostSquashed = 0, rest = sim.body.extent(2);
   for (int n = 0; n < 4 * 240; ++n) {
     sim.step();
@@ -111,9 +118,9 @@ void floating() {
   submerged /= sim.body.mesh().volume();
   Vec3 momentum = sim.body.momentum();
   for (size_t i = 0; i < sim.water->size(); ++i) momentum += sim.water->particleMass() * sim.water->velocities()[i];
-  std::printf("floating (500 kg/m^3): splash up to %.2f m/s, centre %.3f m, surface %.3f m, %.0f%% submerged "
+  std::printf("floating (500 kg/m^3, %s): splash up to %.2f m/s, centre %.3f m, surface %.3f m, %.0f%% submerged "
               "(Archimedes 50%%), speed %.3f m/s, most squashed %.1f%%, momentum (%.2f, %.2f, %.2f)\n",
-              fastest, centre, surface, 100 * submerged, sim.body.momentum().norm() / sim.body.totalMass(),
+              tled ? "TLED" : "corotational", fastest, centre, surface, 100 * submerged, sim.body.momentum().norm() / sim.body.totalMass(),
               100 * mostSquashed, momentum.x(), momentum.y(), momentum.z());
   require(fastest > 1, "Impact splashes the water");
   require(std::abs(centre - surface) < .04, "Light fruit floats with its centre near the surface");
@@ -146,6 +153,7 @@ void sinking() {
 
 int main() {
   buoyancy();
-  floating();
+  floating(false);
+  floating(true);
   sinking();
 }

@@ -72,6 +72,33 @@ TetMesh TetMesh::sphere(double radius, int refinement, int shells) {
   return mesh;
 }
 
+TetMesh TetMesh::box(const Vec3& lo, const Vec3& hi, int nx, int ny, int nz) {
+  if (nx < 1 || ny < 1 || nz < 1 || !((hi - lo).array() > 0).all()) throw std::runtime_error("TetMesh::box: invalid box");
+  TetMesh mesh;
+  auto id = [&](int i, int j, int k) { return i + (nx + 1) * (j + (ny + 1) * k); };
+  for (int k = 0; k <= nz; ++k)
+    for (int j = 0; j <= ny; ++j)
+      for (int i = 0; i <= nx; ++i)
+        mesh.vertices.push_back(lo + Vec3(double(i) / nx, double(j) / ny, double(k) / nz).cwiseProduct(hi - lo));
+  // Kuhn split: one tet per order of the three axes, walking from corner (0,0,0) to (1,1,1).
+  const int orders[6][3] = {{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}};
+  for (int k = 0; k < nz; ++k)
+    for (int j = 0; j < ny; ++j)
+      for (int i = 0; i < nx; ++i)
+        for (const auto& order : orders) {
+          int c[3] = {i, j, k};
+          Eigen::Vector4i t;
+          t[0] = id(c[0], c[1], c[2]);
+          for (int s = 0; s < 3; ++s) {
+            ++c[order[s]];
+            t[s + 1] = id(c[0], c[1], c[2]);
+          }
+          mesh.tets.push_back(t);
+        }
+  mesh.orientAndFindSurface();
+  return mesh;
+}
+
 double TetMesh::volume() const {
   double sum = 0;
   for (const auto& t : tets) sum += signedVolume(vertices[t[0]], vertices[t[1]], vertices[t[2]], vertices[t[3]]);
