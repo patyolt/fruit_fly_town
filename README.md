@@ -573,9 +573,31 @@ On Ubuntu 26.04 (native or WSL), once:
 bash scripts/bootstrap_wsl.sh      # apt packages, CUDA compiler, Blender 5.2.3, then build + tests
 ```
 
+### Ubuntu 24.04
+
+Ubuntu 24.04 needs a different script, because two things are missing from its repositories:
+
+```bash
+bash scripts/bootstrap_ubuntu2404.sh   # apt packages, CUDA (NVIDIA repo), GLFW 3.4, Blender, build + tests
+```
+
+- **GLFW**: 24.04 only ships 3.3, so the script builds GLFW 3.4 from source into `~/.local`
+  (no sudo). CMake finds it there as long as `~/.local/bin` is on your `PATH` (it is by
+  default on Ubuntu; otherwise configure with `-DCMAKE_PREFIX_PATH=$HOME/.local`).
+- **CUDA**: `cuda-nvcc-13-*` is not in Ubuntu 24.04's repositories, so the script installs
+  NVIDIA's `cuda-keyring` repository and then `cuda-nvcc`, `cuda-cudart-dev` and `cuda-cccl`
+  for CUDA 13.0. The CUDA version must not be newer than the `CUDA Version` that
+  `nvidia-smi` prints (driver 580 supports 13.0). For a newer driver, pick a newer version
+  with `CUDA_VERSION=13-1 bash scripts/bootstrap_ubuntu2404.sh`. To skip the GPU, use
+  `SKIP_CUDA=1`. On native Linux the NVIDIA driver must already be installed
+  (`nvidia-smi` works).
+- RTX 50xx (Blackwell, `sm_120`) needs CUDA ≥ 12.8. It is in the default
+  `CMAKE_CUDA_ARCHITECTURES` (75 86 89 120).
+
 ### CUDA for the GPU fluid solver
 
-`bootstrap_wsl.sh` already does this; to add CUDA to an existing setup:
+`bootstrap_wsl.sh` already does this; to add CUDA to an existing Ubuntu 26.04 setup (on
+24.04 see above):
 
 ```bash
 sudo apt-get install -y cuda-nvcc-13-1 cuda-cudart-dev-13-1 cuda-cccl-13-1
