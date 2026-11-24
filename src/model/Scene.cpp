@@ -24,6 +24,7 @@ void validateBody(const Body& b, const Scene& s) {
   require(b.size.allFinite() && b.size.minCoeff() > 0 && positive(b.radius), id + ": size and radius must be positive");
   require(positive(b.mass), id + ": mass must be positive");
   require(nonNegative(b.friction), id + ": friction must be >= 0");
+  require(finite(b.static_friction) && b.static_friction >= b.friction, id + ": static_friction must be >= friction");
   require(b.restitution >= 0 && b.restitution <= 1, id + ": restitution must be in [0, 1]");
 }
 }  // namespace
@@ -38,6 +39,12 @@ void Scene::validate() const {
   for (const auto& [name, m] : materials) {
     bool valid = std::visit([](const auto& material) { return material.valid(); }, m);
     require(valid, "Invalid material: " + name);
+  }
+
+  if (!ground_material.empty()) {
+    auto it = materials.find(ground_material);
+    require(it != materials.end() && std::holds_alternative<RigidMaterial>(it->second),
+            "Ground material must be a RIGID material: " + ground_material);
   }
 
   std::set<std::string> ids;

@@ -49,7 +49,7 @@ void DeformableSimulation::step() {
   const double h = timestep / substeps;
   Vec3 fromRigid = Vec3::Zero(), fromStatic = Vec3::Zero(), fromPlates = Vec3::Zero();
   for (int k = 0; k < substeps; ++k) {
-    RigidBodySolver{}.step(rigid, h);
+    rigidSolver.step(rigid, h);
     for (ContactPlate& plate : plates) plate.move(h);
     DeformableContact contacts(groundZ, solids, rigid.bodies, guideRigidBodies, plates);
     if (tled)

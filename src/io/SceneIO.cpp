@@ -53,6 +53,7 @@ void readSettings(const json& p, Scene& s) {
   if (p.contains("gravity")) s.gravity = readVec3(p["gravity"]);
   s.ground_z = p.value("ground_z", s.ground_z);
   s.solver_iterations = p.value("solver_iterations", s.solver_iterations);
+  s.ground_material = p.value("ground_material", s.ground_material);
   s.enable_fly = p.value("enable_fly", s.enable_fly);
   s.enable_biting = p.value("enable_biting", s.enable_biting);
   s.fly_force = p.value("fly_force", s.fly_force);
@@ -66,6 +67,7 @@ Material readMaterial(const json& m) {
     RigidMaterial r;
     r.density = m.value("density", r.density);
     r.friction = m.value("friction", r.friction);
+    r.static_friction = m.value("static_friction", r.friction);  // older files: same as friction
     r.restitution = m.value("restitution", r.restitution);
     return r;
   }
@@ -106,6 +108,7 @@ Body readBody(const json& o) {
   b.radius = o.value("radius", b.radius);
   b.mass = o.value("mass", b.mass);
   b.friction = o.value("friction", b.friction);
+  b.static_friction = o.value("static_friction", b.friction);  // older files: same as friction
   b.restitution = o.value("restitution", b.restitution);
   b.fixed = o.value("fixed", b.fixed);
   return b;
@@ -119,6 +122,7 @@ json settingsToJson(const Scene& s) {
           {"gravity", toJson(s.gravity)},
           {"ground_z", s.ground_z},
           {"solver_iterations", s.solver_iterations},
+          {"ground_material", s.ground_material},
           {"enable_fly", s.enable_fly},
           {"enable_biting", s.enable_biting},
           {"fly_force", s.fly_force},
@@ -128,7 +132,11 @@ json settingsToJson(const Scene& s) {
 
 json materialToJson(const Material& m) {
   if (auto* r = std::get_if<RigidMaterial>(&m))
-    return {{"type", "RIGID"}, {"density", r->density}, {"friction", r->friction}, {"restitution", r->restitution}};
+    return {{"type", "RIGID"},
+            {"density", r->density},
+            {"friction", r->friction},
+            {"static_friction", r->static_friction},
+            {"restitution", r->restitution}};
   if (auto* f = std::get_if<FluidMaterial>(&m))
     return {{"type", "FLUID"},
             {"density", f->rest_density},
@@ -154,6 +162,7 @@ json bodyToJson(const Body& b) {
             {"mass", b.mass},
             {"fixed", b.fixed},
             {"friction", b.friction},
+            {"static_friction", b.static_friction},
             {"restitution", b.restitution},
             {"velocity", toJson(b.velocity)},
             {"angular_velocity", toJson(b.angular_velocity)}};

@@ -3,6 +3,7 @@
 #include "fft/model/FountainEmitter.hpp"
 #include "fft/model/Scene.hpp"
 #include "fft/solvers/FluidSolver.hpp"
+#include "fft/solvers/RigidBodySolver.hpp"
 #include <memory>
 namespace fft {
 
@@ -25,6 +26,7 @@ class FluidSimulation {
   std::unique_ptr<FluidSolver> solver;
   std::unique_ptr<FountainEmitter> fountain;
   Scene rigid;  // the bodies, stepped by RigidBodySolver before each fluid step
+  RigidBodySolver rigidSolver;  // keeps last step's contacts (warm starting)
 
  private:
   long steps = 0;

@@ -38,6 +38,24 @@ int main() {
   scene = fft::parseScene(j);
   require(scene.materials.size() == 2, "Material registry lost entry");
   require(near(fft::Simulation(scene).world.bodies[0].friction, .9), "Rigid material must set body friction");
+  require(near(fft::Simulation(scene).world.bodies[0].static_friction, .9), "Without static_friction it equals friction");
+  j["physical_materials"]["wood"]["static_friction"] = 1.2;
+  require(near(fft::Simulation(fft::parseScene(j)).world.bodies[0].static_friction, 1.2), "Material must set static friction");
+  bad = j;
+  bad["bodies"][0].erase("material");
+  bad["bodies"][0]["friction"] = .6;
+  bad["bodies"][0]["static_friction"] = .4;
+  require(throws([&] { fft::parseScene(bad); }), "static_friction < friction accepted");
+
+  // 3b. The ground material must name a RIGID material.
+  bad = j;
+  bad["settings"]["ground_material"] = "missing";
+  require(throws([&] { fft::parseScene(bad); }), "Unknown ground material accepted");
+  bad["settings"]["ground_material"] = "water";
+  require(throws([&] { fft::parseScene(bad); }), "Fluid ground material accepted");
+  j["settings"]["ground_material"] = "wood";
+  require(fft::parseScene(j).ground_material == "wood", "Ground material not read");
+  scene = fft::parseScene(j);
 
   // 4. Save and load give back exactly the same scene.
   scene.bodies[0].shape = "box";

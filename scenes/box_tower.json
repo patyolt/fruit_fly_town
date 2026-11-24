@@ -1,0 +1,263 @@
+{
+  "description": "Rigid box test: a tower of six 0.4 x 0.4 x 0.2 m bricks stacked on the ground (alternately turned by 3 degrees), hit near the top by a thrown 20 kg ball after about 0.9 s. The tower should stand still until the hit. The ground is the material ground_mat (settings.ground_material).",
+  "schema_version": 1,
+  "settings": {
+    "frames": 120,
+    "fps": 30,
+    "timestep": 0.004166666666666667,
+    "gravity": [
+      0,
+      0,
+      -9.81
+    ],
+    "ground_z": 0.0,
+    "solver_iterations": 10,
+    "ground_material": "ground_mat",
+    "enable_fly": false,
+    "enable_biting": false,
+    "fly_force": 2.0,
+    "bite_rate": 0.06,
+    "bite_distance": 0.15
+  },
+  "physical_materials": {
+    "wood": {
+      "type": "RIGID",
+      "density": 700.0,
+      "friction": 0.4,
+      "static_friction": 0.6,
+      "restitution": 0.1
+    },
+    "fruit": {
+      "type": "RIGID",
+      "density": 900.0,
+      "friction": 0.3,
+      "static_friction": 0.5,
+      "restitution": 0.4
+    },
+    "ground_mat": {
+      "type": "RIGID",
+      "density": 2000.0,
+      "friction": 0.5,
+      "static_friction": 0.7,
+      "restitution": 0.1
+    }
+  },
+  "bodies": [
+    {
+      "id": "brick-1",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        0,
+        0,
+        0.1
+      ],
+      "rotation": [
+        0.999657,
+        0.0,
+        0.0,
+        0.026177
+      ],
+      "size": [
+        0.4,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2,
+      "velocity": [
+        0,
+        0,
+        0
+      ],
+      "angular_velocity": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "brick-2",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        0,
+        0,
+        0.30000000000000004
+      ],
+      "rotation": [
+        0.999657,
+        0.0,
+        0.0,
+        -0.026177
+      ],
+      "size": [
+        0.4,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2,
+      "velocity": [
+        0,
+        0,
+        0
+      ],
+      "angular_velocity": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "brick-3",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        0,
+        0,
+        0.5
+      ],
+      "rotation": [
+        0.999657,
+        0.0,
+        0.0,
+        0.026177
+      ],
+      "size": [
+        0.4,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2,
+      "velocity": [
+        0,
+        0,
+        0
+      ],
+      "angular_velocity": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "brick-4",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        0,
+        0,
+        0.7000000000000001
+      ],
+      "rotation": [
+        0.999657,
+        0.0,
+        0.0,
+        -0.026177
+      ],
+      "size": [
+        0.4,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2,
+      "velocity": [
+        0,
+        0,
+        0
+      ],
+      "angular_velocity": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "brick-5",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        0,
+        0,
+        0.9
+      ],
+      "rotation": [
+        0.999657,
+        0.0,
+        0.0,
+        0.026177
+      ],
+      "size": [
+        0.4,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2,
+      "velocity": [
+        0,
+        0,
+        0
+      ],
+      "angular_velocity": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "brick-6",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        0,
+        0,
+        1.1
+      ],
+      "rotation": [
+        0.999657,
+        0.0,
+        0.0,
+        -0.026177
+      ],
+      "size": [
+        0.4,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2,
+      "velocity": [
+        0,
+        0,
+        0
+      ],
+      "angular_velocity": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "wrecking-ball",
+      "kind": "fruit",
+      "shape": "sphere",
+      "material": "fruit",
+      "position": [
+        -6.0,
+        0.0,
+        0.8
+      ],
+      "radius": 0.2,
+      "mass": 20.0,
+      "velocity": [
+        6.0,
+        0.0,
+        4.54
+      ]
+    }
+  ]
+}

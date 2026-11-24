@@ -20,7 +20,9 @@ struct Scene {
   // World
   Vec3 gravity{0, 0, -9.81};     // m/s^2
   double ground_z = 0;           // m, height of the infinite ground plane
-  int solver_iterations = 8;     // sphere-sphere contact passes per substep
+  int solver_iterations = 8;     // rigid contact solver passes (Gauss-Seidel) per step
+  std::string ground_material;   // RIGID material of the ground; empty: a body on the ground
+                                 // uses its own friction and restitution
 
   // Flies and fruit
   bool enable_fly = true;

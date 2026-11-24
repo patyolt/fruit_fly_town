@@ -1,5 +1,6 @@
 #pragma once
 #include "fft/model/Scene.hpp"
+#include "fft/solvers/RigidBodySolver.hpp"
 #include <string>
 namespace fft {
 // Runs the engines on its own copy of the scene, always in equal steps of world.timestep.
@@ -16,5 +17,6 @@ class Simulation {
   Scene world;
   std::string module;
   long steps = 0;  // physics steps taken
+  RigidBodySolver rigidSolver;  // keeps last step's contacts (warm starting)
 };
 }

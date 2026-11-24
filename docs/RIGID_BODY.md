@@ -1,0 +1,490 @@
+# Rigid-body dynamics in Fruit Fly Town
+
+This document explains the rigid-body physics of `fft_core`: what is simulated, which
+equations are used, how contacts are found and resolved, how the material parameters of two
+bodies are combined, which numbers were measured, and where each idea comes from. The code
+is `src/solvers/RigidBodySolver.cpp` (the solver) and `src/solvers/BoxContact.cpp` (box-box
+contact points), called once per step by all three simulation drivers (`Simulation`,
+`FluidSimulation`, `DeformableSimulation`). Each driver owns one solver object
+(`rigidSolver`) for its whole run, because the solver remembers last step's contacts (warm
+starting, 4.5).
+
+Notation: `x` position of the centre of mass, `q` orientation
+(unit quaternion), `v` linear velocity, `w` angular velocity (world frame), `m` mass, `I`
+inertia tensor, `dt` timestep, `n` contact normal, `r` offset from a body's centre of mass to
+the contact point, `e` restitution, `mu_s` / `mu_k` static / kinetic friction coefficient.
+Units: m, kg, s; Z up.
+
+## Contents
+
+1. [Bodies](#1-bodies)
+2. [One time step](#2-one-time-step)
+3. [Finding contacts](#3-finding-contacts)
+4. [Contact impulses: the velocity solver](#4-contact-impulses-the-velocity-solver)
+5. [Removing overlap: split impulse](#5-removing-overlap-split-impulse)
+6. [Parameters: per body, per pair, solver constants](#6-parameters-per-body-per-pair-solver-constants)
+7. [Validation](#7-validation)
+8. [Limitations and next steps](#8-limitations-and-next-steps)
+9. [References](#9-references)
+
+## 1. Bodies
+
+A body (`include/fft/model/Body.hpp`) is a solid **sphere** (radius) or **box** (full edge
+lengths `size`) with explicit `mass`. Its state is `x, q, v, w`.
+
+Inertia assumes uniform density and is computed from shape and mass
+(`Body::inverseInertia`), in the body frame:
+
+| shape | principal moments |
+|---|---|
+| sphere, radius R | I = 2/5 m R² (all three) |
+| box, edges a, b, c | I_x = m (b² + c²) / 12, I_y = m (a² + c²) / 12, I_z = m (a² + b²) / 12 |
+
+The world-frame inverse inertia is `I_world⁻¹ = R I_body⁻¹ Rᵀ` with `R` the rotation matrix
+of `q` [5]. It is computed once per body per step (the orientation does not change while
+contacts are solved).
+
+A **fixed** body has inverse mass 0 and inverse inertia 0: impulses do not change it, but its
+velocity still counts in relative velocities (kinematic bodies of the fluid lab). The
+**ground** plane `z = ground_z` is treated as one more fixed body.
+
+Material `density` is metadata only; mass is always the body's `mass`.
+
+## 2. One time step
+
+`RigidBodySolver::step(scene, dt)`:
+
+```
+1. contacts = findContacts(positions, velocities)     start-of-step state, before gravity
+   each contact that existed last step takes over last step's impulses (warm starting)
+2. v += g dt                         (non-fixed bodies)
+3. apply the warm-start impulses once, then
+   repeat solver_iterations times:   for every contact: friction impulse, then normal impulse
+4. repeat solver_iterations times:   for every contact: push impulse (pseudo-velocities)
+5. x += (v + v_push) dt,   q = exp((w + w_push) dt) q      (non-fixed bodies)
+```
+
+This is the sequential-impulse scheme of Catto [1, 2] (same order as Box2D Lite: apply
+forces, prepare and warm start contacts, iterate impulses, integrate positions) with two changes: contacts are
+found *before* gravity is added (so the measured impact speed does not contain this step's
+gravity kick, see 4.2), and overlap is removed by a split impulse (section 5) instead of a
+Baumgarte term.
+
+**Integration** is symplectic (semi-implicit) Euler: velocities first, then positions with
+the new velocities [13]. The rotation is advanced by the exact rotation of angle `|w| dt`
+about `w`. There is no gyroscopic term (`w` of a free, non-spherical body is kept constant
+instead of following Euler's equations); for spheres and cubes this is exact.
+
+Symplectic Euler has an O(dt) error in positions that the validation shows directly: a box
+sliding to a stop under constant deceleration `a` travels `v0²/(2a) − v0 dt / 2` instead of
+`v0²/(2a)` (sum of the discrete steps), 6 mm short at 3 m/s and dt = 1/240 s, which is
+exactly what is measured (section 7).
+
+## 3. Finding contacts
+
+A contact is a point `p`, a unit normal `n` (pointing from body a to body b) and an overlap
+depth `d > 0`. All contacts are found once per step from the start-of-step state.
+
+### 3.1 Ground
+
+The candidate points of a body are the bottom point of a sphere (`x − R ẑ`) or the 8 corners
+of a box (`x + R (±a/2, ±b/2, ±c/2)`). Every point below `ground_z` is a contact with normal
+`+ẑ` and depth `ground_z − z_point`. A box resting flat has 4 ground contacts, one on an edge
+2, one on a corner 1.
+
+### 3.2 Sphere-sphere
+
+Overlap when the centre distance is less than `R_a + R_b`: `n = (x_b − x_a)/|x_b − x_a|`,
+`d = R_a + R_b − |x_b − x_a|`, point in the middle of the overlap.
+
+### 3.3 Sphere-box
+
+The sphere centre is expressed in the box frame and clamped to the box (`[-a/2, a/2]` per axis);
+that clamped point is the closest point of the box [11, section 5.1.4]. If it is closer than
+`R`, the contact point is that closest point, `n` points from it to the centre and
+`d = R − distance`. If the centre is inside the box, the sphere leaves through the nearest
+face (`Body::contains`) and `d = R + distance to that face`.
+
+### 3.4 Box-box (`BoxContact.cpp`)
+
+1. **Separating axis test** [9, 11]. Two convex boxes are disjoint if and only if their
+   projections onto some axis are disjoint. For boxes 15 axes suffice: the 3 face normals of
+   each box and the 9 cross products of an edge direction of a with one of b. The axis with
+   the smallest overlap is the contact normal and the overlap is the depth. Face axes are
+   preferred: an edge-edge axis wins only if its overlap is clearly smaller
+   (`< 0.95 · best − 1e-4`), which avoids flipping between nearly equal axes on resting stacks
+   (Box2D [16] and Gregorius [12] use the same kind of bias).
+2. **Face contact** (reference face of one box, incident face of the other). The incident face
+   (the face of the other box most anti-parallel to `n`) is a 4-gon. It is clipped against
+   the 4 side planes of the reference face with Sutherland–Hodgman polygon clipping [10]:
+   each clip keeps the vertices inside the plane and adds the points where an edge crosses
+   it. Every remaining vertex below the reference face is a contact, with its own depth, placed
+   half-way between the two surfaces. A brick resting on a brick gives its 4 bottom corners; a
+   brick turned on another gives up to 8 points along the edges. This is the standard
+   "contact manifold by clipping" used by Box2D and Bullet [2, 12].
+3. **Edge-edge contact**: one point half-way between the closest points of the two edge
+   lines [11, section 5.1.9].
+
+An earlier version tested only "box corners inside the other box"; equal bricks stacked
+exactly on top of each other have no corner strictly inside the other, so the tower fell
+through. Clipping fixed that.
+
+### 3.5 Broad phase
+
+All pairs are tested (O(n²)); a pair is skipped if the two bounding spheres (radius `R` or
+half the box diagonal) do not overlap, or if both bodies are fixed.
+
+## 4. Contact impulses: the velocity solver
+
+### 4.1 Relative velocity and effective mass
+
+For a contact between a and b at `p`, with `r_a = p − x_a` and `r_b = p − x_b`, the relative
+velocity of the two material points is
+
+```
+u = (v_b + w_b × r_b) − (v_a + w_a × r_a)          u_n = u · n
+```
+
+An impulse `P` applied at `p` (`+P` on b, `−P` on a) changes the velocities by
+`Δv = P/m`, `Δw = I⁻¹ (r × P)`. Along a unit direction `d` the change of `u · d` per unit of
+impulse is the **inverse effective mass**
+
+```
+k_d = 1/m_a + (r_a × d) · I_a⁻¹ (r_a × d) + 1/m_b + (r_b × d) · I_b⁻¹ (r_b × d)
+```
+
+(Mirtich [4], Baraff [5]). A push off-centre also turns the body, so the body "feels" lighter
+than `m`: `k` is larger than `1/m_a + 1/m_b`. The impulse that changes `u · d` by `Δu` is
+`Δu / k_d`. `k_n`, `k_t1`, `k_t2` are computed once per contact.
+
+### 4.2 Restitution (bouncing)
+
+Newton's impact law: after an impact the normal relative velocity is `−e` times the one before.
+In the solver this becomes a **target normal velocity**
+
+```
+u_n target = −e · u_n0    if u_n0 < −0.01 m/s,     else 0
+```
+
+where `u_n0` is the approach speed measured when the contact is found. Slow contacts
+(resting, sliding) are made inelastic so they settle instead of jittering; Box2D uses the same
+idea with a 1 m/s threshold (`b2_velocityThreshold`) [16].
+
+Why the threshold is measured **before gravity**: at 240 Hz gravity alone gives every resting
+body an approach speed of `g dt = 9.81/240 = 0.041 m/s` each step. With the threshold after
+gravity (the earlier version used 0.2 m/s, safely above that) a threshold of 0.01 m/s would
+make every resting body with `e > 0` bounce by `e · 0.041 m/s` every step. Finding contacts
+before the gravity kick means a resting body approaches at ~0, so the threshold can be 20×
+smaller than before and only real impacts bounce. Guendelman, Bridson and Fedkiw [7] separate
+collisions (with restitution) from resting contact in a similar spirit, by processing
+collisions with the velocities before the gravity update.
+
+### 4.3 Sequential impulses with accumulated, clamped impulses
+
+All contacts form a coupled problem: for every contact the normal impulse `λ_n ≥ 0`, the
+separation speed `u_n ≥ target`, and `λ_n > 0` only where `u_n = target` (a linear
+complementarity problem, LCP [6, 14]). It is solved iteratively, one contact at a time
+(projected Gauss–Seidel, "sequential impulses" [1, 2]):
+
+```
+Δλ   = (u_n target − u_n) / k_n                 the impulse that would reach the target
+λ_new = max(λ_n + Δλ, 0)                        the TOTAL impulse may only push
+apply (λ_new − λ_n) n,   λ_n = λ_new
+```
+
+The key point of Catto's method is that the **accumulated** impulse `λ_n` (the total of this
+step) is clamped, not each correction. A correction may therefore be negative and take back
+part of an earlier push, as long as the total still pushes. The previous version (step 1)
+clamped each correction separately (`if (u_n ≥ 0) skip`); then an over-strong push of one
+contact could never be undone by its neighbours, which caused the resting jitter
+(|w| ≈ 0.1–0.3 rad/s) and creep. With accumulation the iteration converges to the LCP
+solution: resting bodies now show |v|, |w| < 0.002 (section 7).
+
+`solver_iterations` (scene setting, default 8; the test scenes use 10) is the number of passes
+over all contacts. One pass is not enough because fixing one contact disturbs its neighbours:
+in a stack the bottom contact must carry the weight of all bricks above, and information
+travels about one contact per pass. Measured on the 6-brick tower (top brick drift after
+0.6 s) *without* warm starting: 10 iterations 2.3 cm, 20 iterations 1.3 cm, 40 iterations
+0.4 cm. Warm starting (4.5) removes most of this need.
+
+Within each pass a contact solves friction first and the normal impulse last (Box2D's order:
+non-penetration matters more than friction, so it gets the final word).
+
+### 4.4 Friction: Coulomb, static and kinetic
+
+Coulomb's law: the tangential impulse `λ_t` (a 2-vector in the contact plane) satisfies
+`|λ_t| ≤ mu · λ_n`; while the contact sticks it is whatever stops sliding, while it slides it
+has magnitude `mu_k λ_n` against the sliding direction.
+
+Per iteration, with two unit tangents `t1, t2` (each with its own `k_t1`, `k_t2`):
+
+```
+λ_t new = λ_t − (u·t1 / k_t1,  u·t2 / k_t2)      the impulse that would stop sliding
+if |λ_t new| > mu λ_n:   λ_t new *= mu λ_n / |λ_t new|     clamp the TOTAL to the friction disk
+apply the change, store λ_t new
+```
+
+Clamping the accumulated 2-vector to a disk (instead of each direction separately, as Bullet
+does) keeps the friction isotropic: a brick sliding diagonally gets the same
+friction as one sliding along x.
+
+**Static vs kinetic.** Each contact gets a state when it is found:
+
+- **sticking** if its tangential speed is below 1 cm/s (`kStickSpeed`): `mu = mu_s`,
+- **sliding** otherwise: `mu = mu_k`, and `t1` is the sliding direction.
+
+A sticking contact **breaks loose** inside the iterations: as soon as the friction it needs
+exceeds `mu_s λ_n`, it switches to sliding with `mu_k λ_n` for the rest of the step. So a body
+at rest is held by up to `mu_s λ_n` (it stays on a slope as long as `tan θ ≤ mu_s`); once that
+is exceeded it slides with `mu_k`, and a moving body is braked by `mu_k λ_n` until it slows
+below 1 cm/s, then sticks again. This is the textbook Coulomb rule.
+
+Only a contact that existed last step (warm-started, 4.5) may break loose. A brand-new contact
+has `λ_n = 0` when its friction is first solved (friction comes before the normal in each pass),
+so the test "needed friction > mu_s λ_n" would be true for any friction at all; it waits one
+step (4 ms) instead. History of this rule, measured on the friction ramp ("breaks" brick, 1.5 s):
+
+| rule | "breaks" brick | brick that must hold |
+|---|---|---|
+| state decided once per step from the speed (step 2) | −1.6 % (switches only above 1 cm/s) | holds |
+| break inside the iterations, no warm starting | +0.28 % | creeps 5 mm (normal impulses not converged yet) |
+| break inside the iterations, remembered contacts only, warm started (now) | −0.11 % | holds |
+
+### 4.5 Warm starting
+
+Consecutive steps of a resting stack need almost the same impulses. Instead of starting every
+contact at `λ = 0` and rebuilding the whole load in `solver_iterations` passes, each contact
+starts from last step's accumulated impulses and only corrects them [1, 2]. Because the totals
+are clamped (4.3), a warm start that is too large is simply taken back.
+
+Matching a new contact to last step's (persistent contacts, as Bullet's contact manifold [15]):
+
+- same pair of bodies (by id; the ground is "" ),
+- the remembered point, stored in body b's own frame and moved with b, is within
+  `kMatchDistance = 2 cm` of the new point (Bullet's default contact breaking threshold is
+  also 0.02),
+- the normals differ by less than ~18° (`n_old · n_new > 0.95`).
+
+The normal impulse is taken over as it is; the friction impulse is stored as a world vector and
+projected onto the new tangents. The warm-start impulses are applied once after gravity, then
+the iterations run as before. The split-impulse push (section 5) is not warm started.
+
+Effect on the 6-brick tower (top brick at 0.85 s, just before the ball hits):
+
+| iterations | without warm starting | with warm starting |
+|---|---|---|
+| 2 | — | drifts 6 mm, \|v\| 0.039 |
+| 4 | — | 0.3 mm, \|v\| 0.003 |
+| 10 | 2.3 cm (at 0.6 s), \|v\| ≤ 0.06 | 0.0 mm, \|v\| 0.001 |
+| 40 | 0.4 cm (at 0.6 s) | — |
+
+New impacts have no memory, so impacts, bounces and the impulse lab (section 7) are unchanged.
+
+## 5. Removing overlap: split impulse
+
+Contacts are found from the start-of-step positions, so bodies may overlap by up to `v dt`
+after an impact (1.25 cm at 3 m/s and 240 Hz), and numerical drift adds more. This overlap is
+removed by a **split impulse** [3, 15]: a second, separate pass with the same contacts and
+effective masses, acting on **pseudo-velocities** `v_push, w_push` that start at zero every
+step:
+
+```
+target  = beta · max(d − slop, 0) / dt               beta = 0.2, slop = 0.1 mm
+Δλ      = (target − u_n push) / k_n,   λ_push = max(λ_push + Δλ, 0)
+x += (v + v_push) dt,   q advanced with (w + w_push)
+```
+
+and the pseudo-velocities are then discarded. Each step removes 20 % of the overlap beyond the
+slop, including rotation (an overlapping corner turns the box back).
+
+Why not Baumgarte stabilisation [8] (adding `beta d / dt` to the normal velocity target, as in
+Box2D Lite [2])? That push becomes real velocity: bodies gain energy and "pop" out of deep
+overlaps, and every impact gets extra bounce (≈ 0.6 m/s at 3 m/s and 240 Hz). The split
+impulse keeps velocities exactly as the impact law gives them, which is why the impulse lab
+(section 7) matches the analytic answers to round-off. Catto compares these options for Box2D
+v3 [3].
+
+Why a slop: a resting contact must still overlap slightly at the start of the next step,
+otherwise it disappears, the body falls for one step and lands again with `g dt` approach speed.
+0.1 mm is invisible (Box2D uses 5 mm for metre-sized objects). Resting bodies therefore sit
+0.1 mm into what they rest on (e.g. a ball of radius 0.5 rests at z = 0.4999).
+
+## 6. Parameters: per body, per pair, solver constants
+
+### 6.1 Per body (scene JSON or a RIGID material)
+
+| parameter | meaning | used for |
+|---|---|---|
+| `mass` | kg | inverse mass, inertia |
+| `radius` / `size` | sphere radius / full box edges (m) | geometry, inertia |
+| `restitution` e | 0 = no bounce, 1 = elastic | target normal speed |
+| `friction` mu_k | kinetic (sliding) Coulomb coefficient | sliding contacts |
+| `static_friction` mu_s ≥ mu_k | static (sticking) coefficient (default = `friction`) | sticking contacts |
+| `fixed` | never moves (inverse mass and inertia 0) | ramps, walls |
+
+A body with a RIGID `material` takes `friction`, `static_friction` and `restitution` from the
+material (`Simulation` constructor); mass stays the body's.
+
+### 6.2 Per pair: how the two bodies' values are combined
+
+Friction and restitution are properties of a *pair of surfaces*, but a scene gives them per
+body, so the two values must be combined. There is no physical law for this; engines choose
+different rules:
+
+| engine | friction | restitution |
+|---|---|---|
+| **Fruit Fly Town** | sqrt(mu_a mu_b) (static and kinetic separately) | sqrt(e_a e_b) |
+| Box2D [2, 16] | sqrt(mu_a mu_b) | max(e_a, e_b) |
+| Bullet [15] | mu_a · mu_b | e_a · e_b |
+| PhysX, Unity (default) [17] | (mu_a + mu_b)/2 | (e_a + e_b)/2 |
+
+Why the geometric mean:
+
+- two bodies of the **same** material interact with exactly that material's value
+  (`sqrt(mu · mu) = mu`), so a measured coefficient for wood on wood can be used directly;
+- neither body dominates (unlike min or max), and a zero on one side gives zero (ice);
+- `mu_s ≥ mu_k` for each body implies `sqrt(mu_s,a mu_s,b) ≥ sqrt(mu_k,a mu_k,b)` for the pair.
+
+The **ground** has a material of its own if the scene names one: `settings.ground_material`
+(editor: Settings → Ground material, or the "+ ground_mat" button, which creates a RIGID material
+`ground_mat`). A body on the ground then mixes with it like with any other body, sqrt(body ·
+ground). Without a ground material a body–ground contact uses the body's own coefficients,
+which is the same as treating the ground as made of the body's material (older scenes, and
+`impulse_lab.json` on purpose).
+
+Example (friction ramp scene): `ground_mat` mu_k = 0.3, brick mu_k = 0.4 → pair
+sqrt(0.12) = 0.346; the brick sliding at 3 m/s stops after 1.324 m instead of 1.147 m.
+
+Example (friction ramp scene): ramp mu_k = 0.25, mu_s = 0.6; "grippy" brick mu_k = 0.4,
+mu_s = 0.6 → pair mu_k = sqrt(0.1) = 0.316, mu_s = 0.6.
+
+### 6.3 Solver constants (`RigidBodySolver.cpp`)
+
+| constant | value | meaning |
+|---|---|---|
+| `kBounceSpeed` | 0.01 m/s | slower impacts do not bounce (measured before gravity) |
+| `kStickSpeed` | 0.01 m/s | slower tangential motion counts as sticking (static friction) |
+| `kSlop` | 1e-4 m | overlap that is not removed, keeps resting contacts alive |
+| `kPushFactor` | 0.2 | fraction of the remaining overlap removed per step |
+| `kMatchDistance` | 0.02 m | a contact this close to a remembered one (same bodies) is the same contact |
+| `kMatchNormal` | 0.95 | ... if the normals are within ~18° |
+| `solver_iterations` | scene setting (default 8) | Gauss–Seidel passes of the velocity and the push solver |
+
+## 7. Validation
+
+### 7.1 Unit tests (`tests/test_rigid.cpp`, run by `ctest`)
+
+| # | test | expected | measured |
+|---|---|---|---|
+| 1 | ball dropped from 2 m, e = 0 | rests at z = R − slop | 0.49990 |
+| 2 | ball hits ground at 2 m/s, e = 0.5 | bounces at 1 m/s | 1.000 |
+| 3 | equal spheres, head-on, e = 1 | velocities swap, momentum conserved | exact |
+| 4 | tilted brick, brick on top, ball on top | z = 0.1, 0.3, 0.5, upright, still | z within 0.3 mm; bricks \|v\| < 1e-4, the ball rolls freely at 1.4 cm/s (v = w R) |
+| 5 | brick sliding at 3 m/s, mu_k = 0.4 | stops after v0²/(2 mu_k g) = 1.147 m | 1.141 m (= 1.147 − v0 dt/2) |
+| 5b | same on a ground material with mu_k = 0.1 | sqrt(0.4 · 0.1) = 0.2: 2.294 − v0 dt/2 = 2.287 m | 2.287 m |
+| 6a | brick on 25° incline (via tilted gravity), mu_s = 0.6 > tan 25° | stays | < 0.01 mm |
+| 6b | mu_s = 0.4 < tan 25°, mu_k = 0.3 | ½ g (sin θ − mu_k cos θ) T² = 2.957 m | 2.956 m |
+| 6c | mu_s = 0.6, but sliding at 1 m/s with mu_k = 0.4 | keeps accelerating: 3.179 m | 3.182 m |
+
+### 7.2 Validation scenes (`scripts/rigid_validation.py`, not part of `ctest`)
+
+```
+python3 scripts/rigid_validation.py all       # needs build/dev/fft_sim
+```
+
+reads the scene, computes the analytic answer, runs `fft_sim`, and writes
+`docs/validation/<case>/analytic.md` (formulas and numbers) and
+`docs/validation/<case>/differences.md` (analytic vs simulated).
+
+**`scenes/impulse_lab.json`** (zero gravity, six cases): aligned box-box head-on (4 contact
+points, e = sqrt(0.8 · 0.2) = 0.4), a ball hitting a cube 0.15 m off-centre (spin), two oblique
+ball-ground impacts with friction (one ends rolling because the impulse that stops slipping,
+2/7 m |v_t|, is below mu_k J_n; one keeps slipping because friction is capped), a tilted cube
+landing on an edge (two symmetric corners), and a chain of three balls with three collisions in
+sequence. All post-collision velocities and angular velocities agree with the analytic values to
+1e-12 or better, except the edge landing (4.5e-7: the two corners are solved one after the other
+and 10 Gauss–Seidel passes leave that residual).
+
+**`scenes/friction_ramp.json`** (fixed 20° ramp, tan 20° = 0.364, T = 1.5 s):
+
+| brick | pair mu_k / mu_s | expected | simulated | why |
+|---|---|---|---|---|
+| holds | 0.316 / 0.600 | stays | 0.000 m | mu_s > tan θ |
+| breaks | 0.158 / 0.300 | 2.135 m | 2.133 m (−0.11 %) | breaks loose, then kinetic |
+| keeps-sliding | 0.316 / 0.600, v0 = 1 m/s | 1.995 m | 1.997 m | mu_k < tan θ: kinetic wins |
+| climbs | 0.316 / 0.600, v0 = 1.5 m/s up | −0.179 m, then stays | −0.176 m | stops, then static holds |
+| ground-slider | 0.346 / 0.548 (with `ground_mat`) | 1.324 m | 1.318 m | − v0 dt/2 |
+
+### 7.3 Before / after on the box scenes (`scenes/box_drop.json`, `scenes/box_tower.json`)
+
+Resting bodies, `|v|` (m/s) and `|w|` (rad/s), 2–4 s after landing:
+
+| | non-accumulated impulses (step 1) | accumulated + split impulse (step 2) | + warm starting (step 3) |
+|---|---|---|---|
+| bricks, plank, ball on the ground | \|v\| 0.02–0.08, \|w\| 0.09–0.54, slow creep (the ball on the box turns by 21° in 2 s) | \|v\| ≤ 0.001, \|w\| ≤ 0.006, no creep | 0.000 / 0.000 |
+| tower after collapse | \|v\| 0.02–0.05, \|w\| 0.03–0.24 | 0.000 / 0.000 | 0.000 / 0.000 |
+| standing tower before the hit | \|v\| up to 0.08 | up to 0.06, top brick drifts 2 cm | ≤ 0.001, no drift |
+
+(Step 3 also gave the box scenes a ground material, `ground_mat`, so the slider stops at 1.02 m
+instead of 1.14 m: mu = sqrt(0.4 · 0.5).)
+
+A plank dropped at 81° now lands and stays on its narrow edge (its centre of mass is above the
+support, as it physically should); before, the jitter toppled it.
+
+## 8. Limitations and next steps
+
+- A new contact cannot break loose from static friction in its first step (4.4); a 4 ms delay.
+- **Speculative contacts**: contacts within a small margin before they touch would avoid the
+  visible overlap of up to `v dt` for a step after fast impacts and tunnelling of small fast
+  bodies (flies).
+- **Broad phase and sleeping** (planned later): all pairs are tested (O(n²)); a sweep-and-prune
+  or grid is needed for 100–300 planks, and sleeping would skip bodies at rest.
+- No gyroscopic term, no rolling resistance (a ball rolls forever on flat ground).
+- The ground material affects rigid bodies only; the deformable labs and the fluid basin keep
+  their own contact friction.
+- Only spheres and boxes. Water coupling (`FluidSolver::addBody`) still accepts spheres only.
+
+## 9. References
+
+1. E. Catto. *Iterative Dynamics with Temporal Coherence*. Game Developers Conference 2005.
+   <https://box2d.org/files/ErinCatto_IterativeDynamics_GDC2005.pdf> — constraints as
+   velocity equations, sequential impulses / projected Gauss–Seidel, accumulated impulses,
+   friction, warm starting (temporal coherence).
+2. E. Catto. *Fast and Simple Physics using Sequential Impulses*. Game Developers Conference
+   2006 (Box2D Lite). <https://box2d.org/files/ErinCatto_SequentialImpulses_GDC2006.pdf> —
+   the step order used here, clamping the accumulated impulse, Baumgarte bias, box-box
+   contact manifolds by clipping (in 2D).
+3. E. Catto. *Solver2D*. Box2D blog, February 2024. <https://box2d.org/posts/2024/02/solver2d/>
+   — comparison of PGS, split impulse / pseudo-velocities, NGS, soft step.
+4. B. Mirtich. *Impulse-based Dynamic Simulation of Rigid Body Systems*. PhD thesis,
+   University of California, Berkeley, 1996 — impulse response, effective mass at a contact
+   point, restitution.
+5. D. Baraff. *Physically Based Modeling: Rigid Body Simulation*. SIGGRAPH 2001 course notes
+   (with A. Witkin) — rigid body state, inertia tensor in world space, contact impulses.
+6. J. Bender, K. Erleben, J. Trinkle. *Interactive Simulation of Rigid Body Dynamics in
+   Computer Graphics*. Computer Graphics Forum 33(1):246–270, 2014 — survey: LCP formulation,
+   PGS, friction cones.
+7. E. Guendelman, R. Bridson, R. Fedkiw. *Nonconvex Rigid Bodies with Stacking*. ACM
+   Transactions on Graphics 22(3) (SIGGRAPH 2003):871–878 — separate collision (restitution)
+   and contact (resting) processing.
+8. J. Baumgarte. *Stabilization of constraints and integrals of motion in dynamical systems*.
+   Computer Methods in Applied Mechanics and Engineering 1(1):1–16, 1972.
+9. S. Gottschalk, M. C. Lin, D. Manocha. *OBBTree: A Hierarchical Structure for Rapid
+   Interference Detection*. SIGGRAPH 1996 — the 15-axis separating axis test for boxes.
+10. I. E. Sutherland, G. W. Hodgman. *Reentrant Polygon Clipping*. Communications of the ACM
+    17(1):32–42, 1974.
+11. C. Ericson. *Real-Time Collision Detection*. Morgan Kaufmann, 2005 — closest points
+    (5.1.4 point–box, 5.1.9 segment–segment), separating axis test (4.4).
+12. D. Gregorius. *Robust Contact Creation for Physics Simulations*. Game Developers
+    Conference 2015 — SAT with face preference, contact clipping.
+13. E. Hairer, C. Lubich, G. Wanner. *Geometric Numerical Integration*. Springer, 2nd ed.,
+    2006 — symplectic Euler.
+14. D. E. Stewart, J. C. Trinkle. *An Implicit Time-Stepping Scheme for Rigid Body Dynamics
+    with Inelastic Collisions and Coulomb Friction*. International Journal for Numerical
+    Methods in Engineering 39(15):2673–2691, 1996 — velocity-level complementarity contact.
+15. E. Coumans. *Bullet Physics SDK* (`btSequentialImpulseConstraintSolver`, split impulse
+    option; `btManifoldResult::calculateCombinedFriction/Restitution`).
+    <https://github.com/bulletphysics/bullet3>
+16. E. Catto. *Box2D* (`b2MixFriction`, `b2MixRestitution`, `b2_velocityThreshold`, the
+    face-preference tolerance in `b2CollidePolygons`). <https://github.com/erincatto/box2d>
+17. NVIDIA. *PhysX SDK documentation*, `PxCombineMode` (default: average).

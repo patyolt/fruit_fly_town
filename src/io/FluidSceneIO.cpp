@@ -82,6 +82,7 @@ FluidScene loadFluidScene(const std::string& file) {
                                    : b.value("density", 500.0) * 4.0 / 3 * M_PI * std::pow(body.radius, 3);
     body.restitution = b.value("restitution", 0.0);
     body.friction = b.value("friction", body.friction);
+    body.static_friction = b.value("static_friction", body.friction);
     Kinematic k;
     if (b.contains("kinematic")) {
       k.enabled = true;

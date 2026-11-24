@@ -64,6 +64,13 @@ void rebuild(const fft::Scene& s) {
       c->setPointColor(color(b));
     }
   }
+  // Polyscope sizes the ground checkerboard (it fades out at ~4 length scales from the
+  // centre) by the largest single structure, i.e. one brick. Use the whole scene instead.
+  polyscope::options::automaticallyComputeSceneExtents = true;
+  polyscope::updateStructureExtents();
+  auto [lo, hi] = polyscope::state::boundingBox;
+  polyscope::state::lengthScale = std::max(polyscope::state::lengthScale, glm::length(hi - lo));
+  polyscope::options::automaticallyComputeSceneExtents = false;
 }
 void update(const fft::Scene& s) {
   for (const auto& b : s.bodies) {
@@ -315,11 +322,45 @@ struct App {
     changed |= drag3("Gravity", s.gravity);
     changed |= dragD("Ground z", s.ground_z);
     changed |= ImGui::SliderInt("Contact iterations", &s.solver_iterations, 1, 100);
+    groundMaterialUi(changed);
     changed |= ImGui::Checkbox("Fly steering", &s.enable_fly);
     changed |= dragD("Fly max thrust (N)", s.fly_force, .01f, 0, 100);
     changed |= ImGui::Checkbox("Fruit biting", &s.enable_biting);
     changed |= dragD("Bite rate (m/s)", s.bite_rate, .001f, 0, 10);
     changed |= dragD("Bite reach (m)", s.bite_distance, .001f, 0, 10);
+  }
+
+  // The ground's material: a RIGID material, or none (a body on the ground then uses its own
+  // friction and restitution). Its values can be edited here or under Materials.
+  void groundMaterialUi(bool& changed) {
+    auto& s = scene;
+    const char* none = "(each body's own values)";
+    if (ImGui::BeginCombo("Ground material", s.ground_material.empty() ? none : s.ground_material.c_str())) {
+      if (ImGui::Selectable(none, s.ground_material.empty())) {
+        s.ground_material.clear();
+        changed = true;
+      }
+      for (const auto& [name, m] : s.materials)
+        if (std::holds_alternative<fft::RigidMaterial>(m) && ImGui::Selectable(name.c_str(), s.ground_material == name)) {
+          s.ground_material = name;
+          changed = true;
+        }
+      ImGui::EndCombo();
+    }
+    if (s.ground_material.empty()) {
+      if (ImGui::Button("+ ground_mat")) {
+        auto taken = [&](const std::string& n) { return s.materials.contains(n); };
+        s.ground_material = taken("ground_mat") ? uniqueName("ground_mat", taken) : "ground_mat";
+        s.materials[s.ground_material] = fft::RigidMaterial{};
+        changed = true;
+      }
+    } else if (ImGui::TreeNode("Ground friction and restitution")) {
+      auto& ground = std::get<fft::RigidMaterial>(s.materials.at(s.ground_material));
+      changed |= dragD("Friction (kinetic)", ground.friction, .01f, 0, 10);
+      changed |= dragD("Static friction", ground.static_friction, .01f, 0, 10);
+      changed |= dragD("Restitution", ground.restitution, .01f, 0, 1);
+      ImGui::TreePop();
+    }
   }
 
   bool materialPicker(fft::Body& b) {
@@ -363,7 +404,8 @@ struct App {
     // A solid material supplies friction and restitution, so only show them without one.
     bool hasSolidMaterial = !b.material.empty() && std::holds_alternative<fft::RigidMaterial>(scene.materials.at(b.material));
     if (!hasSolidMaterial) {
-      changed |= dragD("Friction", b.friction, .01f, 0, 10);
+      changed |= dragD("Friction (kinetic)", b.friction, .01f, 0, 10);
+      changed |= dragD("Static friction", b.static_friction, .01f, 0, 10);
       changed |= dragD("Restitution", b.restitution, .01f, 0, 1);
     }
     changed |= drag3("Velocity", b.velocity);
@@ -413,7 +455,8 @@ struct App {
   void materialFields(fft::Material& m, bool& changed) {
     if (auto* r = std::get_if<fft::RigidMaterial>(&m)) {
       changed |= dragD("Density", r->density, 1, 1e-6, 1e5);
-      changed |= dragD("Friction", r->friction, .01f, 0, 10);
+      changed |= dragD("Friction (kinetic)", r->friction, .01f, 0, 10);
+      changed |= dragD("Static friction", r->static_friction, .01f, 0, 10);
       changed |= dragD("Restitution", r->restitution, .01f, 0, 1);
     } else if (auto* f = std::get_if<fft::FluidMaterial>(&m)) {
       changed |= dragD("Rest density", f->rest_density, 1, 1e-6, 1e5);
@@ -462,6 +505,7 @@ struct App {
       }
       for (auto& b : scene.bodies)
         if (b.material == name) b.material.clear();
+      if (scene.ground_material == name) scene.ground_material.clear();
       it = scene.materials.erase(it);
       changed = true;
     }

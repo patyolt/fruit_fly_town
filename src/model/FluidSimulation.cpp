@@ -42,7 +42,7 @@ void FluidSimulation::step() {
     body.velocity = t < k.until ? k.velocity : Vec3::Zero();
     body.position += scene.timestep * body.velocity;
   }
-  RigidBodySolver{}.step(rigid, scene.timestep);
+  rigidSolver.step(rigid, scene.timestep);
   fountain->update(*solver, scene.timestep);
   solver->step(scene.timestep, scene.gravity, rigid.bodies);
   ++steps;

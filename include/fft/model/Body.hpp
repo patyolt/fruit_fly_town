@@ -20,11 +20,17 @@ struct Body {
   Vec3 size = Vec3::Ones();     // m, full box dimensions (boxes only)
   double radius = .25;          // m (spheres only)
   double mass = 1;              // kg
-  double friction = .5;
+  double friction = .5;         // kinetic (sliding) Coulomb coefficient mu_k
+  double static_friction = .5;  // static (sticking) coefficient mu_s >= friction
   double restitution = .2;      // 0 = no bounce, 1 = perfectly elastic
   bool fixed = false;           // fixed bodies never move
 
   double inverseMass() const { return fixed ? 0 : 1 / mass; }
   Eigen::Matrix3d inverseInertia() const;  // world space
+
+  // Is the world point p inside this sphere or box? Then `normal` is the outward surface
+  // normal where p leaves the body fastest (a box: its nearest face) and `depth` how far
+  // inside p is along it (m).
+  bool contains(const Vec3& p, Vec3& normal, double& depth) const;
 };
 }

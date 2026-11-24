@@ -6,16 +6,22 @@ live (debug), or Blender (`scripts/blender_import.py`) renders the recorded anim
 ## Scene JSON
 
 `schema_version: 1`; `settings`: fps, frames (frame 1 = initial state), max timestep,
-gravity, ground_z, solver_iterations, enable_fly, enable_biting, fly_force, bite_rate,
+gravity, ground_z, solver_iterations, ground_material, enable_fly, enable_biting, fly_force, bite_rate,
 bite_distance. `physical_materials`: name → `{type: RIGID|FLUID|DEFORMABLE, ...}`
-(RIGID: density, friction, restitution; FLUID: density, viscosity, smoothing_radius,
+(RIGID: density, friction, static_friction, restitution; FLUID: density, viscosity, smoothing_radius,
 iterations; DEFORMABLE: density, youngs_modulus (Pa; the old name `stiffness` is still
 read), poisson_ratio, damping (β, s), mass_damping (α, 1/s), yield_strength (Pa, 0 =
 elastic), hardening (Pa), friction). `bodies`: unique id, optional
 material, kind (rigid/fruit/fly), shape (box/sphere), position, rotation, size (full
-box dimensions), radius, mass, fixed, friction, restitution, velocity, angular_velocity.
-A RIGID material overrides the body's friction/restitution. Missing fields take the C++
-defaults.
+box dimensions), radius, mass, fixed, friction, static_friction, restitution, velocity,
+angular_velocity. `friction` is the kinetic (sliding) Coulomb coefficient, `static_friction`
+the static (sticking) one, `static_friction >= friction`; when `static_friction` is missing
+it equals `friction` (older files). A RIGID material overrides the body's
+friction/static_friction/restitution. Missing fields take the C++
+defaults. Two touching bodies use sqrt(a·b) of their friction, static_friction and
+restitution. `settings.ground_material` (optional) names a RIGID material for the ground, mixed
+the same way; without it a body on the ground uses its own values. `solver_iterations` is the number of
+rigid contact solver passes per step (see `docs/RIGID_BODY.md`).
 
 Right-handed, Z up. Units m, kg, s. Quaternions w,x,y,z. Invalid values and unknown
 material references are rejected by `Scene::validate()`.

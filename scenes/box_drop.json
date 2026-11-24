@@ -1,0 +1,230 @@
+{
+  "description": "Rigid box test: boxes dropped on the ground (flat, tilted, a plank on its edge), one box sliding until friction stops it, and a ball landing on a box. Materials set friction (kinetic) and static_friction (sticking contacts). The ground is the material ground_mat (settings.ground_material).",
+  "schema_version": 1,
+  "settings": {
+    "frames": 150,
+    "fps": 30,
+    "timestep": 0.004166666666666667,
+    "gravity": [
+      0,
+      0,
+      -9.81
+    ],
+    "ground_z": 0.0,
+    "solver_iterations": 10,
+    "ground_material": "ground_mat",
+    "enable_fly": false,
+    "enable_biting": false,
+    "fly_force": 2.0,
+    "bite_rate": 0.06,
+    "bite_distance": 0.15
+  },
+  "physical_materials": {
+    "wood": {
+      "type": "RIGID",
+      "density": 700.0,
+      "friction": 0.4,
+      "static_friction": 0.6,
+      "restitution": 0.1
+    },
+    "fruit": {
+      "type": "RIGID",
+      "density": 900.0,
+      "friction": 0.3,
+      "static_friction": 0.5,
+      "restitution": 0.4
+    },
+    "ground_mat": {
+      "type": "RIGID",
+      "density": 2000.0,
+      "friction": 0.5,
+      "static_friction": 0.7,
+      "restitution": 0.1
+    }
+  },
+  "bodies": [
+    {
+      "id": "flat",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -1.5,
+        0,
+        1.0
+      ],
+      "rotation": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "size": [
+        0.4,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2,
+      "velocity": [
+        0,
+        0,
+        0
+      ],
+      "angular_velocity": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "tilted",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -0.5,
+        0,
+        1.5
+      ],
+      "rotation": [
+        0.951251,
+        0.254887,
+        0.167731,
+        -0.044943
+      ],
+      "size": [
+        0.4,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2,
+      "velocity": [
+        0,
+        0,
+        0
+      ],
+      "angular_velocity": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "plank",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        0.5,
+        0,
+        1.2
+      ],
+      "rotation": [
+        0.759491,
+        0.637288,
+        0.083901,
+        0.099989
+      ],
+      "size": [
+        1.2,
+        0.15,
+        0.08
+      ],
+      "mass": 10.1,
+      "velocity": [
+        0,
+        0,
+        0
+      ],
+      "angular_velocity": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "slider",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        1.5,
+        -1.5,
+        0.1
+      ],
+      "rotation": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "size": [
+        0.4,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2,
+      "velocity": [
+        0,
+        3,
+        0
+      ],
+      "angular_velocity": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "base",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        1.5,
+        1.2,
+        0.15
+      ],
+      "rotation": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "size": [
+        0.6,
+        0.6,
+        0.3
+      ],
+      "mass": 75.6,
+      "velocity": [
+        0,
+        0,
+        0
+      ],
+      "angular_velocity": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "ball",
+      "kind": "fruit",
+      "shape": "sphere",
+      "material": "fruit",
+      "position": [
+        1.6,
+        1.2,
+        1.5
+      ],
+      "radius": 0.15,
+      "mass": 12.7,
+      "velocity": [
+        0,
+        0,
+        0
+      ]
+    }
+  ]
+}

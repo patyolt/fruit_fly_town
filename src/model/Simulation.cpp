@@ -18,6 +18,7 @@ Simulation::Simulation(Scene s, std::string m) : world(std::move(s)), module(std
     if (b.material.empty()) continue;
     if (auto* rigid = std::get_if<RigidMaterial>(&world.materials.at(b.material))) {
       b.friction = rigid->friction;
+      b.static_friction = rigid->static_friction;
       b.restitution = rigid->restitution;
     }
   }
@@ -30,7 +31,7 @@ Simulation::Simulation(Scene s, std::string m) : world(std::move(s)), module(std
 void Simulation::step() {
   const double dt = world.timestep;  // never shortened: every step has the same length
   if ((module == "all" || module == "fly") && world.enable_fly) FlyController{}.step(world, dt);
-  RigidBodySolver{}.step(world, dt);  // always runs
+  rigidSolver.step(world, dt);  // always runs
   if ((module == "all" || module == "fruit") && world.enable_biting) FruitInteraction{}.step(world, dt);
   ++steps;
 }

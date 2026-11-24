@@ -19,6 +19,8 @@ cd ~/eth/fruit-fly-town
 | Edit a scene and render it in Blender | `build/dev/fft_app` → Renderer **Blender** → **Simulate and open in Blender** |
 | Open an earlier run in Blender | `build/dev/fft_app` → **Run** list → **Open run in Blender** |
 | Simulate without any window | `build/dev/fft_sim scenes/contact_lab.json [module]` |
+| Watch boxes stack, topple and slide | `build/dev/fft_app scenes/box_tower.json` (also `box_drop`, `friction_ramp`, `impulse_lab`) |
+| Compare the rigid solver with analytic answers | `python3 scripts/rigid_validation.py all` → `docs/validation/` |
 | Run the water fountain (PBF fluid) | `build/dev/fft_fluid` → **Play** |
 | Simulate a fluid scene as a run and render it in Blender | `build/dev/fft_fluid_render` → **Simulate** → **Open run in Blender** |
 | Simulate a fluid run without any window | `build/dev/fft_fluid_render scenes/fountain_ball_h10.json --seconds 10` |
@@ -107,7 +109,7 @@ Works in both modes and in `fft_sim`:
 | Module | What runs |
 |---|---|
 | `all` | everything (normal use) |
-| `rigid` | only rigid bodies: gravity, ground, sphere collisions |
+| `rigid` | only rigid bodies: gravity, ground, sphere and box contacts, friction ([docs/RIGID_BODY.md](docs/RIGID_BODY.md)) |
 | `fly` | rigid + fly steering |
 | `fruit` | rigid + fruit biting |
 | `fluid` | stops: the fluid is not coupled to this scene yet; run it (with rigid spheres) in `fft_fluid` |
@@ -135,6 +137,25 @@ build/headless/fft_sim scenes/contact_lab.json       # same, from the headless b
 ```
 
 It prints the folder it saved, e.g. `Saved run to …/runs/2026-11-09_21-40-12`.
+
+### Rigid-body test scenes
+
+| Scene | What to look for |
+|---|---|
+| `scenes/box_drop.json` | boxes, a plank and a ball dropped on the ground come to rest without jitter; a brick sliding at 3 m/s stops after v²/(2 μ_k g) |
+| `scenes/box_tower.json` | six bricks stand until a 20 kg ball hits the top at ~0.9 s, then topple and settle |
+| `scenes/friction_ramp.json` | 20° ramp: a brick held by static friction, one that breaks loose, one that keeps sliding although static friction could hold it, one pushed uphill that stops and stays |
+| `scenes/impulse_lab.json` | zero gravity: six collisions (box-box, ball off-centre on a cube, oblique bounces with friction, a cube landing on an edge, a three-ball chain) |
+
+The ground can have its own material: in the editor, **Settings → Ground material** picks a
+RIGID material, or **+ ground_mat** creates one; its friction, static friction and restitution
+can be edited right there (or under **Materials**). In the scene file this is
+`settings.ground_material`. Without one, a body on the ground uses its own values.
+
+`python3 scripts/rigid_validation.py all` simulates the last two and writes the analytic
+answers and the differences to `docs/validation/<scene>/` (`analytic.md`,
+`differences.md`). The physics, the parameters and their references are in
+[docs/RIGID_BODY.md](docs/RIGID_BODY.md).
 
 ## 4. The fluid lab: `fft_fluid`
 
@@ -225,8 +246,8 @@ Each sphere is sampled by two shells of **body particles** (half and one and a h
 spacings inside its surface, about one per spacing² of area), like the wall layers but
 moving with the body. One coupled step (exactly `timestep`):
 
-1. `RigidBodySolver::step` (unchanged) applies gravity, moves the bodies and handles the
-   ground and sphere-sphere contacts: the bodies' predicted pose.
+1. `RigidBodySolver::step` (unchanged) applies gravity, moves the bodies and handles their
+   contacts (ground, spheres, boxes): the bodies' predicted pose.
 2. The fluid step places the body particles at that pose and sorts them into the grid.
    They count in the water density like walls (weighted by the volume each stands for).
 3. In every PBF iteration, the part of a water particle's correction caused by a body
@@ -623,13 +644,14 @@ angles in degrees.
 
 ## Scope
 
-Working: gravity, rotation integration, ground contacts, sphere/sphere normal impulses,
+Working: rigid spheres and boxes with sequential-impulse contacts (ground, sphere/sphere,
+sphere/box, box/box via separating axes + clipping), restitution, static and kinetic Coulomb
+friction, warm starting, split-impulse overlap removal, a ground material (see `docs/RIGID_BODY.md`),
 bounded-thrust fruit-seeking flies, proximity-triggered fruit shrinking, materials,
 scene/animation JSON, a standalone PBF fountain (`fft_fluid`) with two-way coupled
 rigid spheres, and standalone deformable fruit (`fft_deform`, `fft_deform_fluid`:
 corotational FEM with plasticity or TLED/NiftySim hyperelastic explicit FEM on CPU or GPU,
-contacts with ground, boxes, plates and rigid bodies, two-way coupled with the water). Not implemented: box-box/sphere-box contact, manifolds, stacking, friction
-impulses, fluid coupling with boxes and with the `fft_app` scene, Blender output for the
+contacts with ground, boxes, plates and rigid bodies, two-way coupled with the water). Not implemented: rigid broad phase, sleeping and speculative contacts, fluid coupling with boxes and with the `fft_app` scene, Blender output for the
 fluid, vorticity confinement and surface tension,
 deformables in the `fft_app` scene. Unfinished engines fail with an explicit error instead of faking results.
 See `docs/STATUS.md` and `docs/PROJECT_PLAN.md`.
@@ -646,9 +668,16 @@ panel and drawing);
 `scripts/blender_import.py` Blender renderer; `scripts/assets/` models such as the basin;
 `src/solvers/FluidGpu.cu` + `include/fft/solvers/FluidKernels.hpp` the GPU/CPU fluid phases;
 `src/solvers/TledGpu.cu` + `include/fft/solvers/TledKernels.hpp` the GPU/CPU TLED loops;
-`tests/` one regression suite per module; `docs/` interfaces, plan and `run-graph.html`.
+`src/solvers/BoxContact.cpp` box-box contact points; `scripts/rigid_validation.py` analytic
+checks of the rigid solver;
+`tests/` one regression suite per module; `docs/` interfaces, plan, `RIGID_BODY.md` (rigid physics
+and references), `validation/` and `run-graph.html`.
 
 ## References
+
+Rigid bodies (contacts, friction, impulses): see the reference list in
+[docs/RIGID_BODY.md](docs/RIGID_BODY.md#9-references), mainly E. Catto, *Iterative Dynamics with
+Temporal Coherence* (GDC 2005) and *Fast and Simple Physics using Sequential Impulses* (GDC 2006).
 
 - M. Macklin, M. Müller. *Position Based Fluids*. ACM Transactions on Graphics 32(4)
   (SIGGRAPH 2013). [Preprint](https://mmacklin.com/pbf_sig_preprint.pdf). The water solver of

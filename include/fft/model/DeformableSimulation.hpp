@@ -4,6 +4,7 @@
 #include "fft/model/FluidScene.hpp"
 #include "fft/model/Scene.hpp"
 #include "fft/solvers/FluidSolver.hpp"
+#include "fft/solvers/RigidBodySolver.hpp"
 #include "fft/solvers/TledSolver.hpp"
 #include <memory>
 namespace fft {
@@ -13,7 +14,7 @@ namespace fft {
 // that touch it (e.g. a heavy weight) and optionally PBF water. Every step has exactly
 // `timestep` seconds:
 //
-//  1. RigidBodySolver moves the rigid bodies (gravity, ground, sphere pairs); plates move.
+//  1. RigidBodySolver moves the rigid bodies (gravity, ground, body contacts); plates move.
 //  2. The body's FEM step with its contacts (DeformableContact: ground, static boxes, plates
 //     and two-way contacts with the rigid bodies), by one of two solvers:
 //     - DeformableSolver (default): implicit corotational linear FEM with plasticity; contacts
@@ -52,6 +53,7 @@ class DeformableSimulation {
   std::vector<SolidBox> solids;        // static obstacles
   std::vector<ContactPlate> plates;    // rigid plates with prescribed motion
   Scene rigid;                         // rigid bodies touching the deformable (gravity, ground_z copied each step)
+  RigidBodySolver rigidSolver;         // keeps last substep's contacts (warm starting)
   bool guideRigidBodies = false;       // rigid bodies on vertical guides (see DeformableContact)
   std::unique_ptr<FluidSolver> water;  // null without water
   std::unique_ptr<TledSolver> tled;    // null: corotational implicit solver

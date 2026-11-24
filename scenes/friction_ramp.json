@@ -1,0 +1,202 @@
+{
+  "description": "Static vs kinetic friction on a fixed 20 degree ramp (tan 20 = 0.364): one brick held by static friction, one that breaks loose, one that keeps sliding although static friction could hold it, one pushed uphill that stops and stays, one sliding on flat ground (ground_mat: mu_k = sqrt(0.4 * 0.3)). Compare with: python3 scripts/rigid_validation.py friction_ramp.",
+  "schema_version": 1,
+  "settings": {
+    "frames": 46,
+    "fps": 30,
+    "timestep": 0.004166666666666667,
+    "gravity": [
+      0,
+      0,
+      -9.81
+    ],
+    "ground_z": 0.0,
+    "solver_iterations": 10,
+    "ground_material": "ground_mat",
+    "enable_fly": false,
+    "enable_biting": false,
+    "fly_force": 2.0,
+    "bite_rate": 0.06,
+    "bite_distance": 0.15
+  },
+  "physical_materials": {
+    "slope": {
+      "type": "RIGID",
+      "density": 700.0,
+      "friction": 0.25,
+      "static_friction": 0.6,
+      "restitution": 0.0
+    },
+    "grippy": {
+      "type": "RIGID",
+      "density": 700.0,
+      "friction": 0.4,
+      "static_friction": 0.6,
+      "restitution": 0.0
+    },
+    "slippery": {
+      "type": "RIGID",
+      "density": 700.0,
+      "friction": 0.1,
+      "static_friction": 0.15,
+      "restitution": 0.0
+    },
+    "ground_mat": {
+      "type": "RIGID",
+      "density": 2000.0,
+      "friction": 0.3,
+      "static_friction": 0.5,
+      "restitution": 0.0
+    }
+  },
+  "bodies": [
+    {
+      "id": "ramp",
+      "kind": "rigid",
+      "shape": "box",
+      "position": [
+        0,
+        0,
+        1.2
+      ],
+      "size": [
+        6,
+        3,
+        0.2
+      ],
+      "mass": 100.0,
+      "rotation": [
+        0.984808,
+        0,
+        0.173648,
+        0
+      ],
+      "fixed": true,
+      "material": "slope"
+    },
+    {
+      "id": "holds",
+      "kind": "rigid",
+      "shape": "box",
+      "position": [
+        -1.341169,
+        -1.0,
+        1.900875
+      ],
+      "size": [
+        0.4,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2,
+      "rotation": [
+        0.984808,
+        0,
+        0.173648,
+        0
+      ],
+      "material": "grippy"
+    },
+    {
+      "id": "breaks",
+      "kind": "rigid",
+      "shape": "box",
+      "position": [
+        -2.280862,
+        -0.33,
+        2.242895
+      ],
+      "size": [
+        0.4,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2,
+      "rotation": [
+        0.984808,
+        0,
+        0.173648,
+        0
+      ],
+      "material": "slippery"
+    },
+    {
+      "id": "keeps-sliding",
+      "kind": "rigid",
+      "shape": "box",
+      "position": [
+        -2.280862,
+        0.33,
+        2.242895
+      ],
+      "size": [
+        0.4,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2,
+      "rotation": [
+        0.984808,
+        0,
+        0.173648,
+        0
+      ],
+      "velocity": [
+        0.939693,
+        0.0,
+        -0.34202
+      ],
+      "material": "grippy"
+    },
+    {
+      "id": "climbs",
+      "kind": "rigid",
+      "shape": "box",
+      "position": [
+        0.06837,
+        1.0,
+        1.387845
+      ],
+      "size": [
+        0.4,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2,
+      "rotation": [
+        0.984808,
+        0,
+        0.173648,
+        0
+      ],
+      "velocity": [
+        -1.409539,
+        0.0,
+        0.51303
+      ],
+      "material": "grippy"
+    },
+    {
+      "id": "ground-slider",
+      "kind": "rigid",
+      "shape": "box",
+      "position": [
+        -1.5,
+        -3,
+        0.0999
+      ],
+      "size": [
+        0.4,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2,
+      "velocity": [
+        3,
+        0,
+        0
+      ],
+      "material": "grippy"
+    }
+  ]
+}

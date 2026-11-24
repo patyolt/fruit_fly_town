@@ -1,103 +1,281 @@
+// Rigid bodies: sequential impulses with accumulated, clamped impulses (Catto 2005/2006), warm
+// started from the previous step, and a split-impulse position correction. Theory, formulas
+// and references: docs/RIGID_BODY.md.
 #include "fft/solvers/RigidBodySolver.hpp"
+#include "fft/solvers/BoxContact.hpp"
 #include <algorithm>
 #include <cmath>
+#include <vector>
 namespace fft {
 namespace {
 
-// Apply impulse j at offset r from the body's centre of mass.
-void applyImpulse(Body& b, const Vec3& r, const Vec3& j) {
-  b.velocity += b.inverseMass() * j;
-  b.angular_velocity += b.inverseInertia() * r.cross(j);
-}
+// Tuning constants (SI units), explained in docs/RIGID_BODY.md.
+constexpr double kBounceSpeed = .01;  // m/s: slower impacts do not bounce (restitution off)
+constexpr double kStickSpeed = .01;   // m/s: slower sliding counts as sticking (static friction)
+constexpr double kSlop = 1e-4;        // m: overlap that is left alone so resting contacts persist
+constexpr double kPushFactor = .2;    // fraction of the remaining overlap removed per step
+constexpr double kMatchDistance = .02; // m: a contact this close to last step's is the same one
+constexpr double kMatchNormal = .95;   // ... and its normal must be within ~18 degrees
 
-// Effective inverse mass of the body at offset r along direction d.
-double inverseMassAlong(const Body& b, const Vec3& r, const Vec3& d) {
-  return b.inverseMass() + d.dot((b.inverseInertia() * r.cross(d)).cross(r));
-}
+// What the solver needs to know about one body during a step.
+struct Solid {
+  Body* body;
+  double inverseMass;
+  Eigen::Matrix3d inverseInertia;                   // world space, fixed during the step
+  Vec3 pushVelocity = Vec3::Zero();                 // split impulse: pseudo-velocities that
+  Vec3 pushAngularVelocity = Vec3::Zero();          // only move positions, then are dropped
 
-// Gravity, then explicit position and rotation update.
-void integrate(Body& b, const Vec3& gravity, double dt) {
-  b.velocity += gravity * dt;
-  b.position += b.velocity * dt;
-  double spin = b.angular_velocity.norm();
-  if (spin > 1e-12) {
-    Eigen::Quaterniond turn(Eigen::AngleAxisd(spin * dt, b.angular_velocity / spin));
-    b.rotation = (turn * b.rotation).normalized();
+  explicit Solid(Body& b) : body(&b), inverseMass(b.inverseMass()), inverseInertia(b.inverseInertia()) {}
+
+  // Inverse of the mass "felt" when pushing at offset r along unit direction d:
+  // 1/m + (r x d)^T I^-1 (r x d). Rotation makes the body feel lighter off-centre.
+  double inverseMassAlong(const Vec3& r, const Vec3& d) const {
+    Vec3 rd = r.cross(d);
+    return inverseMass + rd.dot(inverseInertia * rd);
   }
+  Vec3 velocityAt(const Vec3& r) const { return body->velocity + body->angular_velocity.cross(r); }
+  Vec3 pushVelocityAt(const Vec3& r) const { return pushVelocity + pushAngularVelocity.cross(r); }
+  void applyImpulse(const Vec3& r, const Vec3& impulse) {
+    body->velocity += inverseMass * impulse;
+    body->angular_velocity += inverseInertia * r.cross(impulse);
+  }
+  void applyPushImpulse(const Vec3& r, const Vec3& impulse) {
+    pushVelocity += inverseMass * impulse;
+    pushAngularVelocity += inverseInertia * r.cross(impulse);
+  }
+};
+
+// One contact point between solids a and b (index into the Solid list). Everything except
+// the accumulated impulses is computed once, when the contact is found.
+struct Contact {
+  int a, b;
+  Vec3 ra, rb;          // contact point minus each centre of mass
+  Vec3 n;               // unit normal, from a towards b
+  Vec3 t1, t2;          // unit tangents (t1 = sliding direction if sliding)
+  double depth;         // overlap along n (m)
+  double kn, kt1, kt2;  // effective inverse masses along n, t1, t2
+  double bounceSpeed;   // separating speed restitution asks for (0: no bounce)
+  double mu;            // friction coefficient now: static while sticking, else kinetic
+  double kineticMu;     // a sticking contact that needs more than mu_s * normal impulse slides
+  bool remembered = false;  // existed last step (warm started): its normal impulse is reliable
+  double normalImpulse = 0, tangentImpulse1 = 0, tangentImpulse2 = 0, pushImpulse = 0;  // accumulated
+};
+
+// Velocity of b's material point at the contact relative to a's.
+Vec3 relativeVelocity(const std::vector<Solid>& solids, const Contact& c) {
+  return solids[c.b].velocityAt(c.rb) - solids[c.a].velocityAt(c.ra);
+}
+void applyImpulse(std::vector<Solid>& solids, const Contact& c, const Vec3& impulse) {  // +impulse on b
+  solids[c.a].applyImpulse(c.ra, -impulse);
+  solids[c.b].applyImpulse(c.rb, impulse);
 }
 
-// Offset from the centre to the body's lowest point: bottom of a sphere, or the
-// lowest corner of a box. This single point is the whole ground contact for now.
-Vec3 lowestPointOffset(const Body& b) {
-  if (b.shape != "box") return Vec3(0, 0, -b.radius);
+// Create a contact at world point p. Called before gravity is added, so the approach speed
+// measured here is the speed of the impact itself and not this step's gravity kick.
+void addContact(std::vector<Contact>& contacts, const std::vector<Solid>& solids, int a, int b, const Vec3& p,
+                const Vec3& n, double depth, bool bodyValuesOnly = false) {
+  const Solid &A = solids[a], &B = solids[b];
+  Contact c;
+  c.a = a, c.b = b, c.n = n, c.depth = depth;
+  c.ra = p - A.body->position;
+  c.rb = p - B.body->position;
+  c.kn = A.inverseMassAlong(c.ra, n) + B.inverseMassAlong(c.rb, n);
+  if (!(c.kn > 0)) return;  // two fixed bodies
+
+  // Material of the pair: geometric means. A ground without a ground material takes b's values.
+  const Body &x = bodyValuesOnly ? *B.body : *A.body, &y = *B.body;
+  double restitution = std::sqrt(x.restitution * y.restitution);
+  double staticFriction = std::sqrt(x.static_friction * y.static_friction);
+  double kineticFriction = std::sqrt(x.friction * y.friction);
+
+  Vec3 v = B.velocityAt(c.rb) - A.velocityAt(c.ra);
+  double normalSpeed = v.dot(n);
+  c.bounceSpeed = normalSpeed < -kBounceSpeed ? -restitution * normalSpeed : 0;
+
+  Vec3 slide = v - normalSpeed * n;
+  double slideSpeed = slide.norm();
+  bool sticking = slideSpeed < kStickSpeed;
+  c.mu = sticking ? staticFriction : kineticFriction;
+  c.kineticMu = kineticFriction;
+  c.t1 = sticking ? n.unitOrthogonal() : Vec3(slide / slideSpeed);
+  c.t2 = n.cross(c.t1);
+  c.kt1 = A.inverseMassAlong(c.ra, c.t1) + B.inverseMassAlong(c.rb, c.t1);
+  c.kt2 = A.inverseMassAlong(c.ra, c.t2) + B.inverseMassAlong(c.rb, c.t2);
+  contacts.push_back(c);
+}
+
+// Offsets from the centre to the points that can touch the ground: the bottom of a sphere,
+// or the 8 corners of a box (bit 0/1/2 of the index picks -/+ along the box's x/y/z axis).
+std::vector<Vec3> contactOffsets(const Body& b) {
+  if (b.shape != "box") return {Vec3(0, 0, -b.radius)};
   Eigen::Matrix3d R = b.rotation.toRotationMatrix();
-  Vec3 corner;
-  for (int axis = 0; axis < 3; ++axis) corner[axis] = (R(2, axis) >= 0 ? -1 : 1) * b.size[axis] / 2;
-  return R * corner;
+  std::vector<Vec3> corners;
+  for (int i = 0; i < 8; ++i)
+    corners.push_back(R * Vec3((i & 1) ? 1 : -1, (i & 2) ? 1 : -1, (i & 4) ? 1 : -1).cwiseProduct(b.size / 2));
+  return corners;
 }
 
-// Push the body out of the ground, then apply a normal (bounce) and a friction impulse.
-void resolveGroundContact(Body& b, double ground_z) {
-  Vec3 r = lowestPointOffset(b);
-  double penetration = ground_z - (b.position.z() + r.z());
-  if (penetration <= 0) return;
-  b.position.z() += penetration;
-
-  const Vec3 n = Vec3::UnitZ();
-  double normalSpeed = (b.velocity + b.angular_velocity.cross(r)).dot(n);
-  if (!(normalSpeed < 0)) return;  // already separating
-
-  // Bounce only on real impacts; slow contacts come to rest instead of jittering.
-  double restitution = normalSpeed < -.2 ? b.restitution : 0;
-  double j = -(1 + restitution) * normalSpeed / inverseMassAlong(b, r, n);
-  applyImpulse(b, r, j * n);
-
-  // Coulomb friction: oppose sliding, at most friction * normal impulse.
-  Vec3 v = b.velocity + b.angular_velocity.cross(r);
-  Vec3 tangent = v - v.dot(n) * n;
-  double slideSpeed = tangent.norm();
-  if (!(slideSpeed > 1e-10)) return;
-  tangent /= slideSpeed;
-  double frictionImpulse = std::min(b.friction * j, slideSpeed / inverseMassAlong(b, r, tangent));
-  applyImpulse(b, r, -frictionImpulse * tangent);
+// Sphere s against box x: the point of the box closest to the sphere's centre.
+void sphereBox(std::vector<Contact>& contacts, const std::vector<Solid>& solids, int s, int x) {
+  const Body &sphere = *solids[s].body, &box = *solids[x].body;
+  Eigen::Matrix3d R = box.rotation.toRotationMatrix();
+  Vec3 local = R.transpose() * (sphere.position - box.position), half = box.size / 2;
+  Vec3 closest = local.cwiseMax(-half).cwiseMin(half);
+  Vec3 offset = local - closest, normal;
+  double depth;
+  if (offset.squaredNorm() > 0) {  // centre outside the box
+    double distance = offset.norm();
+    if (distance >= sphere.radius) return;
+    normal = R * offset / distance;
+    depth = sphere.radius - distance;
+  } else {  // centre inside the box: leave through the nearest face
+    box.contains(sphere.position, normal, depth);
+    closest = R.transpose() * (sphere.position + depth * normal - box.position);
+    depth += sphere.radius;
+  }
+  addContact(contacts, solids, x, s, box.position + R * closest, normal, depth);
 }
 
-// Separate two overlapping spheres and apply a normal impulse (no friction yet).
-void resolveSpherePair(Body& a, Body& b) {
-  double totalInverseMass = a.inverseMass() + b.inverseMass();
-  if (totalInverseMass == 0) return;  // both fixed
+// All contacts at the start of the step. The ground is the last Solid.
+std::vector<Contact> findContacts(const Scene& s, const std::vector<Solid>& solids) {
+  std::vector<Contact> contacts;
+  int ground = int(s.bodies.size());
+  bool groundHasMaterial = !s.ground_material.empty();
+  for (int i = 0; i < ground; ++i) {
+    const Body& b = s.bodies[i];
+    if (b.fixed) continue;
+    for (const Vec3& r : contactOffsets(b)) {
+      double depth = s.ground_z - (b.position.z() + r.z());
+      if (depth > 0) addContact(contacts, solids, ground, i, b.position + r, Vec3::UnitZ(), depth, !groundHasMaterial);
+    }
+  }
+  auto reach = [](const Body& x) { return x.shape == "box" ? x.size.norm() / 2 : x.radius; };
+  for (int i = 0; i < ground; ++i)
+    for (int k = i + 1; k < ground; ++k) {
+      const Body &a = s.bodies[i], &b = s.bodies[k];
+      if ((a.fixed && b.fixed) || (a.position - b.position).norm() >= reach(a) + reach(b)) continue;
+      bool aBox = a.shape == "box", bBox = b.shape == "box";
+      if (aBox && bBox) {
+        for (const ContactPoint& c : boxBoxContacts(a, b)) addContact(contacts, solids, i, k, c.point, c.normal, c.depth);
+      } else if (aBox || bBox) {
+        aBox ? sphereBox(contacts, solids, k, i) : sphereBox(contacts, solids, i, k);
+      } else {
+        Vec3 d = b.position - a.position;
+        double distance = d.norm(), depth = a.radius + b.radius - distance;
+        if (depth <= 0) continue;
+        Vec3 n = distance > 1e-9 ? Vec3(d / distance) : Vec3::UnitX();
+        addContact(contacts, solids, i, k, a.position + n * (a.radius - depth / 2), n, depth);
+      }
+    }
+  return contacts;
+}
 
-  Vec3 d = b.position - a.position;
-  double dist = d.norm();
-  double overlap = a.radius + b.radius - dist;
-  if (overlap <= 0) return;
-  Vec3 n = dist > 1e-9 ? Vec3(d / dist) : Vec3::UnitX();
+// One Gauss-Seidel update of one contact's velocities. Friction first, the normal last,
+// because not penetrating matters more than friction.
+void solveVelocity(std::vector<Solid>& solids, Contact& c) {
+  // Friction: the impulse that would stop sliding, added to the running total, which must stay
+  // inside the friction disk |total| <= mu * normal impulse (Coulomb).
+  Vec3 v = relativeVelocity(solids, c);
+  Eigen::Vector2d old(c.tangentImpulse1, c.tangentImpulse2);
+  Eigen::Vector2d total = old - Eigen::Vector2d(v.dot(c.t1) / c.kt1, v.dot(c.t2) / c.kt2);
+  double limit = c.mu * c.normalImpulse;
+  if (total.norm() > limit) {
+    // Static friction is not enough: the contact starts sliding. Only a remembered contact may
+    // decide this; a new one's normal impulse is still building up during the iterations.
+    if (c.mu > c.kineticMu && c.remembered) {
+      c.mu = c.kineticMu;
+      limit = c.mu * c.normalImpulse;
+    }
+    total *= limit / total.norm();
+  }
+  applyImpulse(solids, c, (total.x() - old.x()) * c.t1 + (total.y() - old.y()) * c.t2);
+  c.tangentImpulse1 = total.x(), c.tangentImpulse2 = total.y();
 
-  // Move apart in proportion to inverse mass, leaving a tiny overlap for stability.
-  double push = std::max(0., overlap - 1e-5);
-  a.position -= n * (push * a.inverseMass() / totalInverseMass);
-  b.position += n * (push * b.inverseMass() / totalInverseMass);
+  // Normal: reach the target separating speed; the running total may only push (>= 0).
+  double normalSpeed = relativeVelocity(solids, c).dot(c.n);
+  double normalTotal = std::max(c.normalImpulse + (c.bounceSpeed - normalSpeed) / c.kn, 0.);
+  applyImpulse(solids, c, (normalTotal - c.normalImpulse) * c.n);
+  c.normalImpulse = normalTotal;
+}
 
-  double approachSpeed = (b.velocity - a.velocity).dot(n);
-  if (!(approachSpeed < 0)) return;
-  double j = -(1 + std::min(a.restitution, b.restitution)) * approachSpeed / totalInverseMass;
-  a.velocity -= a.inverseMass() * j * n;
-  b.velocity += b.inverseMass() * j * n;
+// Split impulse: the same normal update on the pseudo-velocities, aiming at a separating
+// speed that removes kPushFactor of the overlap (beyond kSlop) in this step.
+void solvePush(std::vector<Solid>& solids, Contact& c, double dt) {
+  Solid &A = solids[c.a], &B = solids[c.b];
+  double pushSpeed = (B.pushVelocityAt(c.rb) - A.pushVelocityAt(c.ra)).dot(c.n);
+  double target = kPushFactor * std::max(c.depth - kSlop, 0.) / dt;
+  double total = std::max(c.pushImpulse + (target - pushSpeed) / c.kn, 0.);
+  A.applyPushImpulse(c.ra, -(total - c.pushImpulse) * c.n);
+  B.applyPushImpulse(c.rb, (total - c.pushImpulse) * c.n);
+  c.pushImpulse = total;
+}
+
+// Key of a contact's body pair in the memory ("" = ground, which is always body a).
+std::pair<std::string, std::string> pairKey(const std::vector<Solid>& solids, const Contact& c) {
+  return {solids[c.a].body->id, solids[c.b].body->id};
+}
+
+// Symplectic Euler position update with the new velocity plus the push pseudo-velocity.
+void integratePosition(const Solid& x, double dt) {
+  Body& b = *x.body;
+  b.position += (b.velocity + x.pushVelocity) * dt;
+  Vec3 w = b.angular_velocity + x.pushAngularVelocity;
+  double spin = w.norm();
+  if (spin > 1e-12) b.rotation = (Eigen::Quaterniond(Eigen::AngleAxisd(spin * dt, w / spin)) * b.rotation).normalized();
 }
 }  // namespace
 
-void RigidBodySolver::step(Scene& s, double dt) const {
-  for (auto& b : s.bodies) {
-    if (b.fixed) continue;
-    integrate(b, s.gravity, dt);
-    resolveGroundContact(b, s.ground_z);
+void RigidBodySolver::step(Scene& s, double dt) {
+  Body ground;  // the plane z = ground_z as an immovable body (fixed: zero inverse mass)
+  ground.id = "";
+  ground.fixed = true;
+  ground.position = Vec3(0, 0, s.ground_z);
+  if (!s.ground_material.empty()) {  // the ground's own coefficients (else: each body's)
+    const auto& m = std::get<RigidMaterial>(s.materials.at(s.ground_material));
+    ground.friction = m.friction, ground.static_friction = m.static_friction, ground.restitution = m.restitution;
+  }
+  std::vector<Solid> solids(s.bodies.begin(), s.bodies.end());
+  solids.emplace_back(ground);
+
+  std::vector<Contact> contacts = findContacts(s, solids);  // 1. contacts (before gravity)
+
+  // Warm starting: a contact that existed last step (same bodies, point within kMatchDistance
+  // where body b carried it, similar normal) starts from last step's impulses.
+  for (Contact& c : contacts) {
+    auto found = remembered.find(pairKey(solids, c));
+    if (found == remembered.end()) continue;
+    const Body& b = *solids[c.b].body;
+    Vec3 point = b.position + c.rb;
+    const Memory* best = nullptr;
+    double bestDistance = kMatchDistance;
+    for (const Memory& m : found->second) {
+      double distance = (b.position + b.rotation * m.localPoint - point).norm();
+      if (distance < bestDistance && m.normal.dot(c.n) > kMatchNormal) best = &m, bestDistance = distance;
+    }
+    if (!best) continue;
+    c.remembered = true;
+    c.normalImpulse = best->normalImpulse;
+    c.tangentImpulse1 = best->tangentImpulse.dot(c.t1);  // last friction impulse, projected
+    c.tangentImpulse2 = best->tangentImpulse.dot(c.t2);  // onto this step's tangent plane
   }
 
-  // Sphere-sphere contacts, repeated so chains of contacts settle.
-  // TODO (milestone): box-box and sphere-box contacts, manifolds, friction.
-  for (int iteration = 0; iteration < s.solver_iterations; ++iteration)
-    for (size_t i = 0; i < s.bodies.size(); ++i)
-      for (size_t k = i + 1; k < s.bodies.size(); ++k)
-        if (s.bodies[i].shape == "sphere" && s.bodies[k].shape == "sphere") resolveSpherePair(s.bodies[i], s.bodies[k]);
+  for (auto& b : s.bodies)                                   // 2. gravity
+    if (!b.fixed) b.velocity += s.gravity * dt;
+  for (const Contact& c : contacts)                          // 3. velocity impulses: apply the
+    applyImpulse(solids, c, c.normalImpulse * c.n + c.tangentImpulse1 * c.t1 + c.tangentImpulse2 * c.t2);
+  for (int i = 0; i < s.solver_iterations; ++i)              //    warm start, then iterate
+    for (Contact& c : contacts) solveVelocity(solids, c);
+  for (int i = 0; i < s.solver_iterations; ++i)              // 4. overlap removal
+    for (Contact& c : contacts) solvePush(solids, c, dt);
+
+  remembered.clear();  // remember this step's impulses for the next step
+  for (const Contact& c : contacts) {
+    const Body& b = *solids[c.b].body;
+    remembered[pairKey(solids, c)].push_back({b.rotation.inverse() * c.rb, c.n,
+                                              c.tangentImpulse1 * c.t1 + c.tangentImpulse2 * c.t2, c.normalImpulse});
+  }
+
+  for (size_t i = 0; i < s.bodies.size(); ++i)               // 5. positions
+    if (!s.bodies[i].fixed) integratePosition(solids[i], dt);
 }
 }

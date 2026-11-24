@@ -18,7 +18,7 @@ add_library(fft_core STATIC
   src/materials/HyperelasticMaterial.cpp
   src/model/TetMesh.cpp src/model/DeformableBody.cpp src/model/DeformableSimulation.cpp
   src/interactions/DeformableContact.cpp
-  src/solvers/RigidBodySolver.cpp src/solvers/FluidSolver.cpp src/solvers/DeformableSolver.cpp src/solvers/TledSolver.cpp
+  src/solvers/RigidBodySolver.cpp src/solvers/BoxContact.cpp src/solvers/FluidSolver.cpp src/solvers/DeformableSolver.cpp src/solvers/TledSolver.cpp
   src/agents/FlyController.cpp src/interactions/FruitInteraction.cpp
   src/io/SceneIO.cpp
   src/model/FluidSimulation.cpp src/model/FountainEmitter.cpp src/io/FluidSceneIO.cpp src/io/FluidRun.cpp

@@ -4,29 +4,6 @@
 namespace fft {
 
 namespace {
-// Normal and depth of a point inside a rigid body (false if outside). Box: the nearest face.
-bool insideRigid(const Body& b, const Vec3& p, Vec3& normal, double& depth) {
-  if (b.shape == "sphere") {
-    Vec3 d = p - b.position;
-    double distance = d.norm();
-    if (distance >= b.radius) return false;
-    normal = distance > 1e-12 ? Vec3(d / distance) : Vec3::UnitZ();
-    depth = b.radius - distance;
-    return true;
-  }
-  Eigen::Matrix3d R = b.rotation.toRotationMatrix();
-  Vec3 local = R.transpose() * (p - b.position), half = b.size / 2;
-  depth = 1e300;
-  int axis = 0;
-  for (int a = 0; a < 3; ++a) {
-    double inside = half[a] - std::abs(local[a]);
-    if (inside <= 0) return false;
-    if (inside < depth) depth = inside, axis = a;
-  }
-  normal = R.col(axis) * (local[axis] >= 0 ? 1.0 : -1.0);
-  return true;
-}
-
 // Static box: leave through the nearest face.
 bool insideBox(const SolidBox& box, const Vec3& p, Vec3& normal, double& depth) {
   if (!((p.array() > box.min.array()).all() && (p.array() < box.max.array()).all())) return false;
@@ -59,7 +36,7 @@ bool DeformableContact::find(const Vec3& p, Hit& hit) const {
     if (plates[k].inside(p, depth)) consider(plates[k].normal(), depth, plates[k].velocity, -1, int(k));
   for (size_t k = 0; k < rigid.size(); ++k) {
     const Body& b = rigid[k];
-    if (!insideRigid(b, p, normal, depth)) continue;
+    if (!b.contains(p, normal, depth)) continue;
     Vec3 velocity = b.fixed ? Vec3::Zero() : Vec3(b.velocity + b.angular_velocity.cross(p - b.position));
     consider(normal, depth, velocity, int(k), -1);
   }
