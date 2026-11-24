@@ -158,4 +158,42 @@ int main() {
   double rollStop = 2 * 2 / (2 * 5. / 7 * .1 * g) - 2. / 240 / 2;
   require(near(rolling.bodies[1].position.x(), rollStop, .005 * rollStop), "Rolling resistance must stop the ball after 7 v0^2 / (10 c g)");
   require(rolling.bodies[1].velocity.norm() < 1e-3 && rolling.bodies[1].angular_velocity.norm() < 1e-2, "Stopped ball must stay");
+
+  // 8. Sleeping: a stack of three bricks at rest falls asleep as one island and does not move;
+  //    a ball thrown at the top brick wakes the whole island; a velocity set from outside
+  //    (e.g. a fly's thrust) wakes a sleeping body.
+  fft::Scene sleepy;
+  sleepy.sleeping = true;
+  brick.velocity.setZero();
+  for (int k = 0; k < 3; ++k) {
+    brick.id = "brick-" + std::to_string(k);
+    brick.position = {0, 0, .1 + .2 * k - 1e-4 * (k + 1)};
+    sleepy.bodies.push_back(brick);
+  }
+  fft::Body thrown;
+  thrown.id = "thrown";
+  thrown.radius = .1;
+  thrown.mass = 5;
+  thrown.position = {-3, 0, 3};  // far away, launched later
+  thrown.fixed = true;
+  sleepy.bodies.push_back(thrown);
+  fft::Body loner = brick;
+  loner.id = "loner";
+  loner.position = {3, 3, .1 - 1e-4};
+  sleepy.bodies.push_back(loner);
+  fft::RigidBodySolver sleepSolver;
+  for (int i = 0; i < 240; ++i) sleepSolver.step(sleepy, 1. / 240);
+  for (int k = 0; k < 3; ++k) require(sleepSolver.isAsleep("brick-" + std::to_string(k)), "Resting stack must fall asleep");
+  fft::Vec3 topBefore = sleepy.bodies[2].position;
+  for (int i = 0; i < 240; ++i) sleepSolver.step(sleepy, 1. / 240);
+  require(sleepy.bodies[2].position == topBefore, "A sleeping body must not move");
+  sleepy.bodies[4].velocity = {0, 0, 1};  // pushed from outside
+  sleepSolver.step(sleepy, 1. / 240);
+  require(!sleepSolver.isAsleep("loner") && sleepSolver.isAsleep("brick-0"), "Outside push wakes only that body");
+  sleepy.bodies[3].fixed = false;  // throw the ball at the top brick: v = 8 m/s, lands at t = 0.375 s
+  sleepy.bodies[3].position = {-3, 0, .5 + .5 * g * .375 * .375};
+  sleepy.bodies[3].velocity = {8, 0, 0};
+  for (int i = 0; i < 120; ++i) sleepSolver.step(sleepy, 1. / 240);
+  for (int k = 0; k < 3; ++k) require(!sleepSolver.isAsleep("brick-" + std::to_string(k)), "A hit wakes the whole island");
+  require(sleepy.bodies[2].position.x() > topBefore.x() + .05, "The hit brick must move");
 }

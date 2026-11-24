@@ -54,6 +54,7 @@ void readSettings(const json& p, Scene& s) {
   s.ground_z = p.value("ground_z", s.ground_z);
   s.solver_iterations = p.value("solver_iterations", s.solver_iterations);
   s.ground_material = p.value("ground_material", s.ground_material);
+  s.sleeping = p.value("sleeping", s.sleeping);
   s.enable_fly = p.value("enable_fly", s.enable_fly);
   s.enable_biting = p.value("enable_biting", s.enable_biting);
   s.fly_force = p.value("fly_force", s.fly_force);
@@ -125,6 +126,7 @@ json settingsToJson(const Scene& s) {
           {"ground_z", s.ground_z},
           {"solver_iterations", s.solver_iterations},
           {"ground_material", s.ground_material},
+          {"sleeping", s.sleeping},
           {"enable_fly", s.enable_fly},
           {"enable_biting", s.enable_biting},
           {"fly_force", s.fly_force},

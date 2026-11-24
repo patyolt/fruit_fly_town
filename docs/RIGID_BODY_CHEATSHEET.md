@@ -6,12 +6,13 @@ The short version of [RIGID_BODY.md](RIGID_BODY.md) (section numbers in brackets
 (uniform density). Fixed bodies and the ground have inverse mass 0.
 
 **One step** [2], in order:
-1. Find contacts, before gravity.
+1. Find contacts, before gravity (broad phase first; sleeping bodies are skipped).
 2. Warm start them.
 3. Add gravity.
 4. Velocity impulses.
 5. Split-impulse overlap removal.
 6. Update positions (symplectic Euler).
+7. Islands that have been still for 0.5 s fall asleep (if `sleeping` is on).
 
 **Contacts** [3]:
 - **Ground:** box corners or the sphere's bottom point.
@@ -20,7 +21,9 @@ The short version of [RIGID_BODY.md](RIGID_BODY.md) (section numbers in brackets
   - the separating axis test over 15 axes gives the normal and the depth (Gottschalk et al.);
   - the touching face is clipped against the other box's face (Sutherland–Hodgman), giving up to 8 points;
   - for two edges, a single point between them.
-- **Pairs:** all pairs are tested, after a bounding-sphere check.
+- **Broad phase** [3.5]: sweep and prune. Bounding boxes are sorted along x, and only pairs whose
+  boxes overlap reach the exact test. Bodies lie inside their boxes, so no contact is missed;
+  results are byte-identical to testing all pairs.
 
 **Solver** [4.3]: Catto's sequential impulses.
 - Each contact keeps a running total of its impulse, and it is the total that gets clamped:
@@ -30,6 +33,10 @@ The short version of [RIGID_BODY.md](RIGID_BODY.md) (section numbers in brackets
 - `solver_iterations` passes per step. In each pass: friction, then rolling resistance, then the normal impulse.
 
 **Warm starting** [4.5]: each contact starts from last step's impulses instead of zero. Contacts are matched by the same body pair and a point within 2 cm. As a result, a 6-brick tower stands still with 4 passes.
+
+**Sleeping** [3.6]: bodies connected by contacts form an island. An island that has been still
+(< 1 cm/s, < 2°/s) for 0.5 s freezes: no gravity, no contacts, no solving. It wakes as a whole when
+an awake body touches it or something changes it from outside. Box2D's thresholds.
 
 **Restitution** [4.2]:
 - Newton's law: separation speed = −e × approach speed.
@@ -54,12 +61,18 @@ The short version of [RIGID_BODY.md](RIGID_BODY.md) (section numbers in brackets
 **Validated** [7]:
 - The impulse lab matches the analytic values to 1e-12.
 - Friction ramp, sliding stop distance and rolling stop distance are within 0.5%. The only systematic gap is symplectic Euler's −v₀·dt/2.
+- Plank drops (exact event-driven analytic bounces):
+  - 1st impact: median 2.8% at dt = 1/240, 0.6% at 1/960;
+  - flat drop: rebounds within 0.2–0.8%;
+  - the main error is contacts found up to one step late; near-flat double impacts are excluded and reported.
+- Town of 1600 planks: 6.6× faster with sleeping. The broad phase alone saves 7–19%, because the contacts, not the pair tests, dominate.
 
-**Not yet** [8]: broad phase, sleeping, speculative contacts (fast flies), gyroscopic term.
+**Not yet** [8]: speculative contacts / time of impact (late detection, fast flies), gyroscopic term.
 
 **Main references**:
 - Catto, GDC 2005 and GDC 2006 (sequential and accumulated impulses, warm starting).
 - Catto, Solver2D blog post, 2024 (split impulse versus Baumgarte).
 - Mirtich 1996 (effective mass at a contact).
+- Baraff 1992 and Cohen et al. 1995 (sweep and prune); Catto, Simulation Islands, 2023 (sleeping).
 - Guendelman, Bridson & Fedkiw 2003.
 - Ericson 2005 (collision geometry).

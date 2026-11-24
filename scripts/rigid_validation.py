@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Rigid-body validation: analytic answers vs. the simulation (not part of the CTest suite).
 
-    python3 scripts/rigid_validation.py [impulse_lab|friction_ramp|all]
+    python3 scripts/rigid_validation.py [impulse_lab|friction_ramp|plank_drops|all] [--new-scene]
 
 For each case the script reads the initial conditions from scenes/<case>.json, computes the
 analytic result, runs build/dev/fft_sim on the scene (rigid module, saved under runs/), and
@@ -374,6 +374,335 @@ def friction_ramp():
     print((out / "differences.md").read_text())
 
 
+# ------------------------------------------------------------------ plank drops
+# Planar motion: every plank is tilted and spins only about its own y axis (= world y, a
+# principal axis, so the free flight is exactly a parabola plus constant spin, as integrated)
+# and moves in x and z. An impact is then one point in the plane (a bottom edge = two symmetric
+# corners), solved exactly with Newton restitution and Coulomb friction (the solution the
+# solver's iterations converge to). Event-driven: fly to the exact moment a corner reaches the
+# ground, apply the impulse, repeat, until the plank comes to rest or several corners touch.
+BOUNCE_SPEED = 0.01  # m/s, kBounceSpeed in RigidBodySolver.cpp
+PLANK_CASES = [  # name, size (x, y, z), tilt (deg), spin (rad/s), vx, vz, height of lowest corner, e, mu_k, mu_s
+    ("flat-drop", [1.0, 0.3, 0.15], 0, 0, 0, 0, 1.0, 0.5, 0.5, 0.7),
+    ("edge-drop-30", [1.0, 0.3, 0.15], 30, 0, 0, 0, 1.0, 0.5, 0.5, 0.7),
+    ("spinning-toss", [0.8, 0.2, 0.1], 0, 8, 1.0, 2.0, 0.5, 0.4, 0.4, 0.6),
+    ("skimming", [1.2, 0.3, 0.06], -5, 0, 4.0, -0.5, 0.15, 0.3, 0.3, 0.4),
+    ("sticking-corner", [0.6, 0.3, 0.2], 20, 0, 1.5, 0, 0.6, 0.3, 1.0, 1.2),
+]
+
+
+def make_plank_drops_scene(seed=7, count=20):
+    import random
+    rng = random.Random(seed)
+    cases = list(PLANK_CASES)
+    for i in range(count):
+        mu_k = round(rng.uniform(0.2, 0.8), 3)
+        cases.append((f"random-{i:02d}", [round(rng.uniform(0.3, 1.5), 3), round(rng.uniform(0.1, 0.4), 3), round(rng.uniform(0.05, 0.3), 3)],
+                      round(rng.uniform(0, 180), 2), round(rng.uniform(-6, 6), 3), round(rng.uniform(-2, 2), 3), round(rng.uniform(-2, 2), 3),
+                      round(rng.uniform(0.3, 1.5), 3), round(rng.uniform(0.1, 0.7), 3), mu_k, round(mu_k + rng.uniform(0, 0.3), 3)))
+    bodies = []
+    for lane, (name, size, tilt, spin, vx, vz, height, e, mu_k, mu_s) in enumerate(cases):
+        th = math.radians(tilt)
+        low = min(-cx * math.sin(th) + cz * math.cos(th) for cx in (-size[0] / 2, size[0] / 2) for cz in (-size[2] / 2, size[2] / 2))
+        bodies.append({"id": name, "kind": "rigid", "shape": "box", "position": [0, 2.0 * lane, round(height - low, 9)],
+                       "rotation": [math.cos(th / 2), 0, math.sin(th / 2), 0], "size": size,
+                       "mass": round(700 * size[0] * size[1] * size[2], 4), "velocity": [vx, 0, vz], "angular_velocity": [0, spin, 0],
+                       "restitution": e, "friction": mu_k, "static_friction": mu_s})
+    scene = {"description": f"Plank drops (validation): {len(PLANK_CASES)} chosen and {count} random planks (seed {seed}), "
+             "tilted and spinning about y only, bouncing on the ground until rest. Compare with: "
+             "python3 scripts/rigid_validation.py plank_drops (regenerate: ... plank_drops --new-scene).",
+             "schema_version": 1,
+             "settings": {"frames": 721, "fps": 240, "timestep": 1 / 240, "gravity": [0, 0, -9.81], "ground_z": 0.0,
+                          "solver_iterations": 10, "enable_fly": False, "enable_biting": False, "fly_force": 2.0,
+                          "bite_rate": 0.06, "bite_distance": 0.15},
+             "physical_materials": {}, "bodies": bodies}
+    (ROOT / "scenes" / "plank_drops.json").write_text(json.dumps(scene, indent=2) + "\n")
+
+
+class Planar:
+    """x, z, tilt th (about y), vx, vz, w of a plank; size L = (x, y, z) edges."""
+    def __init__(self, b, g):
+        self.L, self.g = b["size"], g
+        q = b["rotation"]
+        self.x, self.z, self.th = b["position"][0], b["position"][2], 2 * math.atan2(q[2], q[0])
+        self.vx, self.vz, self.w = b["velocity"][0], b["velocity"][2], b.get("angular_velocity", [0, 0, 0])[1]
+        self.m = b["mass"]
+        self.I = self.m * (self.L[0] ** 2 + self.L[2] ** 2) / 12
+        self.e, self.mu_k = b["restitution"], b["friction"]
+        self.mu_s = b.get("static_friction", self.mu_k)
+
+    def corners(self, th):  # (x, z) offsets of the four edges in the plane
+        c, s = math.cos(th), math.sin(th)
+        return [(cx * c + cz * s, -cx * s + cz * c) for cx in (-self.L[0] / 2, self.L[0] / 2) for cz in (-self.L[2] / 2, self.L[2] / 2)]
+
+    def lowest(self, t):
+        z = self.z + self.vz * t - 0.5 * self.g * t * t
+        return min(z + oz for _, oz in self.corners(self.th + self.w * t))
+
+    def advance(self, t):
+        self.x += self.vx * t
+        self.z += self.vz * t - 0.5 * self.g * t * t
+        self.vz -= self.g * t
+        self.th += self.w * t
+
+    def next_hit(self, t_max, step=2e-4):
+        t0, h0 = 1e-7, self.lowest(1e-7)
+        t = t0
+        while t < t_max:
+            t1 = min(t + step, t_max)
+            if self.lowest(t1) <= 0 and h0 > 0:
+                lo, hi = t, t1
+                for _ in range(60):
+                    mid = (lo + hi) / 2
+                    lo, hi = (mid, hi) if self.lowest(mid) > 0 else (lo, mid)
+                return hi
+            t, h0 = t1, self.lowest(t1)
+        return None
+
+    def impact(self, window=0.0):
+        """Exact impulse at the lowest corner. Returns (regime, normal impulse, near) or None at rest;
+        near = another corner would reach the ground within `window` seconds (a near-flat landing
+        that a time-stepping simulation resolves as one simultaneous impact)."""
+        cs = sorted(self.corners(self.th), key=lambda c: c[1])
+        rx, rz = cs[0]
+        near = False
+        if cs[1][1] - cs[0][1] < 1e-7:  # a whole face lands: only the symmetric case has a single answer
+            if abs(self.w) > 1e-9 or abs(self.vx) > 1e-9: return ("multi", 0, True)
+            rx, rz = (cs[0][0] + cs[1][0]) / 2, cs[0][1]
+        else:
+            ox, oz = cs[1]
+            approach = -(self.vz - self.w * ox)  # downward speed of the second-lowest corner
+            near = approach > 0 and (oz - rz) < approach * window
+        upx, upz = self.vx + self.w * rz, self.vz - self.w * rx
+        if upz > -BOUNCE_SPEED: return None
+        m, I = self.m, self.I
+        K = [[1 / m + rz * rz / I, -rx * rz / I], [-rx * rz / I, 1 / m + rx * rx / I]]
+        dvz = -self.e * upz - upz
+        det = K[0][0] * K[1][1] - K[0][1] * K[1][0]
+        px = (K[1][1] * -upx - K[0][1] * dvz) / det  # sticking: tangential velocity -> 0
+        pz = (-K[1][0] * -upx + K[0][0] * dvz) / det
+        mu = self.mu_s if abs(upx) < STICK_SPEED else self.mu_k
+        regime = "sticks"
+        if abs(px) > mu * pz:  # sliding: friction at the Coulomb limit
+            sign = math.copysign(1, px)
+            pz = dvz / (K[1][0] * sign * mu + K[1][1])
+            px, regime = sign * mu * pz, "slides"
+        self.vx += px / m
+        self.vz += pz / m
+        self.w += (rz * px - rx * pz) / I
+        return (regime, pz, near)
+
+
+def plank_events(b, g, T, window=0.0):
+    st, t, events = Planar(b, g), 0.0, []
+    while t < T and len(events) < 30:
+        dt = st.next_hit(T - t)
+        if dt is None: break
+        st.advance(dt)
+        t += dt
+        out = st.impact(window)
+        if out is None: events.append({"t": t, "kind": "rest"}); break
+        if out[0] == "multi": events.append({"t": t, "kind": "multi"}); break
+        events.append({"t": t, "kind": out[0], "vx": st.vx, "vz": st.vz, "w": st.w, "x": st.x, "near": out[2]})
+    return events
+
+
+def plank_measure(frames, id, L, g, dt_sim, t):
+    """Velocity state of a simulated plank at frame time t, if it is in free flight there."""
+    k = frame_at(frames, t)
+    if k < 1 or k + 1 >= len(frames): return None
+    def planar(j):
+        (x, _, z), q = pose(frames, j, id)
+        th = 2 * math.atan2(q[2], q[0])
+        low = min(-cx * math.sin(th) + cz * math.cos(th) for cx in (-L[0] / 2, L[0] / 2) for cz in (-L[2] / 2, L[2] / 2))
+        return x, z, th, z + low
+    a, b, c = planar(k - 1), planar(k), planar(k + 1)
+    if min(a[3], b[3], c[3]) < 1e-3: return None  # touching the ground: not free flight
+    span = frames[k + 1]["time"] - frames[k - 1]["time"]
+    dth = (c[2] - a[2] + math.pi) % (2 * math.pi) - math.pi
+    # Symplectic Euler moves along an exact parabola whose velocity is the central difference (the
+    # stored velocity variable is g dt / 2 larger, it is updated before the position); the motion
+    # that can be seen, and that is compared, is the parabola.
+    return {"t": frames[k]["time"], "x": b[0], "z": b[1], "th": b[2], "vx": (c[0] - a[0]) / span,
+            "vz_path": (c[1] - a[1]) / span, "w": dth / span, "dt": dt_sim, "g": g}
+
+
+def plank_takeoff(m, L, back):
+    """Trace the measured free flight backwards to the moment the lowest corner left the ground:
+    the simulation's own impact time and the rebound velocity right after it."""
+    st = Planar.__new__(Planar)
+    st.L, st.g = L, m["g"]
+    st.x, st.z, st.th, st.vx, st.vz, st.w = m["x"], m["z"], m["th"], m["vx"], m["vz_path"], m["w"]
+    tau, step = 0.0, 2e-4
+    while tau > -back:
+        if st.lowest(tau - step) <= 0:
+            lo, hi = tau - step, tau
+            for _ in range(60):
+                mid = (lo + hi) / 2
+                lo, hi = (lo, mid) if st.lowest(mid) > 0 else (mid, hi)
+            return m["t"] + hi, m["vz_path"] - m["g"] * hi
+        tau -= step
+    return None
+
+
+def plank_compare(scene, frames):
+    g = -scene["settings"]["gravity"][2]
+    dt_sim = scene["settings"]["timestep"]
+    T = (scene["settings"]["frames"] - 1) / scene["settings"]["fps"]
+    rows, skipped = [], 0
+    for b in scene["bodies"]:
+        ev = plank_events(b, g, T, 2 * dt_sim)
+        bounces = [e for e in ev if e["kind"] in ("sticks", "slides")]
+        for k, e in enumerate(bounces):
+            if e["near"]:  # near-simultaneous double impact: not comparable, and neither is anything after it
+                skipped += len(bounces) - k
+                break
+            end = ev[k + 1]["t"] if k + 1 < len(ev) else T
+            if end - e["t"] < 6 * dt_sim: continue  # flight too short to measure
+            m = plank_measure(frames, b["id"], b["size"], g, dt_sim, (e["t"] + end) / 2)
+            if m is None: continue
+            takeoff = plank_takeoff(m, b["size"], m["t"] - e["t"] + 4 * dt_sim)
+            if takeoff is None: continue
+            t_sim, vz_sim = takeoff
+            half = b["size"][0] / 2
+            scale = math.sqrt(e["vx"] ** 2 + e["vz"] ** 2 + (e["w"] * half) ** 2)
+            err = math.sqrt((m["vx"] - e["vx"]) ** 2 + (vz_sim - e["vz"]) ** 2 + ((m["w"] - e["w"]) * half) ** 2)
+            rows.append({"id": b["id"], "k": k + 1, "regime": e["kind"], "t": e["t"], "a": (e["vx"], e["vz"], e["w"]),
+                         "s": (m["vx"], vz_sim, m["w"]), "rel": err / scale if scale > 0 else 0, "abs": err,
+                         "dt_hit": t_sim - e["t"]})
+    return rows, skipped
+
+
+def plank_drops(new_scene=False):
+    if new_scene or not (ROOT / "scenes" / "plank_drops.json").exists(): make_plank_drops_scene()
+    scene = json.loads((ROOT / "scenes" / "plank_drops.json").read_text())
+    g = -scene["settings"]["gravity"][2]
+    T = (scene["settings"]["frames"] - 1) / scene["settings"]["fps"]
+    out = OUT / "plank_drops"
+    out.mkdir(parents=True, exist_ok=True)
+
+    # analytic.md: every plank's impact sequence
+    lines = ["# Plank drops: analytic results", "",
+             "Generated by `scripts/rigid_validation.py` from `scenes/plank_drops.json`. Each plank moves in the x-z plane and",
+             "spins about y only (a principal axis: the free flight is a parabola plus constant spin). At each impact the",
+             "lowest edge (two symmetric corners) gets the exact Newton-Coulomb impulse: with r = contact - centre and",
+             "K = [[1/m + rz^2/I, -rx rz/I], [-rx rz/I, 1/m + rx^2/I]], solve K P = (-u_x, -(1+e) u_z) (contact stops sliding);",
+             "if |P_x| > mu P_z the contact slides instead: P_x = sign mu P_z. mu = mu_s if the slip speed is below 1 cm/s,",
+             "else mu_k. Impacts slower than 1 cm/s do not bounce (rest). The sequence stops at rest, when a whole face",
+             "lands while moving (several corners at once: no single analytic answer), or after 30 impacts.", ""]
+    for b in scene["bodies"]:
+        ev = plank_events(b, g, T)
+        lines.append(f"## {b['id']}  (size {b['size']}, e = {b['restitution']}, mu_k = {b['friction']}, mu_s = {b['static_friction']})")
+        lines.append("")
+        lines.append("| # | t (s) | regime | vx after | vz after | w after |")
+        lines.append("|---|---|---|---|---|---|")
+        for k, e in enumerate(ev):
+            if e["kind"] in ("rest", "multi"):
+                lines.append(f"| {k + 1} | {e['t']:.4f} | {'comes to rest (impact < 1 cm/s)' if e['kind'] == 'rest' else 'face lands while moving: sequence ends'} | | | |")
+            else:
+                lines.append(f"| {k + 1} | {e['t']:.4f} | {e['kind']} | {e['vx']:+.4f} | {e['vz']:+.4f} | {e['w']:+.4f} |")
+        lines.append("")
+    (out / "analytic.md").write_text("\n".join(lines) + "\n")
+
+    run, frames = simulate("plank_drops")
+    rows, skipped = plank_compare(scene, frames)
+    # same planks with a 4x smaller timestep (first order: errors should shrink ~4x)
+    import tempfile
+    fine = json.loads(json.dumps(scene))
+    fine["settings"]["timestep"] = scene["settings"]["timestep"] / 4
+    with tempfile.TemporaryDirectory() as tmp:
+        path = pathlib.Path(tmp) / "plank_drops_fine.json"
+        path.write_text(json.dumps(fine))
+        res = subprocess.run([str(SIM), str(path), "rigid"], capture_output=True, text=True, check=True)
+        fine_frames = json.loads((pathlib.Path(re.search(r"Saved run to (.*)", res.stdout).group(1).strip()) / "animation.json").read_text())["frames"]
+    fine_rows, fine_skipped = plank_compare(fine, fine_frames)
+
+    def summary(rs, k):
+        rel = sorted(r["rel"] for r in rs if r["k"] == k)
+        if not rel: return "–", "–", "–", 0
+        return f"{100 * rel[len(rel) // 2]:.2f} %", f"{100 * sum(rel) / len(rel):.2f} %", f"{100 * rel[-1]:.2f} %", len(rel)
+
+    lines = ["# Plank drops: simulation vs analytic", "",
+             f"Simulated with `build/dev/fft_sim scenes/plank_drops.json rigid` (run `{run.relative_to(ROOT)}`), timestep "
+             f"{scene['settings']['timestep']:.6f} s, {scene['settings']['solver_iterations']} solver iterations, one frame per step.",
+             "After every impact the simulated velocity state (vx, vz, w) is measured in the middle of the following flight",
+             "(central differences of the frames, exact in free flight). The simulated flight is traced back to the moment its",
+             "corner left the ground (the simulation's own impact time), which gives the rebound velocity right after the",
+             "impact. Error = |(dvx, dvz, dw L/2)| / |(vx, vz, w L/2)|: the relative error of the rebound velocity of the",
+             "plank's ends. The difference in impact time is reported separately.", "",
+             f"Not compared: impacts where a second corner reaches the ground within 2 steps (a near-flat landing: the",
+             f"simulation resolves both corners as one simultaneous impact, the analytic sequence one after the other; both",
+             f"are valid models of a nearly simultaneous double impact but give different rebounds) and every later impact",
+             f"of that plank: {skipped} impacts at dt = 1/240, {fine_skipped} at dt = 1/960.", "",
+             "## Statistics by impact number", "",
+             "| impact | compared (1/240) | median | mean | max | median \\|dt hit\\| | compared (1/960) | median | mean | max | median \\|dt hit\\| |",
+             "|---|---|---|---|---|---|---|---|---|---|---|"]
+    def median_hit(rs, k):
+        d = sorted(abs(r["dt_hit"]) for r in rs if r["k"] == k)
+        return f"{1000 * d[len(d) // 2]:.1f} ms" if d else "–"
+    for k in range(1, 1 + max([r["k"] for r in rows + fine_rows] + [0])):
+        d1, m1, x1, n1 = summary(rows, k)
+        d4, m4, x4, n4 = summary(fine_rows, k)
+        lines.append(f"| {k} | {n1} | {d1} | {m1} | {x1} | {median_hit(rows, k)} | {n4} | {d4} | {m4} | {x4} | {median_hit(fine_rows, k)} |")
+    fine_by = {(r["id"], r["k"]): r for r in fine_rows}
+    named = [r for r in rows if not r["id"].startswith("random")]
+    lines += ["", "## Chosen planks", "", "| plank | impact | regime | t (s) | analytic (vx, vz, w) | simulated (vx, vz, w) | error | error at dt/4 |", "|---|---|---|---|---|---|---|---|"]
+    for r in named:
+        f = fine_by.get((r["id"], r["k"]))
+        lines.append(f"| {r['id']} | {r['k']} | {r['regime']} | {r['t']:.3f} | {fmt(r['a'])} | {fmt(r['s'])} | {100 * r['rel']:.2f} % | "
+                     + (f"{100 * f['rel']:.2f} % |" if f else "– |"))
+    lines += ["", "## Random planks (first three impacts)", "", "| plank | impact | regime | error | error at dt/4 |", "|---|---|---|---|---|"]
+    for r in rows:
+        if r["id"].startswith("random") and r["k"] <= 3:
+            f = fine_by.get((r["id"], r["k"]))
+            lines.append(f"| {r['id']} | {r['k']} | {r['regime']} | {100 * r['rel']:.2f} % | {(f"{100 * f['rel']:.2f} %") if f else "–"} |")
+
+    # the flat drop: the whole bounce series until rest
+    flat = next(b for b in scene["bodies"] if b["id"] == "flat-drop")
+    ev = plank_events(flat, g, T)
+    def bounces(frs):
+        zs = [(f["time"], next(b for b in f["bodies"] if b["id"] == "flat-drop")["position"][2] - flat["size"][2] / 2) for f in frs]
+        hits_, peaks_ = [], []
+        for (t0, z0), (t1, z1), (t2, z2) in zip(zs, zs[1:], zs[2:]):
+            if z1 < z0 and z1 <= z2 and z1 < 2e-3: hits_.append(t1)
+            if z1 > z0 and z1 >= z2 and z1 > 1e-4: peaks_.append((t1, z1))
+        return hits_, peaks_
+    sim_hits, peaks = bounces(frames)
+    _, fine_peaks = bounces(fine_frames)
+    lines += ["", "## The flat drop until rest (e = 0.5, from 1 m)", "",
+              "Analytic: every impact keeps the plank level, the rebound speed is e times the impact speed, so the k-th",
+              "apex is e^(2k) h and the bounces stop when the impact speed falls below 1 cm/s.", "",
+              "| bounce | analytic impact time (s) | simulated (lowest frame) | analytic apex (m) | simulated apex (m) | at dt/4 |", "|---|---|---|---|---|---|"]
+    hits = [e for e in ev if e["kind"] in ("sticks", "slides")]
+    for k, e in enumerate(hits):
+        apex_a = e["vz"] ** 2 / (2 * g)
+        st = f"{sim_hits[k]:.4f}" if k < len(sim_hits) else "–"
+        sp = f"{peaks[k][1]:.5f}" if k < len(peaks) else "–"
+        fp = f"{fine_peaks[k][1]:.5f}" if k < len(fine_peaks) else "–"
+        lines.append(f"| {k + 1} | {e['t']:.4f} | {st} | {apex_a:.5f} | {sp} | {fp} |")
+    rest = next((e["t"] for e in ev if e["kind"] == "rest"), None)
+    lines += ["", f"Analytic: {len(hits)} bounces, at rest from t = {rest:.4f} s. Simulated: {len(peaks)} rebounds above 0.1 mm "
+              f"({len(fine_peaks)} at dt/4).", "",
+              "## Where the differences come from", "",
+              "- Contacts are found at the start of a step, after a corner has already crossed the ground: the impulse acts up",
+              "  to one step late, at a slightly different tilt (by w dt) and lever arm, so each impact is computed for a",
+              "  slightly different configuration. This is a first-order (O(dt)) error: it shrinks roughly 3-7x at dt/4.",
+              "- Impact times drift: each simulated impact is detected up to one step late, and later impacts inherit the",
+              "  shifts (see the |dt hit| columns). The rebound velocities themselves stay much closer (the flat drop's apex",
+              "  heights agree to a few tenths of a millimetre), so the timing is reported apart from the velocity error.",
+              "- The contact lasts a few steps (until the overlap is pushed out) while gravity and the rotation keep acting;",
+              "  the analytic impact is instantaneous. This leaves 1-3 % on some first impacts even at dt/4.",
+              "- Later impacts inherit the earlier timing and tilt errors, and a small difference decides which corner",
+              "  hits next, so errors grow with the impact number (the motion is sensitive like a bouncing die).",
+              "- Bounces whose flight is shorter than a few steps cannot be resolved (the last bounces of the flat drop: a",
+              "  rebound of 2 cm/s flies 4 ms, one step).",
+              "- The two corners of an edge are solved one after the other; 10 iterations leave a residual of ~1e-7.", "",
+              "How these errors can be reduced (smaller timestep, solver settings, speculative contacts) and what was tried:",
+              "docs/RIGID_BODY.md, section 7.6.", ""]
+    (out / "differences.md").write_text("\n".join(lines) + "\n")
+    print("\n".join(lines[:40]))
+
+
 def fmt(v): return "(" + ", ".join(f"{x:+.4f}" for x in v) + ")"
 
 
@@ -382,3 +711,4 @@ if __name__ == "__main__":
     if not SIM.exists(): sys.exit(f"{SIM} not found: build first (bash scripts/build.sh)")
     if which in ("impulse_lab", "all"): impulse_lab()
     if which in ("friction_ramp", "all"): friction_ramp()
+    if which in ("plank_drops", "all"): plank_drops("--new-scene" in sys.argv)

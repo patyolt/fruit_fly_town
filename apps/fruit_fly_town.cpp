@@ -323,6 +323,7 @@ struct App {
     changed |= dragD("Ground z", s.ground_z);
     changed |= ImGui::SliderInt("Contact iterations", &s.solver_iterations, 1, 100);
     groundMaterialUi(changed);
+    changed |= ImGui::Checkbox("Sleeping (freeze bodies at rest)", &s.sleeping);
     changed |= ImGui::Checkbox("Fly steering", &s.enable_fly);
     changed |= dragD("Fly max thrust (N)", s.fly_force, .01f, 0, 100);
     changed |= ImGui::Checkbox("Fruit biting", &s.enable_biting);

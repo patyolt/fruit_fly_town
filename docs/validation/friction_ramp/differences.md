@@ -1,6 +1,6 @@
 # Friction ramp: simulation vs analytic
 
-Simulated with `build/dev/fft_sim scenes/friction_ramp.json rigid` (run `runs/2026-11-24_02-38-52_2`), timestep 0.004167 s, 10 solver iterations; distance travelled along the slope (ground: along x) after 1.500 s.
+Simulated with `build/dev/fft_sim scenes/friction_ramp.json rigid` (run `runs/2026-11-24_03-14-49_2`), timestep 0.004167 s, 10 solver iterations; distance travelled along the slope (ground: along x) after 1.500 s.
 
 | body | analytic (m) | simulated (m) | difference (m) | relative |
 |---|---|---|---|---|

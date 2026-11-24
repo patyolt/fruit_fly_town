@@ -55,13 +55,17 @@ Material `density` is metadata only; mass is always the body's `mass`.
 `RigidBodySolver::step(scene, dt)`:
 
 ```
+0. (sleeping on) a sleeping body changed from outside wakes its island
 1. contacts = findContacts(positions, velocities)     start-of-step state, before gravity
+   (broad phase: sweep and prune; sleeping bodies get no contacts unless an awake body
+   touches them, which wakes their island and the search is repeated)
    each contact that existed last step takes over last step's impulses (warm starting)
 2. v += g dt                         (non-fixed bodies)
 3. apply the warm-start impulses once, then
    repeat solver_iterations times:   for every contact: friction impulse, then normal impulse
 4. repeat solver_iterations times:   for every contact: push impulse (pseudo-velocities)
-5. x += (v + v_push) dt,   q = exp((w + w_push) dt) q      (non-fixed bodies)
+5. x += (v + v_push) dt,   q = exp((w + w_push) dt) q      (non-fixed, awake bodies)
+6. (sleeping on) islands whose bodies have all been still for 0.5 s fall asleep
 ```
 
 This is the sequential-impulse scheme of Catto [1, 2] (same order as Box2D Lite: apply
@@ -129,10 +133,54 @@ An earlier version tested only "box corners inside the other box"; equal bricks 
 exactly on top of each other have no corner strictly inside the other, so the tower fell
 through. Clipping fixed that.
 
-### 3.5 Broad phase
+### 3.5 Broad phase: sweep and prune
 
-All pairs are tested (O(n²)); a pair is skipped if the two bounding spheres (radius `R` or
-half the box diagonal) do not overlap, or if both bodies are fixed.
+Testing every pair costs n(n−1)/2 tests per step (1.25 million for 1600 planks). The broad
+phase finds the few pairs that can touch, with **sweep and prune** (sort and sweep) [19, 20; 11,
+ch. 7]:
+
+1. every body gets an axis-aligned bounding box: a sphere `x ± R`; a box `x ± |R| h`, where
+   `|R|` is the rotation matrix with absolute entries and `h` the half size (the extent of a
+   rotated box along each world axis), padded by 1e-6 m;
+2. the boxes are sorted by their lowest x;
+3. sweep: body p can only overlap the following bodies that start before p ends in x; of those,
+   the ones that also overlap in y and z are candidate pairs.
+
+Then, as before, a pair is skipped if both bodies are fixed or the bounding spheres (radius `R`
+or half the box diagonal) do not overlap, and the narrow phase (3.1–3.4) runs.
+
+**No contact is missed**: a body lies inside its bounding box, so two bodies that touch have
+overlapping boxes, and the sweep finds every pair of overlapping boxes. The candidate pairs are
+sorted back into the old order (i < k, by i then k), so the contacts and the Gauss–Seidel order
+are exactly those of the all-pairs loop: the results are **byte-for-byte identical** (checked on
+all test scenes and on towns of 100–1600 planks, collapses included, section 7.7). Cost:
+O(n log n) for the sort plus the overlapping pairs.
+
+### 3.6 Sleeping (scene setting `sleeping`, off by default)
+
+Most bodies of a town are at rest most of the time. Sleeping (as in Box2D [16, 21]) skips them:
+
+- **Islands.** After each step the awake bodies are grouped into islands: bodies connected by
+  contacts (union-find [22]); the ground and fixed bodies do not connect islands, otherwise
+  everything on the ground would be one island.
+- **Falling asleep.** A body slower than 1 cm/s and 2°/s collects "still time". When every body
+  of an island has been still for 0.5 s (Box2D's values), the whole island falls asleep: its
+  velocities are set to zero and its state is stored.
+- **Asleep** means: no gravity, no integration, no contacts (sleeping–sleeping, sleeping–fixed
+  and sleeping–ground pairs are skipped before the narrow phase). It keeps its warm-start
+  impulses, so a stack that wakes up starts with its load.
+- **Waking up.** (a) An awake body (or a fixed body that is being moved) touches a sleeping
+  one: its whole island wakes and the contact search is repeated, so the impact is handled in
+  the same step. (b) Anything changed a sleeping body from outside (velocity, position,
+  rotation, size or radius differ from the stored state: a fly's thrust, a bite, the editor):
+  its island wakes.
+
+Waking a whole island matters: a brick sleeping on a brick that gets knocked away must fall too;
+it does, because they were one island.
+
+Sleeping changes results slightly (bodies at rest are frozen instead of being re-solved every
+step), so it is off by default (the fluid and deformable labs never use it) and switched on in
+the town scenes. Measured effects are in section 7.7.
 
 ## 4. Contact impulses: the velocity solver
 
@@ -401,6 +449,10 @@ mu_s = 0.6 → pair mu_k = sqrt(0.1) = 0.316, mu_s = 0.6.
 | `kPushFactor` | 0.2 | fraction of the remaining overlap removed per step |
 | `kMatchDistance` | 0.02 m | a contact this close to a remembered one (same bodies) is the same contact |
 | `kMatchNormal` | 0.95 | ... if the normals are within ~18° |
+| `kBoundsMargin` | 1e-6 m | padding of the broad-phase bounding boxes |
+| `kSleepSpeed`, `kSleepSpin` | 0.01 m/s, 0.035 rad/s (2°/s) | slower bodies count as still |
+| `kTimeToSleep` | 0.5 s | an island still this long falls asleep |
+| `sleeping` | scene setting (default false) | enables sleeping (editor: Settings → Sleeping) |
 | `solver_iterations` | scene setting (default 8) | Gauss–Seidel passes of the velocity and the push solver |
 
 ## 7. Validation
@@ -419,6 +471,7 @@ mu_s = 0.6 → pair mu_k = sqrt(0.1) = 0.316, mu_s = 0.6.
 | 6b | mu_s = 0.4 < tan 25°, mu_k = 0.3 | ½ g (sin θ − mu_k cos θ) T² = 2.957 m | 2.956 m |
 | 6c | mu_s = 0.6, but sliding at 1 m/s with mu_k = 0.4 | keeps accelerating: 3.179 m | 3.182 m |
 | 7 | ball rolling at 2 m/s, c_rr = 0 and c_rr = 0.1 | rolls on unchanged; stops after 7 v0²/(10 c g) − v0 dt/2 = 2.850 m | exactly 2 m/s; 2.850 m |
+| 8 | sleeping: 3-brick stack, a separate brick, a thrown ball | stack asleep after 1 s and exactly still; an outside push wakes only that body; the ball wakes the whole stack | as expected |
 
 ### 7.2 Validation scenes (`scripts/rigid_validation.py`, not part of `ctest`)
 
@@ -463,20 +516,142 @@ Resting bodies, `|v|` (m/s) and `|w|` (rad/s), 2–4 s after landing:
 (Step 3 also gave the box scenes a ground material, `ground_mat`, so the slider stops at 1.02 m
 instead of 1.14 m: mu = sqrt(0.4 · 0.5).)
 
-### 7.4 Town scenes (`scenes/town_50.json`, `scenes/town_100.json`)
+### 7.4 Town scenes (`scenes/town_50.json`, `town_100.json`, `town_400.json`)
 
-Generated by `python3 scripts/make_town_scene.py 50|100`: a Jenga tower (3 blocks per layer,
+Generated by `python3 scripts/make_town_scene.py 50|100|400|800|1600` (above 100: a grid of
+50-plank districts, 6 m apart in x and 9 m in y, only the front row is shot at; the 800 and
+1600 versions are not stored in the repository, the command writes them). Each district: a Jenga tower (3 blocks per layer,
 layers turned 90°), a log cabin (2 logs per layer, turned 90°, hollow), a running-bond brick
 wall and a pillar-and-lintel portal (the 100 version adds a second, short Jenga tower), hit by
 an 80 kg wrecking ball (0.8 s), a 6 kg melon (1.1 s) and a 60 kg boulder (1.4 s), aimed with
 the ballistic formula. 8 s, dt = 1/240 s, 10 iterations, `ground_mat` with rolling resistance.
+
+Without sleeping (the first measurements):
 
 | | planks | runtime of `fft_sim` for 6 s | before the hits | after |
 |---|---|---|---|---|
 | town_50 | 51 | 0.8 s (7.5× real time) | max displacement 0.14 mm | 38 planks moved > 5 cm (Jenga 16/18, cabin 14/16, wall 8/14), portal intact, all at rest by 8 s |
 | town_100 | 100 | 1.35 s (4.4× real time) | max displacement 0.7 mm (12-layer stacks) | 54 moved > 5 cm (Jenga towers 22/42, cabin 20/24, wall 12/28), portal intact, at rest by 8 s (≤ 4 mm/s) |
 
-So the O(n²) pair test is not yet a bottleneck at 100 planks; it will be for several hundred.
+The town scenes now have `sleeping` on; the larger towns and the speed-ups are in 7.7.
+
+### 7.5 Plank drops: bounces until rest (`scenes/plank_drops.json`)
+
+`python3 scripts/rigid_validation.py plank_drops` (`--new-scene` regenerates the scene, seed 7).
+25 planks dropped on the ground: 5 chosen ones (a flat drop, an edge drop at 30°, a spinning toss,
+a skimming plank, a high-friction corner) and 20 random ones (edges 0.3–1.5 × 0.1–0.4 ×
+0.05–0.3 m, any tilt, spin ±6 rad/s, velocity ±2 m/s, lowest corner 0.3–1.5 m high, e 0.1–0.7,
+mu_k 0.2–0.8, mu_s up to 0.3 higher), 3 s, one frame per step.
+
+**Analytic model.** Each plank is tilted and spins about its own y axis only, which is also
+world y: the motion is planar, and rotation about a principal axis is steady, so the free flight
+is exactly a parabola plus constant spin (no gyroscopic effects missing). An impact is one point
+in the plane, the lowest edge (two symmetric corners). It is solved exactly with Newton's
+restitution and Coulomb friction (the velocity-level problem the solver's iterations converge
+to [14]): with `r` = contact − centre and
+
+```
+K = [[1/m + rz²/I, −rx rz/I], [−rx rz/I, 1/m + rx²/I]],   I = m (Lx² + Lz²)/12
+solve  K P = (−u_x, −(1 + e) u_z)                          (the contact stops sliding)
+if |P_x| > mu P_z:  P_x = sign · mu P_z, P_z from the z row  (it slides)
+```
+
+with `mu = mu_s` if the slip speed is below 1 cm/s, else `mu_k`. Event-driven: fly to the exact
+moment a corner reaches the ground (bisection), apply the impulse, repeat until rest (impact
+slower than 1 cm/s), until a whole face lands while moving, or 30 impacts.
+
+**Comparison.** After each impact the simulated velocity state is measured in the middle of the
+next flight (central differences, exact in free flight), and the simulated flight is traced back
+to the moment its corner left the ground: the simulation's own impact time and rebound velocity.
+Error = |(Δvx, Δvz, Δw·L/2)| / |(vx, vz, w·L/2)| (relative error of the rebound velocity of the
+plank's ends); impact-time differences are reported separately.
+
+**Excluded from the main statistics, but reported:** impacts where a second corner reaches the
+ground within 2 steps of the first (a near-flat landing), and every later impact of that plank.
+The simulation finds both corners in the same step and solves them as one simultaneous impact;
+the analytic model hits them one after the other. Both are legitimate models of a nearly
+simultaneous double impact and give different rebounds (the outcome of simultaneous impacts with
+Newton's law is not unique [23]); afterwards the two sequences are different motions. Excluded:
+135 impacts at dt = 1/240 s, 27 at dt = 1/960 s.
+
+| impact | compared | median error | max | median impact-time difference | at dt = 1/960: median | max |
+|---|---|---|---|---|---|---|
+| 1st | 15 | 2.8 % | 7.7 % | 3.0 ms | 0.6 % | 2.7 % |
+| 2nd | 11 | 3.1 % | 34 % | 5.4 ms | 3.6 % | 50 % |
+| 3rd | 8 | 6.4 % | 91 % | 7.2 ms | 11 % | 1061 % |
+
+Chosen planks (error of the rebound velocity, dt = 1/240 → 1/960):
+
+| plank | 1st impact | 2nd | 3rd |
+|---|---|---|---|
+| flat drop (e = 0.5, 1 m) | 0.19 % → 0.09 % | 0.23 % → 0.24 % | 0.78 % → 0.64 % |
+| edge drop 30° | 0.30 % → 0.09 % | 1.17 % → 0.16 % | 6.4 % → 2.3 % |
+| spinning toss | 4.5 % → 0.38 % | (2nd, 3rd: flights too short to measure) | |
+| sticking corner (mu_k = 1) | 2.8 % → 0.9 % | 5.3 % → 1.0 % | 6.9 % → 2.4 % |
+
+The flat drop until rest: analytic 9 bounces with apex e^(2k)·1 m (0.25, 0.0625, 0.0156, 0.0039,
+… m) and rest at 1.353 s; simulated apexes 0.2509, 0.0628, 0.0154, 0.0034, 0.0007, 0.0001 m, then
+the bounces are shorter than a step and the plank is at rest (6 rebounds above 0.1 mm).
+
+**Where the differences come from** (full tables: `docs/validation/plank_drops/`):
+
+1. *Late detection* (the main one): a contact is found at the start of a step, after the corner
+   has crossed the ground, so the impulse acts up to one step late, at a tilt off by `w·δ` and
+   with a slightly different lever arm. First order in dt: the first-impact error falls ~5× when
+   dt falls 4×.
+2. *Contact duration*: the contact lasts until the overlap is pushed out (a few steps, 20 % per
+   step) while gravity and rotation keep acting; the analytic impact is instantaneous.
+3. *Divergence*: later impacts inherit earlier timing and tilt errors, and a small difference
+   decides which corner hits next (like a bouncing die); a different branch gives a large
+   "error" that is really a different but valid motion. This is why the mean and max grow with
+   the impact number while the medians stay at a few percent.
+4. *Short flights*: bounces shorter than a few steps cannot be resolved (the flat drop's last
+   bounces: 2 cm/s flies 4 ms, one step).
+5. Iteration residual of the two corners of an edge: ~1e-7, negligible.
+
+### 7.6 Reducing these errors: what was tried
+
+| change | cost | first impacts (median) | flat drop / stacks | verdict |
+|---|---|---|---|---|
+| **smaller timestep** dt/4 | 4× per simulated second (sleeping makes it affordable) | 2.8 % → 0.6 %, impact times 3.0 → 1.4 ms, excluded near-flat landings 135 → 27 | better everywhere | the reliable lever; use dt = 1/480 or 1/960 when accuracy matters |
+| more solver iterations | linear | no change | no change | the iteration residual is already ~1e-7 |
+| faster overlap removal, `kPushFactor` 0.5 / 0.8 (instead of 0.2) | none | 2.1 % / 1.5 %, impact times 2.7 / 1.8 ms | flat-drop apexes too high (0.2516 / 0.2523 m instead of 0.2509), standing tower jitters (\|v\| 0.012 instead of 0.001) | rejected: better impacts, worse resting |
+| bounce from the estimated speed at the moment of touching (remove the gravity gained during the late time depth/\|u\|) | none | unchanged (2.8 %) | bounce 1 better (apex +0.3 mm instead of +0.9 mm), later small bounces over-corrected (−18 %) | rejected: in symplectic Euler the velocity is constant through the crossing step, so the continuous-time correction does not fit |
+| **speculative contacts / time of impact** | small | removes cause 1 | — | the structural fix, planned for the next round (also needed for fast flies) |
+
+### 7.7 Performance: broad phase and sleeping (towns of 100–1600 planks)
+
+`fft_sim` wall time for 8 simulated seconds (dt = 1/240, 10 iterations, including writing the
+animation), the old all-pairs loop (commit 6adc68c) vs the sweep and prune, without and with
+sleeping:
+
+| town | planks | all pairs | sweep and prune | + sleeping | speed-up |
+|---|---|---|---|---|---|
+| town_100 | 100 | 1.96 s | 1.83 s | 0.94 s | 2.1× |
+| town_400 | 408 | 10.1 s | 9.3 s | 1.94 s | 5.2× |
+| town_800 | 816 | 22.0 s | 19.3 s | 3.72 s | 5.9× |
+| town_1600 | 1581 | 49.0 s | 39.5 s | 7.45 s | 6.6× |
+
+- **Broad phase alone saves 7–19 %.** A profile of town_400 with every body awake (gprof):
+  ~70 % of the time is the iterative contact solver (≈ 3,500 contact points, 10 passes, plus the
+  split impulse), ~22 % the warm-start bookkeeping (contacts matched through a map keyed by body
+  names), ~5 % box–box narrow phase, ~3 % the broad phase including its sort. The old all-pairs
+  test was cheap per pair; the cost is in the real contacts, which a broad phase cannot remove.
+  Its share grows with n² for spread-out scenes (more bodies far apart), where it matters most.
+- **Sleeping removes the contacts themselves**: in town_800, 762 of 825 bodies sleep after 1 s,
+  675 right after the impacts (woken islands), 816 at the end; a simulated second then costs
+  0.16–0.3 s instead of 2.2 s. The first second (everything awake until 0.5 s of stillness) costs
+  as much as without sleeping.
+
+**Does it still behave the same?**
+
+- Broad phase: byte-identical animations to the all-pairs version for every test scene and for
+  town_100, 400, 800 and 1600 without sleeping.
+- Sleeping, town_400: the 306 planks of untouched districts end within 0.001 mm of the
+  no-sleeping run. In the hit districts the debris differs (76 vs 74 planks moved more than
+  5 cm; final positions differ by 3.5 cm median, 46 cm max). That is the natural sensitivity of a
+  collapse: moving the thrown balls by 1 µm in the no-sleeping run changes the debris just as
+  much (76 vs 76 planks, 1.9 cm median, 42 cm max).
 
 A plank dropped at 81° now lands and stays on its narrow edge (its centre of mass is above the
 support, as it physically should); before, the jitter toppled it.
@@ -484,11 +659,14 @@ support, as it physically should); before, the jitter toppled it.
 ## 8. Limitations and next steps
 
 - A new contact cannot break loose from static friction in its first step (4.4); a 4 ms delay.
-- **Speculative contacts**: contacts within a small margin before they touch would avoid the
-  visible overlap of up to `v dt` for a step after fast impacts and tunnelling of small fast
-  bodies (flies).
-- **Broad phase and sleeping** (planned later): all pairs are tested (O(n²)); a sweep-and-prune
-  or grid is needed for 100–300 planks, and sleeping would skip bodies at rest.
+- **Speculative contacts / time of impact** (next round): contacts within a small margin before
+  they touch would remove the late-detection error (7.5, 7.6), the visible overlap of up to
+  `v dt` after fast impacts, and tunnelling of small fast bodies (flies).
+- **Performance with everything awake**: the iterative solver and the warm-start bookkeeping
+  dominate (7.7). Matching contacts by body index instead of names, and solving islands in
+  parallel, are the next speed-ups.
+- Sleeping: a body sleeping on a *fixed* body that is moved only wakes if the fixed body has a
+  velocity (the editor's moves reset the simulation anyway).
 - No gyroscopic term. Rolling resistance is off by default (a ball then rolls forever).
 - The ground material affects rigid bodies only; the deformable labs and the fluid basin keep
   their own contact friction.
@@ -540,3 +718,14 @@ support, as it physically should); before, the jitter toppled it.
 17. NVIDIA. *PhysX SDK documentation*, `PxCombineMode` (default: average).
 18. K. L. Johnson. *Contact Mechanics*. Cambridge University Press, 1985 — Hertz contact
     (effective radius), rolling contact and rolling resistance.
+19. D. Baraff. *Dynamic Simulation of Non-Penetrating Rigid Bodies*. PhD thesis, Cornell
+    University, 1992 — sort-and-sweep of bounding boxes with coherence.
+20. J. D. Cohen, M. C. Lin, D. Manocha, M. Ponamgi. *I-COLLIDE: An Interactive and Exact
+    Collision Detection System for Large-Scale Environments*. ACM Symposium on Interactive 3D
+    Graphics 1995 — sweep and prune.
+21. E. Catto. *Simulation Islands*. Box2D blog, October 2023.
+    <https://box2d.org/posts/2023/10/simulation-islands/> — islands and sleeping.
+22. R. E. Tarjan. *Efficiency of a Good But Not Linear Set Union Algorithm*. Journal of the ACM
+    22(2):215–225, 1975 — union-find.
+23. B. Brogliato. *Nonsmooth Mechanics*. Springer, 3rd ed., 2016 — impacts with friction,
+    multiple (simultaneous) impacts and their non-uniqueness.

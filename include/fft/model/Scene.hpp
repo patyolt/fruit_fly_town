@@ -23,6 +23,7 @@ struct Scene {
   int solver_iterations = 8;     // rigid contact solver passes (Gauss-Seidel) per step
   std::string ground_material;   // RIGID material of the ground; empty: a body on the ground
                                  // uses its own friction and restitution
+  bool sleeping = false;         // rigid islands at rest freeze until something touches them
 
   // Flies and fruit
   bool enable_fly = true;

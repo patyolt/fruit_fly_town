@@ -6,7 +6,7 @@ live (debug), or Blender (`scripts/blender_import.py`) renders the recorded anim
 ## Scene JSON
 
 `schema_version: 1`; `settings`: fps, frames (frame 1 = initial state), max timestep,
-gravity, ground_z, solver_iterations, ground_material, enable_fly, enable_biting, fly_force, bite_rate,
+gravity, ground_z, solver_iterations, ground_material, sleeping (bool, default false), enable_fly, enable_biting, fly_force, bite_rate,
 bite_distance. `physical_materials`: name → `{type: RIGID|FLUID|DEFORMABLE, ...}`
 (RIGID: density, friction, static_friction, restitution, rolling_resistance; FLUID: density, viscosity, smoothing_radius,
 iterations; DEFORMABLE: density, youngs_modulus (Pa; the old name `stiffness` is still
