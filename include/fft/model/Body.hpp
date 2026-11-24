@@ -23,6 +23,7 @@ struct Body {
   double friction = .5;         // kinetic (sliding) Coulomb coefficient mu_k
   double static_friction = .5;  // static (sticking) coefficient mu_s >= friction
   double restitution = .2;      // 0 = no bounce, 1 = perfectly elastic
+  double rolling_resistance = 0; // rolling resistance coefficient c_rr (spheres; 0 = rolls freely)
   bool fixed = false;           // fixed bodies never move
 
   double inverseMass() const { return fixed ? 0 : 1 / mass; }

@@ -1,6 +1,6 @@
 # Impulse lab: simulation vs analytic
 
-Simulated with `build/dev/fft_sim scenes/impulse_lab.json rigid` (run `runs/2026-11-24_02-12-20`), timestep 0.004167 s, 10 solver iterations. Simulated velocities are finite differences of two consecutive frames at the time given in analytic.md.
+Simulated with `build/dev/fft_sim scenes/impulse_lab.json rigid` (run `runs/2026-11-24_02-38-52`), timestep 0.004167 s, 10 solver iterations. Simulated velocities are finite differences of two consecutive frames at the time given in analytic.md.
 
 | case | body | v analytic | v simulated | abs. error (m/s) | w analytic | w simulated | abs. error (rad/s) |
 |---|---|---|---|---|---|---|---|

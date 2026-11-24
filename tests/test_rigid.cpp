@@ -135,4 +135,27 @@ int main() {
           "Brick beyond static friction must slide with kinetic friction");
   require(near(incline.bodies[2].position.x(), slideDistance(1, .4), .01 * slideDistance(1, .4)),
           "Sliding brick must keep kinetic friction");
+
+  // 7. Rolling resistance: a ball rolling without slipping at v0 = 2 m/s. With c_rr = 0 it keeps
+  //    rolling; with c_rr = 0.1 the torque c_rr N R decelerates it at a = 5/7 c_rr g (solid
+  //    sphere, I = 2/5 m R^2), so it stops after v0^2 / (2a) = 2.854 m (minus Euler's v0 dt / 2).
+  fft::Scene rolling;
+  fft::Body roller;
+  roller.id = "free";
+  roller.radius = .1;
+  roller.restitution = 0;
+  roller.position = {0, 0, .1 - 1e-4};
+  roller.velocity = {2, 0, 0};
+  roller.angular_velocity = {0, 2 / .1, 0};  // rolling: v = w R
+  rolling.bodies.push_back(roller);
+  roller.id = "resisted";
+  roller.position.y() = 1;
+  roller.rolling_resistance = .1;
+  rolling.bodies.push_back(roller);
+  fft::RigidBodySolver rollingSolver;
+  for (int i = 0; i < 5 * 240; ++i) rollingSolver.step(rolling, 1. / 240);
+  require(near(rolling.bodies[0].velocity.x(), 2, 1e-9), "Without rolling resistance a ball rolls on");
+  double rollStop = 2 * 2 / (2 * 5. / 7 * .1 * g) - 2. / 240 / 2;
+  require(near(rolling.bodies[1].position.x(), rollStop, .005 * rollStop), "Rolling resistance must stop the ball after 7 v0^2 / (10 c g)");
+  require(rolling.bodies[1].velocity.norm() < 1e-3 && rolling.bodies[1].angular_velocity.norm() < 1e-2, "Stopped ball must stay");
 }

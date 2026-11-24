@@ -39,6 +39,7 @@ struct Solid {
     body->velocity += inverseMass * impulse;
     body->angular_velocity += inverseInertia * r.cross(impulse);
   }
+  void applyAngularImpulse(const Vec3& angularImpulse) { body->angular_velocity += inverseInertia * angularImpulse; }
   void applyPushImpulse(const Vec3& r, const Vec3& impulse) {
     pushVelocity += inverseMass * impulse;
     pushAngularVelocity += inverseInertia * r.cross(impulse);
@@ -58,7 +59,10 @@ struct Contact {
   double mu;            // friction coefficient now: static while sticking, else kinetic
   double kineticMu;     // a sticking contact that needs more than mu_s * normal impulse slides
   bool remembered = false;  // existed last step (warm started): its normal impulse is reliable
+  double rollingArm;    // rolling resistance c_rr * rolling radius: max torque per normal impulse (0: off)
+  double kr1, kr2;      // inverse angular "mass" of the pair about t1, t2
   double normalImpulse = 0, tangentImpulse1 = 0, tangentImpulse2 = 0, pushImpulse = 0;  // accumulated
+  double rollingImpulse1 = 0, rollingImpulse2 = 0;  // accumulated angular impulse about t1, t2
 };
 
 // Velocity of b's material point at the contact relative to a's.
@@ -101,6 +105,17 @@ void addContact(std::vector<Contact>& contacts, const std::vector<Solid>& solids
   c.t2 = n.cross(c.t1);
   c.kt1 = A.inverseMassAlong(c.ra, c.t1) + B.inverseMassAlong(c.rb, c.t1);
   c.kt2 = A.inverseMassAlong(c.ra, c.t2) + B.inverseMassAlong(c.rb, c.t2);
+
+  // Rolling resistance (only where a sphere rolls): a torque against the relative rolling
+  // speed of at most c_rr * R * normal impulse. R is the sphere's radius, or for two spheres
+  // the effective radius Ra Rb / (Ra + Rb). Boxes and the ground count as flat (R = 0).
+  double Ra = A.body->shape == "sphere" ? A.body->radius : 0, Rb = B.body->shape == "sphere" ? B.body->radius : 0;
+  double rollingRadius = Ra > 0 && Rb > 0 ? Ra * Rb / (Ra + Rb) : std::max(Ra, Rb);
+  c.rollingArm = std::sqrt(x.rolling_resistance * y.rolling_resistance) * rollingRadius;
+  Eigen::Matrix3d K = A.inverseInertia + B.inverseInertia;
+  c.kr1 = c.t1.dot(K * c.t1);
+  c.kr2 = c.t2.dot(K * c.t2);
+  if (!(c.kr1 > 0 && c.kr2 > 0)) c.rollingArm = 0;
   contacts.push_back(c);
 }
 
@@ -191,6 +206,20 @@ void solveVelocity(std::vector<Solid>& solids, Contact& c) {
   applyImpulse(solids, c, (total.x() - old.x()) * c.t1 + (total.y() - old.y()) * c.t2);
   c.tangentImpulse1 = total.x(), c.tangentImpulse2 = total.y();
 
+  // Rolling resistance: the angular impulse that would stop the relative rolling, its total
+  // clamped to the disk |total| <= c_rr R * normal impulse. Skipped entirely when off.
+  if (c.rollingArm > 0) {
+    Vec3 w = solids[c.b].body->angular_velocity - solids[c.a].body->angular_velocity;
+    Eigen::Vector2d oldRoll(c.rollingImpulse1, c.rollingImpulse2);
+    Eigen::Vector2d roll = oldRoll - Eigen::Vector2d(w.dot(c.t1) / c.kr1, w.dot(c.t2) / c.kr2);
+    double rollLimit = c.rollingArm * c.normalImpulse;
+    if (roll.norm() > rollLimit) roll *= rollLimit / roll.norm();
+    Vec3 angular = (roll.x() - oldRoll.x()) * c.t1 + (roll.y() - oldRoll.y()) * c.t2;
+    solids[c.a].applyAngularImpulse(-angular);
+    solids[c.b].applyAngularImpulse(angular);
+    c.rollingImpulse1 = roll.x(), c.rollingImpulse2 = roll.y();
+  }
+
   // Normal: reach the target separating speed; the running total may only push (>= 0).
   double normalSpeed = relativeVelocity(solids, c).dot(c.n);
   double normalTotal = std::max(c.normalImpulse + (c.bounceSpeed - normalSpeed) / c.kn, 0.);
@@ -228,11 +257,13 @@ void integratePosition(const Solid& x, double dt) {
 void RigidBodySolver::step(Scene& s, double dt) {
   Body ground;  // the plane z = ground_z as an immovable body (fixed: zero inverse mass)
   ground.id = "";
+  ground.shape = "box";  // flat: no rolling radius
   ground.fixed = true;
   ground.position = Vec3(0, 0, s.ground_z);
   if (!s.ground_material.empty()) {  // the ground's own coefficients (else: each body's)
     const auto& m = std::get<RigidMaterial>(s.materials.at(s.ground_material));
     ground.friction = m.friction, ground.static_friction = m.static_friction, ground.restitution = m.restitution;
+    ground.rolling_resistance = m.rolling_resistance;
   }
   std::vector<Solid> solids(s.bodies.begin(), s.bodies.end());
   solids.emplace_back(ground);
@@ -257,12 +288,17 @@ void RigidBodySolver::step(Scene& s, double dt) {
     c.normalImpulse = best->normalImpulse;
     c.tangentImpulse1 = best->tangentImpulse.dot(c.t1);  // last friction impulse, projected
     c.tangentImpulse2 = best->tangentImpulse.dot(c.t2);  // onto this step's tangent plane
+    if (c.rollingArm > 0) c.rollingImpulse1 = best->rollingImpulse.dot(c.t1), c.rollingImpulse2 = best->rollingImpulse.dot(c.t2);
   }
 
   for (auto& b : s.bodies)                                   // 2. gravity
     if (!b.fixed) b.velocity += s.gravity * dt;
-  for (const Contact& c : contacts)                          // 3. velocity impulses: apply the
+  for (const Contact& c : contacts) {                        // 3. velocity impulses: apply the
     applyImpulse(solids, c, c.normalImpulse * c.n + c.tangentImpulse1 * c.t1 + c.tangentImpulse2 * c.t2);
+    Vec3 rolling = c.rollingImpulse1 * c.t1 + c.rollingImpulse2 * c.t2;
+    solids[c.a].applyAngularImpulse(-rolling);
+    solids[c.b].applyAngularImpulse(rolling);
+  }
   for (int i = 0; i < s.solver_iterations; ++i)              //    warm start, then iterate
     for (Contact& c : contacts) solveVelocity(solids, c);
   for (int i = 0; i < s.solver_iterations; ++i)              // 4. overlap removal
@@ -272,7 +308,8 @@ void RigidBodySolver::step(Scene& s, double dt) {
   for (const Contact& c : contacts) {
     const Body& b = *solids[c.b].body;
     remembered[pairKey(solids, c)].push_back({b.rotation.inverse() * c.rb, c.n,
-                                              c.tangentImpulse1 * c.t1 + c.tangentImpulse2 * c.t2, c.normalImpulse});
+                                              c.tangentImpulse1 * c.t1 + c.tangentImpulse2 * c.t2,
+                                              c.rollingImpulse1 * c.t1 + c.rollingImpulse2 * c.t2, c.normalImpulse});
   }
 
   for (size_t i = 0; i < s.bodies.size(); ++i)               // 5. positions

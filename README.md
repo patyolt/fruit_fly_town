@@ -146,16 +146,18 @@ It prints the folder it saved, e.g. `Saved run to …/runs/2026-11-09_21-40-12`.
 | `scenes/box_tower.json` | six bricks stand until a 20 kg ball hits the top at ~0.9 s, then topple and settle |
 | `scenes/friction_ramp.json` | 20° ramp: a brick held by static friction, one that breaks loose, one that keeps sliding although static friction could hold it, one pushed uphill that stops and stays |
 | `scenes/impulse_lab.json` | zero gravity: six collisions (box-box, ball off-centre on a cube, oblique bounces with friction, a cube landing on an edge, a three-ball chain) |
+| `scenes/town_50.json`, `scenes/town_100.json` | a small town (Jenga tower, log cabin, brick wall, portal) of 50 / 100 planks knocked down by a wrecking ball, a melon and a boulder; regenerate with `python3 scripts/make_town_scene.py 50` |
 
 The ground can have its own material: in the editor, **Settings → Ground material** picks a
-RIGID material, or **+ ground_mat** creates one; its friction, static friction and restitution
-can be edited right there (or under **Materials**). In the scene file this is
+RIGID material, or **+ ground_mat** creates one; its friction, static friction, restitution and
+rolling resistance can be edited right there (or under **Materials**). In the scene file this is
 `settings.ground_material`. Without one, a body on the ground uses its own values.
 
 `python3 scripts/rigid_validation.py all` simulates the last two and writes the analytic
 answers and the differences to `docs/validation/<scene>/` (`analytic.md`,
 `differences.md`). The physics, the parameters and their references are in
-[docs/RIGID_BODY.md](docs/RIGID_BODY.md).
+[docs/RIGID_BODY.md](docs/RIGID_BODY.md); a one-page summary is
+[docs/RIGID_BODY_CHEATSHEET.md](docs/RIGID_BODY_CHEATSHEET.md).
 
 ## 4. The fluid lab: `fft_fluid`
 
@@ -646,7 +648,7 @@ angles in degrees.
 
 Working: rigid spheres and boxes with sequential-impulse contacts (ground, sphere/sphere,
 sphere/box, box/box via separating axes + clipping), restitution, static and kinetic Coulomb
-friction, warm starting, split-impulse overlap removal, a ground material (see `docs/RIGID_BODY.md`),
+friction, rolling resistance, warm starting, split-impulse overlap removal, a ground material (see `docs/RIGID_BODY.md`),
 bounded-thrust fruit-seeking flies, proximity-triggered fruit shrinking, materials,
 scene/animation JSON, a standalone PBF fountain (`fft_fluid`) with two-way coupled
 rigid spheres, and standalone deformable fruit (`fft_deform`, `fft_deform_fluid`:

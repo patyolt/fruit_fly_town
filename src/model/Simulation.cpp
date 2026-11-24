@@ -20,6 +20,7 @@ Simulation::Simulation(Scene s, std::string m) : world(std::move(s)), module(std
       b.friction = rigid->friction;
       b.static_friction = rigid->static_friction;
       b.restitution = rigid->restitution;
+      b.rolling_resistance = rigid->rolling_resistance;
     }
   }
 

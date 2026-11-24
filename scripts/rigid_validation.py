@@ -66,6 +66,7 @@ class Body:
         self.e = j.get("restitution", 0.2)
         self.mu_k = j.get("friction", 0.5)
         self.mu_s = j.get("static_friction", self.mu_k)
+        self.c_rr = j.get("rolling_resistance", 0.0)
         self.fixed = j.get("fixed", False)
         self.material = j.get("material", "")
 
@@ -311,7 +312,9 @@ def friction_ramp():
     mats = scene["physical_materials"]
     B = {j["id"]: Body(j) for j in scene["bodies"]}
     for b in B.values():  # a RIGID material overrides the body's coefficients
-        if b.material: b.mu_k, b.mu_s = mats[b.material]["friction"], mats[b.material]["static_friction"]
+        if b.material:
+            b.mu_k, b.mu_s = mats[b.material]["friction"], mats[b.material]["static_friction"]
+            b.c_rr = mats[b.material].get("rolling_resistance", 0.0)
     g = -scene["settings"]["gravity"][2]
     T = (scene["settings"]["frames"] - 1) / scene["settings"]["fps"]
     ramp = B["ramp"]
@@ -325,12 +328,20 @@ def friction_ramp():
                        f"{ramp.mu_k}, mu_s = {ramp.mu_s}); on the ground with the ground material "
                        f"({scene['settings'].get('ground_material') or 'none: each body uses its own values'}).",
                        "Motion along the slope: at rest the brick stays if tan(theta) <= mu_s, otherwise and while moving",
-                       "a = g (sin(theta) - sign(v) mu_k cos(theta)); a brick moving uphill stops and then the static test applies again.", "",
-                       "| body | mu_k pair | mu_s pair | v0 along slope (m/s) | expected distance downhill (m) |", "|---|---|---|---|---|"]
+                       "a = g (sin(theta) - sign(v) mu_k cos(theta)); a brick moving uphill stops and then the static test applies again.",
+                       "The rolling ball (no slip) is braked by the rolling-resistance torque c_rr N R: a = 5/7 c_rr g for a solid sphere.", "",
+                       "| body | mu_k pair (ball: c_rr pair) | mu_s pair | v0 along slope (m/s) | expected distance downhill (m) |", "|---|---|---|---|---|"]
     expected = {}
     for id, b in B.items():
         if id == "ramp": continue
-        if id == "ground-slider":
+        if b.shape == "sphere":  # rolls on the ground: torque c_rr N R gives a = 5/7 c_rr g
+            g_name = scene["settings"].get("ground_material", "")
+            c_rr = math.sqrt(b.c_rr * mats[g_name].get("rolling_resistance", 0.0)) if g_name else b.c_rr
+            mu_k, mu_s, v0 = c_rr, c_rr, b.v[0]
+            a = 5 / 7 * c_rr * g
+            d = v0 * v0 / (2 * a) if a > 0 and v0 / a < T else v0 * T - 0.5 * a * T * T
+            axis = [1, 0, 0]
+        elif id == "ground-slider":
             _, mu_k, mu_s = ground_coefficients(scene, b)
             v0 = b.v[0]
             d = v0 * v0 / (2 * mu_k * g) if v0 / (mu_k * g) < T else v0 * T - 0.5 * mu_k * g * T * T

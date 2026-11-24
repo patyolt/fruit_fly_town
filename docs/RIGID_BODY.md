@@ -280,6 +280,37 @@ Effect on the 6-brick tower (top brick at 0.85 s, just before the ball hits):
 
 New impacts have no memory, so impacts, bounces and the impulse lab (section 7) are unchanged.
 
+### 4.6 Rolling resistance
+
+A real ball rolling on a surface slows down because both deform slightly: the normal force acts
+a little ahead of the lowest point, which gives a torque against the rolling. With the
+dimensionless rolling resistance coefficient `c_rr` the classical model is a resisting force
+`c_rr N`, i.e. a torque of at most `c_rr N R` about the contact [18]. In the solver it is a third
+accumulated, clamped impulse per contact, an **angular** impulse `L` in the contact plane:
+
+```
+w_rel  = w_b − w_a                                    relative rolling speed (spin about n is not resisted)
+L new  = L − (w_rel·t1 / kr1,  w_rel·t2 / kr2)        kr = t · (I_a⁻¹ + I_b⁻¹) t
+if |L new| > c_rr R λ_n:  L new *= c_rr R λ_n / |L new|     clamp the TOTAL to a disk
+apply  w_a −= I_a⁻¹ ΔL,  w_b += I_b⁻¹ ΔL
+```
+
+It is solved after friction and before the normal impulse, and warm started like the others.
+
+- `R` is the rolling radius: the sphere's radius against a box or the ground, and the effective
+  radius `R_a R_b / (R_a + R_b)` for two spheres (as in Hertz contact theory [18]). Contacts
+  without a sphere have no rolling resistance: boxes do not roll, and resisting their tipping
+  would be wrong.
+- Pair value `sqrt(c_a c_b)`; on the ground with the ground material's value, or the body's own.
+- `c_rr = 0` (the default) skips the computation entirely: every scene gives byte-for-byte the
+  same result as before the feature existed (checked on box_tower, box_drop, impulse_lab,
+  friction_ramp and contact_lab). The fluid scenes never read it; the deformable labs' rigid
+  bodies keep the default 0.
+
+Analytic check: a solid sphere rolling without slipping, `m a = −F`, `I a/R = F R − c_rr m g R`
+with `I = 2/5 m R²`, gives `a = −5/7 c_rr g`. A ball at 2 m/s with `c_rr = 0.1` stops after
+`v0²/(2a) = 2.854 m`; simulated 2.850 m = 2.854 − v0 dt/2 (to 4 digits).
+
 ## 5. Removing overlap: split impulse
 
 Contacts are found from the start-of-step positions, so bodies may overlap by up to `v dt`
@@ -320,9 +351,11 @@ otherwise it disappears, the body falls for one step and lands again with `g dt`
 | `restitution` e | 0 = no bounce, 1 = elastic | target normal speed |
 | `friction` mu_k | kinetic (sliding) Coulomb coefficient | sliding contacts |
 | `static_friction` mu_s ≥ mu_k | static (sticking) coefficient (default = `friction`) | sticking contacts |
+| `rolling_resistance` c_rr ≥ 0 | rolling resistance coefficient (default 0 = off) | rolling spheres |
 | `fixed` | never moves (inverse mass and inertia 0) | ramps, walls |
 
-A body with a RIGID `material` takes `friction`, `static_friction` and `restitution` from the
+A body with a RIGID `material` takes `friction`, `static_friction`, `restitution` and
+`rolling_resistance` from the
 material (`Simulation` constructor); mass stays the body's.
 
 ### 6.2 Per pair: how the two bodies' values are combined
@@ -333,7 +366,7 @@ different rules:
 
 | engine | friction | restitution |
 |---|---|---|
-| **Fruit Fly Town** | sqrt(mu_a mu_b) (static and kinetic separately) | sqrt(e_a e_b) |
+| **Fruit Fly Town** | sqrt(mu_a mu_b) (static and kinetic separately; rolling resistance too) | sqrt(e_a e_b) |
 | Box2D [2, 16] | sqrt(mu_a mu_b) | max(e_a, e_b) |
 | Bullet [15] | mu_a · mu_b | e_a · e_b |
 | PhysX, Unity (default) [17] | (mu_a + mu_b)/2 | (e_a + e_b)/2 |
@@ -385,6 +418,7 @@ mu_s = 0.6 → pair mu_k = sqrt(0.1) = 0.316, mu_s = 0.6.
 | 6a | brick on 25° incline (via tilted gravity), mu_s = 0.6 > tan 25° | stays | < 0.01 mm |
 | 6b | mu_s = 0.4 < tan 25°, mu_k = 0.3 | ½ g (sin θ − mu_k cos θ) T² = 2.957 m | 2.956 m |
 | 6c | mu_s = 0.6, but sliding at 1 m/s with mu_k = 0.4 | keeps accelerating: 3.179 m | 3.182 m |
+| 7 | ball rolling at 2 m/s, c_rr = 0 and c_rr = 0.1 | rolls on unchanged; stops after 7 v0²/(10 c g) − v0 dt/2 = 2.850 m | exactly 2 m/s; 2.850 m |
 
 ### 7.2 Validation scenes (`scripts/rigid_validation.py`, not part of `ctest`)
 
@@ -414,6 +448,7 @@ and 10 Gauss–Seidel passes leave that residual).
 | keeps-sliding | 0.316 / 0.600, v0 = 1 m/s | 1.995 m | 1.997 m | mu_k < tan θ: kinetic wins |
 | climbs | 0.316 / 0.600, v0 = 1.5 m/s up | −0.179 m, then stays | −0.176 m | stops, then static holds |
 | ground-slider | 0.346 / 0.548 (with `ground_mat`) | 1.324 m | 1.318 m | − v0 dt/2 |
+| roller (ball, v0 = 1 m/s) | c_rr sqrt(0.1 · 0.1) = 0.1 | 0.714 m | 0.712 m | − v0 dt/2 |
 
 ### 7.3 Before / after on the box scenes (`scenes/box_drop.json`, `scenes/box_tower.json`)
 
@@ -428,6 +463,21 @@ Resting bodies, `|v|` (m/s) and `|w|` (rad/s), 2–4 s after landing:
 (Step 3 also gave the box scenes a ground material, `ground_mat`, so the slider stops at 1.02 m
 instead of 1.14 m: mu = sqrt(0.4 · 0.5).)
 
+### 7.4 Town scenes (`scenes/town_50.json`, `scenes/town_100.json`)
+
+Generated by `python3 scripts/make_town_scene.py 50|100`: a Jenga tower (3 blocks per layer,
+layers turned 90°), a log cabin (2 logs per layer, turned 90°, hollow), a running-bond brick
+wall and a pillar-and-lintel portal (the 100 version adds a second, short Jenga tower), hit by
+an 80 kg wrecking ball (0.8 s), a 6 kg melon (1.1 s) and a 60 kg boulder (1.4 s), aimed with
+the ballistic formula. 8 s, dt = 1/240 s, 10 iterations, `ground_mat` with rolling resistance.
+
+| | planks | runtime of `fft_sim` for 6 s | before the hits | after |
+|---|---|---|---|---|
+| town_50 | 51 | 0.8 s (7.5× real time) | max displacement 0.14 mm | 38 planks moved > 5 cm (Jenga 16/18, cabin 14/16, wall 8/14), portal intact, all at rest by 8 s |
+| town_100 | 100 | 1.35 s (4.4× real time) | max displacement 0.7 mm (12-layer stacks) | 54 moved > 5 cm (Jenga towers 22/42, cabin 20/24, wall 12/28), portal intact, at rest by 8 s (≤ 4 mm/s) |
+
+So the O(n²) pair test is not yet a bottleneck at 100 planks; it will be for several hundred.
+
 A plank dropped at 81° now lands and stays on its narrow edge (its centre of mass is above the
 support, as it physically should); before, the jitter toppled it.
 
@@ -439,7 +489,7 @@ support, as it physically should); before, the jitter toppled it.
   bodies (flies).
 - **Broad phase and sleeping** (planned later): all pairs are tested (O(n²)); a sweep-and-prune
   or grid is needed for 100–300 planks, and sleeping would skip bodies at rest.
-- No gyroscopic term, no rolling resistance (a ball rolls forever on flat ground).
+- No gyroscopic term. Rolling resistance is off by default (a ball then rolls forever).
 - The ground material affects rigid bodies only; the deformable labs and the fluid basin keep
   their own contact friction.
 - Only spheres and boxes. Water coupling (`FluidSolver::addBody`) still accepts spheres only.
@@ -488,3 +538,5 @@ support, as it physically should); before, the jitter toppled it.
 16. E. Catto. *Box2D* (`b2MixFriction`, `b2MixRestitution`, `b2_velocityThreshold`, the
     face-preference tolerance in `b2CollidePolygons`). <https://github.com/erincatto/box2d>
 17. NVIDIA. *PhysX SDK documentation*, `PxCombineMode` (default: average).
+18. K. L. Johnson. *Contact Mechanics*. Cambridge University Press, 1985 — Hertz contact
+    (effective radius), rolling contact and rolling resistance.

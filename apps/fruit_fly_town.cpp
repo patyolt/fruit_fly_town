@@ -359,6 +359,7 @@ struct App {
       changed |= dragD("Friction (kinetic)", ground.friction, .01f, 0, 10);
       changed |= dragD("Static friction", ground.static_friction, .01f, 0, 10);
       changed |= dragD("Restitution", ground.restitution, .01f, 0, 1);
+      changed |= dragD("Rolling resistance", ground.rolling_resistance, .001f, 0, 1);
       ImGui::TreePop();
     }
   }
@@ -407,6 +408,7 @@ struct App {
       changed |= dragD("Friction (kinetic)", b.friction, .01f, 0, 10);
       changed |= dragD("Static friction", b.static_friction, .01f, 0, 10);
       changed |= dragD("Restitution", b.restitution, .01f, 0, 1);
+      changed |= dragD("Rolling resistance", b.rolling_resistance, .001f, 0, 1);
     }
     changed |= drag3("Velocity", b.velocity);
     changed |= drag3("Angular velocity", b.angular_velocity);
@@ -458,6 +460,7 @@ struct App {
       changed |= dragD("Friction (kinetic)", r->friction, .01f, 0, 10);
       changed |= dragD("Static friction", r->static_friction, .01f, 0, 10);
       changed |= dragD("Restitution", r->restitution, .01f, 0, 1);
+      changed |= dragD("Rolling resistance", r->rolling_resistance, .001f, 0, 1);
     } else if (auto* f = std::get_if<fft::FluidMaterial>(&m)) {
       changed |= dragD("Rest density", f->rest_density, 1, 1e-6, 1e5);
       changed |= dragD("Viscosity", f->viscosity, .001f, 0, 10);

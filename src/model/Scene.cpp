@@ -26,6 +26,7 @@ void validateBody(const Body& b, const Scene& s) {
   require(nonNegative(b.friction), id + ": friction must be >= 0");
   require(finite(b.static_friction) && b.static_friction >= b.friction, id + ": static_friction must be >= friction");
   require(b.restitution >= 0 && b.restitution <= 1, id + ": restitution must be in [0, 1]");
+  require(nonNegative(b.rolling_resistance), id + ": rolling_resistance must be >= 0");
 }
 }  // namespace
 

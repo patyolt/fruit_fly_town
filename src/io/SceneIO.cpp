@@ -69,6 +69,7 @@ Material readMaterial(const json& m) {
     r.friction = m.value("friction", r.friction);
     r.static_friction = m.value("static_friction", r.friction);  // older files: same as friction
     r.restitution = m.value("restitution", r.restitution);
+    r.rolling_resistance = m.value("rolling_resistance", r.rolling_resistance);
     return r;
   }
   if (type == "FLUID") {
@@ -110,6 +111,7 @@ Body readBody(const json& o) {
   b.friction = o.value("friction", b.friction);
   b.static_friction = o.value("static_friction", b.friction);  // older files: same as friction
   b.restitution = o.value("restitution", b.restitution);
+  b.rolling_resistance = o.value("rolling_resistance", b.rolling_resistance);
   b.fixed = o.value("fixed", b.fixed);
   return b;
 }
@@ -136,7 +138,8 @@ json materialToJson(const Material& m) {
             {"density", r->density},
             {"friction", r->friction},
             {"static_friction", r->static_friction},
-            {"restitution", r->restitution}};
+            {"restitution", r->restitution},
+            {"rolling_resistance", r->rolling_resistance}};
   if (auto* f = std::get_if<FluidMaterial>(&m))
     return {{"type", "FLUID"},
             {"density", f->rest_density},
@@ -164,6 +167,7 @@ json bodyToJson(const Body& b) {
             {"friction", b.friction},
             {"static_friction", b.static_friction},
             {"restitution", b.restitution},
+            {"rolling_resistance", b.rolling_resistance},
             {"velocity", toJson(b.velocity)},
             {"angular_velocity", toJson(b.angular_velocity)}};
   if (!b.material.empty()) o["material"] = b.material;

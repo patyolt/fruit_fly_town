@@ -1,5 +1,5 @@
 {
-  "description": "Static vs kinetic friction on a fixed 20 degree ramp (tan 20 = 0.364): one brick held by static friction, one that breaks loose, one that keeps sliding although static friction could hold it, one pushed uphill that stops and stays, one sliding on flat ground (ground_mat: mu_k = sqrt(0.4 * 0.3)). Compare with: python3 scripts/rigid_validation.py friction_ramp.",
+  "description": "Static vs kinetic friction on a fixed 20 degree ramp (tan 20 = 0.364): one brick held by static friction, one that breaks loose, one that keeps sliding although static friction could hold it, one pushed uphill that stops and stays, one sliding on flat ground (ground_mat: mu_k = sqrt(0.4 * 0.3)). A ball rolls on the ground and is stopped by rolling resistance (c_rr = sqrt(0.1 * 0.1)). Compare with: python3 scripts/rigid_validation.py friction_ramp.",
   "schema_version": 1,
   "settings": {
     "frames": 46,
@@ -46,7 +46,8 @@
       "density": 2000.0,
       "friction": 0.3,
       "static_friction": 0.5,
-      "restitution": 0.0
+      "restitution": 0.0,
+      "rolling_resistance": 0.1
     }
   },
   "bodies": [
@@ -197,6 +198,32 @@
         0
       ],
       "material": "grippy"
+    },
+    {
+      "id": "roller",
+      "kind": "fruit",
+      "shape": "sphere",
+      "position": [
+        -1.5,
+        -4,
+        0.0999
+      ],
+      "radius": 0.1,
+      "mass": 1.0,
+      "friction": 0.4,
+      "static_friction": 0.6,
+      "restitution": 0.0,
+      "rolling_resistance": 0.1,
+      "velocity": [
+        1,
+        0,
+        0
+      ],
+      "angular_velocity": [
+        0,
+        10,
+        0
+      ]
     }
   ]
 }
