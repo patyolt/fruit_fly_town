@@ -61,9 +61,23 @@ It also starts from the **Fruit Fly Town** desktop entry, and from VS Code with 
 The panel, top to bottom:
 
 - **Save scene / Reload** write or re-read the scene JSON. Nothing else changes that file.
-- **Settings**: frames, FPS, timestep, gravity, ground, fly/bite parameters.
-- **Materials**: add solid, fluid or deformable materials and edit their parameters.
+- **Settings**: frames, FPS, timestep, gravity, ground height, **Ground material** (which
+  material the ground is made of; its values are edited under Materials), contact iterations,
+  **Sleeping**, fly/bite parameters.
+- **Materials**: add solid, fluid or deformable materials and edit their parameters. The ground
+  material is marked "ground".
 - **Bodies**: add box/sphere/fruit/fly; edit material, pose, size, mass, velocities; delete.
+  Bodies are sorted into folders *kind > shape > material* (and, for big groups, by the start of
+  the id, e.g. a building or a district `d12`) with the number of bodies in each; **search body
+  id** shows only matching bodies (e.g. `ball`, `melon`, `d3-`) with their folders opened.
+  Polyscope's own *Structures* panel lists all bodies as one group, **bodies** (show/hide all).
+
+**Mass and density.** Every body has its own **mass**; changing it changes only that body.
+A solid material's **density** is not used by the solver: changing it changes no mass. It is
+only used when you ask for it: **Mass = material density x volume** in a body, or **Set the mass
+of its N bodies = density x volume** in a material (both overwrite the masses once). Each body
+also shows its volume and the density its mass implies. Friction, static friction, restitution
+and rolling resistance of a body with a solid material always come from the material.
 - **Renderer**: choose *Polyscope (debug)* or *Blender (RTX)* and the **Module** (below).
 - **Runs**: Auto-save, Save run, the list of saved runs and Open run in Blender.
 
@@ -146,7 +160,7 @@ It prints the folder it saved, e.g. `Saved run to …/runs/2026-11-09_21-40-12`.
 | `scenes/box_tower.json` | six bricks stand until a 20 kg ball hits the top at ~0.9 s, then topple and settle |
 | `scenes/friction_ramp.json` | 20° ramp: a brick held by static friction, one that breaks loose, one that keeps sliding although static friction could hold it, one pushed uphill that stops and stays |
 | `scenes/impulse_lab.json` | zero gravity: six collisions (box-box, ball off-centre on a cube, oblique bounces with friction, a cube landing on an edge, a three-ball chain) |
-| `scenes/town_50.json`, `town_100.json`, `town_400.json` | a town (Jenga towers, log cabins, brick walls, portals) of 50 / 100 / 408 planks knocked down by thrown balls and melons, with sleeping on; larger ones are not stored: `python3 scripts/make_town_scene.py 1600` writes `scenes/town_1600.json` |
+| `scenes/town_50.json`, `town_100.json`, `town_400.json`, `town_1600.json` | a town (Jenga towers, log cabins, brick walls, portals) of 50 / 100 / 408 / 1581 planks knocked down by thrown balls and melons, with sleeping on; any size: `python3 scripts/make_town_scene.py 800` |
 | `scenes/plank_drops.json` | 25 planks of different sizes dropped at different angles and spins, bouncing until rest (analytic comparison) |
 
 The ground can have its own material: in the editor, **Settings → Ground material** picks a

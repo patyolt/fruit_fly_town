@@ -2,6 +2,7 @@
 #include "fft/io/SceneIO.hpp"
 #include "fft/model/Simulation.hpp"
 #include <polyscope/polyscope.h>
+#include <polyscope/group.h>
 #include <polyscope/point_cloud.h>
 #include <polyscope/surface_mesh.h>
 #include <imgui.h>
@@ -11,6 +12,7 @@
 #include <cstring>
 #include <filesystem>
 #include <iostream>
+#include <map>
 #include <optional>
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
@@ -45,6 +47,11 @@ Eigen::MatrixXi boxFaces() {
        1, 3, 7,  1, 7, 5;   // +x
   return f;
 }
+// Volume of a body (m^3): box edges multiplied, or 4/3 pi r^3.
+double volume(const fft::Body& b) {
+  return b.shape == "box" ? b.size.prod() : 4. / 3 * M_PI * b.radius * b.radius * b.radius;
+}
+
 glm::vec3 color(const fft::Body& b) {
   if (b.kind == "fruit") return {.85f, .15f, .08f};
   if (b.kind == "fly") return {.1f, .1f, .15f};
@@ -52,16 +59,24 @@ glm::vec3 color(const fft::Body& b) {
 }
 void rebuild(const fft::Scene& s) {
   polyscope::removeAllStructures();
+  polyscope::removeAllGroups();
   polyscope::options::groundPlaneHeightMode = polyscope::GroundPlaneHeightMode::Manual;
   polyscope::options::groundPlaneHeight = float(s.ground_z);
+  // All bodies in one group: Polyscope's "Structures" panel then shows one "bodies" entry
+  // (show/hide all) instead of listing every body again; bodies are edited in the right panel.
+  polyscope::Group* group = polyscope::createGroup("bodies");
+  group->setHideDescendantsFromStructureLists(true)->setShowChildDetails(false);
   for (const auto& b : s.bodies) {
     if (b.shape == "box") {
-      polyscope::registerSurfaceMesh(b.id, boxVertices(b), boxFaces())->setSurfaceColor(color(b));
+      auto* mesh = polyscope::registerSurfaceMesh(b.id, boxVertices(b), boxFaces());
+      mesh->setSurfaceColor(color(b));
+      group->addChildStructure(*mesh);
     } else {
       Eigen::MatrixXd p = b.position.transpose();
       auto* c = polyscope::registerPointCloud(b.id, p);
       c->setPointRadius(b.radius, false);
       c->setPointColor(color(b));
+      group->addChildStructure(*c);
     }
   }
   // Polyscope sizes the ground checkerboard (it fades out at ~4 length scales from the
@@ -157,6 +172,7 @@ struct App {
   fs::path scenePath;
   fft::Scene scene;         // the edited start state; the simulation runs on its own copy
   std::vector<Vec3> euler;  // per-body rotation shown in the editor, in degrees
+  char bodySearch[64] = "";  // Bodies panel: show only ids containing this
 
   // Polyscope playback
   std::optional<fft::Simulation> sim;  // created on the first Play or Step
@@ -332,7 +348,7 @@ struct App {
   }
 
   // The ground's material: a RIGID material, or none (a body on the ground then uses its own
-  // friction and restitution). Its values can be edited here or under Materials.
+  // friction and restitution). Its values are edited under Materials, like every material.
   void groundMaterialUi(bool& changed) {
     auto& s = scene;
     const char* none = "(each body's own values)";
@@ -355,13 +371,8 @@ struct App {
         s.materials[s.ground_material] = fft::RigidMaterial{};
         changed = true;
       }
-    } else if (ImGui::TreeNode("Ground friction and restitution")) {
-      auto& ground = std::get<fft::RigidMaterial>(s.materials.at(s.ground_material));
-      changed |= dragD("Friction (kinetic)", ground.friction, .01f, 0, 10);
-      changed |= dragD("Static friction", ground.static_friction, .01f, 0, 10);
-      changed |= dragD("Restitution", ground.restitution, .01f, 0, 1);
-      changed |= dragD("Rolling resistance", ground.rolling_resistance, .001f, 0, 1);
-      ImGui::TreePop();
+    } else {
+      ImGui::TextDisabled("Its friction, restitution and rolling resistance: Materials > %s", s.ground_material.c_str());
     }
   }
 
@@ -402,6 +413,13 @@ struct App {
     if (b.shape == "box") changed |= drag3("Size", b.size);
     else changed |= dragD("Radius", b.radius, .005f, 1e-4, 100);
     changed |= dragD("Mass (kg)", b.mass, .01f, 1e-6, 1e6);
+    ImGui::TextDisabled("Mass is this body's own (volume %.4g m^3, i.e. %.0f kg/m^3).", volume(b), b.mass / volume(b));
+    if (!b.material.empty())
+      if (auto* r = std::get_if<fft::RigidMaterial>(&scene.materials.at(b.material)))
+        if (ImGui::Button("Mass = material density x volume")) {
+          b.mass = r->density * volume(b);
+          changed = true;
+        }
 
     // A solid material supplies friction and restitution, so only show them without one.
     bool hasSolidMaterial = !b.material.empty() && std::holds_alternative<fft::RigidMaterial>(scene.materials.at(b.material));
@@ -431,21 +449,72 @@ struct App {
     ImGui::SameLine();
     addButton("+ Fly", "fly", "sphere");
 
+    // Search by id, then folders: kind > shape > material, and for large groups the id prefix
+    // (the part before the first '-', e.g. a building or a district of a generated town).
+    ImGui::InputTextWithHint("##search", "search body id", bodySearch, sizeof bodySearch);
+    std::string search = bodySearch;
+    using Ids = std::vector<size_t>;
+    std::map<std::string, std::map<std::string, std::map<std::string, Ids>>> folders;
+    size_t shown = 0;
     for (size_t i = 0; i < scene.bodies.size(); ++i) {
-      auto& b = scene.bodies[i];
-      bool remove = false;
-      ImGui::PushID(int(i));
-      if (ImGui::TreeNode("body", "%s  (%s, %s)", b.id.c_str(), b.kind.c_str(), b.shape.c_str())) {
-        remove = bodyEditor(b, euler[i], changed);
-        ImGui::TreePop();
+      const auto& b = scene.bodies[i];
+      if (!search.empty() && b.id.find(search) == std::string::npos) continue;
+      folders[b.kind][b.shape][b.material.empty() ? "(no material)" : b.material].push_back(i);
+      ++shown;
+    }
+    if (!search.empty()) ImGui::TextDisabled("%zu of %zu bodies match", shown, scene.bodies.size());
+
+    long remove = -1;
+    auto folder = [&](const std::string& label, size_t count) {
+      if (!search.empty()) ImGui::SetNextItemOpen(true, ImGuiCond_Always);  // show the matches
+      return ImGui::TreeNode(label.c_str(), "%s  (%zu)", label.c_str(), count);
+    };
+    auto bodyNodes = [&](const Ids& ids) {
+      for (size_t i : ids) {
+        auto& b = scene.bodies[i];
+        ImGui::PushID(int(i));
+        if (ImGui::TreeNode("body", "%s", b.id.c_str())) {
+          if (bodyEditor(b, euler[i], changed)) remove = long(i);
+          ImGui::TreePop();
+        }
+        ImGui::PopID();
       }
-      ImGui::PopID();
-      if (remove) {
-        scene.bodies.erase(scene.bodies.begin() + i);
-        euler.erase(euler.begin() + i);
-        changed = true;
-        break;
+    };
+    auto count = [](const auto& m) {
+      size_t n = 0;
+      for (const auto& [k, v] : m) n += v.size();
+      return n;
+    };
+    for (const auto& [kind, shapes] : folders) {
+      size_t inKind = 0;
+      for (const auto& [shape, mats] : shapes) inKind += count(mats);
+      if (!folder(kind, inKind)) continue;
+      for (const auto& [shape, mats] : shapes) {
+        if (folder(shape, count(mats))) {
+          for (const auto& [material, ids] : mats) {
+            if (!folder(material, ids.size())) continue;
+            std::map<std::string, Ids> byPrefix;
+            for (size_t i : ids) byPrefix[scene.bodies[i].id.substr(0, scene.bodies[i].id.find('-'))].push_back(i);
+            if (ids.size() > 30 && byPrefix.size() > 1) {
+              for (const auto& [prefix, sub] : byPrefix)
+                if (folder(prefix, sub.size())) {
+                  bodyNodes(sub);
+                  ImGui::TreePop();
+                }
+            } else {
+              bodyNodes(ids);
+            }
+            ImGui::TreePop();
+          }
+          ImGui::TreePop();
+        }
       }
+      ImGui::TreePop();
+    }
+    if (remove >= 0) {
+      scene.bodies.erase(scene.bodies.begin() + remove);
+      euler.erase(euler.begin() + remove);
+      changed = true;
     }
   }
 
@@ -457,7 +526,7 @@ struct App {
 
   void materialFields(fft::Material& m, bool& changed) {
     if (auto* r = std::get_if<fft::RigidMaterial>(&m)) {
-      changed |= dragD("Density", r->density, 1, 1e-6, 1e5);
+      changed |= dragD("Density (kg/m^3)", r->density, 1, 1e-6, 1e5);
       changed |= dragD("Friction (kinetic)", r->friction, .01f, 0, 10);
       changed |= dragD("Static friction", r->static_friction, .01f, 0, 10);
       changed |= dragD("Restitution", r->restitution, .01f, 0, 1);
@@ -496,8 +565,19 @@ struct App {
       auto& [name, m] = *it;
       bool remove = false;
       ImGui::PushID(name.c_str());
-      if (ImGui::TreeNode("material", "%s  (%s)", name.c_str(), materialType(m))) {
+      bool isGround = name == scene.ground_material;
+      if (ImGui::TreeNode("material", "%s  (%s%s)", name.c_str(), materialType(m), isGround ? ", ground" : "")) {
         materialFields(m, changed);
+        if (auto* r = std::get_if<fft::RigidMaterial>(&m)) {
+          int users = 0;
+          for (const auto& b : scene.bodies) users += b.material == name;
+          ImGui::TextDisabled("The solver does not use density: every body has its own mass.");
+          if (users > 0 && ImGui::Button(("Set the mass of its " + std::to_string(users) + " bodies = density x volume").c_str())) {
+            for (auto& b : scene.bodies)
+              if (b.material == name) b.mass = r->density * volume(b);
+            changed = true;
+          }
+        }
         remove = ImGui::Button("Delete");
         ImGui::TreePop();
       }

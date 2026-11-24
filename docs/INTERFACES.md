@@ -18,7 +18,8 @@ rolling_resistance (default 0 = off; spheres only), velocity,
 angular_velocity. `friction` is the kinetic (sliding) Coulomb coefficient, `static_friction`
 the static (sticking) one, `static_friction >= friction`; when `static_friction` is missing
 it equals `friction` (older files). A RIGID material overrides the body's
-friction/static_friction/restitution/rolling_resistance. Missing fields take the C++
+friction/static_friction/restitution/rolling_resistance (not the mass: a body's `mass` is always
+its own, a RIGID material's `density` is informational). Missing fields take the C++
 defaults. Two touching bodies use sqrt(a·b) of their friction, static_friction,
 restitution and rolling_resistance. `settings.ground_material` (optional) names a RIGID material for the ground, mixed
 the same way; without it a body on the ground uses its own values. `solver_iterations` is the number of
