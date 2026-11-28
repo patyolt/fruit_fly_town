@@ -12,7 +12,7 @@ GLFW_VERSION=3.4
 
 sudo apt-get update
 sudo apt-get install -y \
-  build-essential cmake ninja-build ccache gdb curl ca-certificates unzip \
+  build-essential cmake ninja-build ccache gdb curl ca-certificates unzip ffmpeg \
   libeigen3-dev nlohmann-json3-dev \
   libgl1-mesa-dev libglu1-mesa-dev \
   libx11-dev libxcursor-dev libxi-dev libxinerama-dev libxrandr-dev \

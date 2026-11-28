@@ -1,16 +1,15 @@
 // Fruit Fly Town: edit the scene in C++, then render it with Polyscope (live) or Blender.
 #include "fft/io/SceneIO.hpp"
 #include "fft/model/Simulation.hpp"
-#include <polyscope/polyscope.h>
-#include <polyscope/group.h>
-#include <polyscope/point_cloud.h>
-#include <polyscope/surface_mesh.h>
+#include "replay_view.hpp"
+#include "scene_view.hpp"
 #include <imgui.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <map>
 #include <optional>
@@ -24,82 +23,8 @@ namespace {
 const fs::path root = FFT_SOURCE_DIR;
 const fs::path runs = root / "runs";
 
-// ---------- Polyscope drawing ----------
-// The 8 corners of a box in world space. Bit 0/1/2 of the index picks -x/+x, -y/+y, -z/+z.
-Eigen::MatrixXd boxVertices(const fft::Body& b) {
-  Eigen::MatrixXd v(8, 3);
-  for (int i = 0; i < 8; ++i) {
-    Vec3 corner((i & 1) ? 1 : -1, (i & 2) ? 1 : -1, (i & 4) ? 1 : -1);
-    Vec3 local = corner.cwiseProduct(b.size) / 2;
-    v.row(i) = (b.position + b.rotation * local).transpose();
-  }
-  return v;
-}
-
-// Two triangles per box side, indexing the corners from boxVertices().
-Eigen::MatrixXi boxFaces() {
-  Eigen::MatrixXi f(12, 3);
-  f << 0, 2, 3,  0, 3, 1,   // -z
-       4, 5, 7,  4, 7, 6,   // +z
-       0, 1, 5,  0, 5, 4,   // -y
-       2, 6, 7,  2, 7, 3,   // +y
-       0, 4, 6,  0, 6, 2,   // -x
-       1, 3, 7,  1, 7, 5;   // +x
-  return f;
-}
-// Volume of a body (m^3): box edges multiplied, or 4/3 pi r^3.
-double volume(const fft::Body& b) {
-  return b.shape == "box" ? b.size.prod() : 4. / 3 * M_PI * b.radius * b.radius * b.radius;
-}
-
-glm::vec3 color(const fft::Body& b) {
-  if (b.kind == "fruit") return {.85f, .15f, .08f};
-  if (b.kind == "fly") return {.1f, .1f, .15f};
-  return {.55f, .35f, .18f};
-}
-void rebuild(const fft::Scene& s) {
-  polyscope::removeAllStructures();
-  polyscope::removeAllGroups();
-  polyscope::options::groundPlaneHeightMode = polyscope::GroundPlaneHeightMode::Manual;
-  polyscope::options::groundPlaneHeight = float(s.ground_z);
-  // All bodies in one group: Polyscope's "Structures" panel then shows one "bodies" entry
-  // (show/hide all) instead of listing every body again; bodies are edited in the right panel.
-  polyscope::Group* group = polyscope::createGroup("bodies");
-  group->setHideDescendantsFromStructureLists(true)->setShowChildDetails(false);
-  for (const auto& b : s.bodies) {
-    if (b.shape == "box") {
-      auto* mesh = polyscope::registerSurfaceMesh(b.id, boxVertices(b), boxFaces());
-      mesh->setSurfaceColor(color(b));
-      group->addChildStructure(*mesh);
-    } else {
-      Eigen::MatrixXd p = b.position.transpose();
-      auto* c = polyscope::registerPointCloud(b.id, p);
-      c->setPointRadius(b.radius, false);
-      c->setPointColor(color(b));
-      group->addChildStructure(*c);
-    }
-  }
-  // Polyscope sizes the ground checkerboard (it fades out at ~4 length scales from the
-  // centre) by the largest single structure, i.e. one brick. Use the whole scene instead.
-  polyscope::options::automaticallyComputeSceneExtents = true;
-  polyscope::updateStructureExtents();
-  auto [lo, hi] = polyscope::state::boundingBox;
-  polyscope::state::lengthScale = std::max(polyscope::state::lengthScale, glm::length(hi - lo));
-  polyscope::options::automaticallyComputeSceneExtents = false;
-}
-void update(const fft::Scene& s) {
-  for (const auto& b : s.bodies) {
-    if (b.shape == "box") {
-      polyscope::getSurfaceMesh(b.id)->updateVertexPositions(boxVertices(b));
-    } else {
-      Eigen::MatrixXd p = b.position.transpose();
-      auto* cloud = polyscope::getPointCloud(b.id);
-      cloud->updatePointPositions(p);
-      cloud->setPointRadius(b.radius, false);  // fruit shrinks while bitten
-      cloud->setEnabled(!b.removed);           // and disappears once eaten
-    }
-  }
-}
+// ---------- Polyscope drawing: apps/scene_view.hpp ----------
+using fft_view::boxVertices, fft_view::boxFaces, fft_view::volume, fft_view::color, fft_view::rebuild, fft_view::update;
 
 // ---------- small ImGui helpers (all return true when the user changed the value) ----------
 // Drag field for one double; lo/hi clamp the value only when lo < hi.
@@ -196,6 +121,10 @@ struct App {
   std::string selectedRun;       // folder name under runs/ chosen in the run list
 
   std::string status;            // last message shown at the bottom of the panel
+  std::string savedRunDir;       // folder of the last saved run
+
+  // Replay of a run (no simulation), cameras and video recording: replay_view.hpp
+  fft_view::ReplayView replayView;
 
   // ----- scene and playback
 
@@ -260,6 +189,7 @@ struct App {
   std::string saveCurrentRun() {
     std::string dir = fft::saveRun(runScene, fft::animationJson(runScene, runModule, runFrames), runs.string());
     runSaved = true;
+    savedRunDir = dir;
     status = "Saved run to " + dir;
     return dir;
   }
@@ -606,6 +536,10 @@ struct App {
   }
 
   void polyscopeControls() {
+    if (replayView.replay.active) {
+      ImGui::TextDisabled("Replaying a run (see Replay, camera and video below)");
+      return;
+    }
     if (ImGui::Button(playing ? "Pause" : "Play")) {
       if (!sim) startSim();
       playing = !playing;
@@ -663,11 +597,48 @@ struct App {
     ImGui::Checkbox("Blender: render PNG frames in the background (no window)", &blenderBackground);
   }
 
+  // Replay a run in Polyscope without simulating; cameras; video recording.
+  void replayUi() {
+    fft_view::Replay& r = replayView.replay;
+    if (!r.active) {
+      ImGui::BeginDisabled(runFrames.size() < 2);
+      if (ImGui::Button("Replay the current run")) {
+        playing = false;
+        r.open(runScene, runFrames, runSaved ? fs::path(savedRunDir) : fs::path(), runSaved ? fs::path(savedRunDir).filename().string() : "the current run");
+        replayView.loadCamera();
+      }
+      ImGui::EndDisabled();
+      ImGui::SameLine();
+      ImGui::BeginDisabled(selectedRun.empty());
+      if (ImGui::Button("Replay the selected run")) {
+        fs::path dir = runs / selectedRun;
+        fft::Scene s = fft::loadScene((dir / "scene.json").string());
+        std::ifstream in(dir / "animation.json");
+        nlohmann::json animation = nlohmann::json::parse(in);
+        playing = false;
+        r.open(s, animation["frames"], dir, selectedRun);
+        replayView.loadCamera();
+      }
+      ImGui::EndDisabled();
+      ImGui::TextDisabled("Shows the saved frames again: no simulation, any speed, scrubbing,");
+      ImGui::TextDisabled("cameras (fixed, path, follow, first person) and video recording.");
+      ImGui::TextDisabled("Current run = the last Play in Polyscope; a saved run: choose it under Runs.");
+      return;
+    }
+    if (!replayView.recorder.active && ImGui::Button("Back to editing")) {
+      replayView.close();
+      resetPlayback();
+      return;
+    }
+    replayView.panel([&] { return fs::path(runSaved ? savedRunDir : saveCurrentRun()); });
+  }
+
   // Called by Polyscope once per drawn frame.
   void ui() {
     ImGui::PushItemWidth(220);
     ImGui::TextWrapped("Scene: %s", scenePath.c_str());
     try {
+      replayView.tick(ImGui::GetIO().DeltaTime);
       if (ImGui::Button("Save scene")) {
         fft::saveScene(scene, scenePath.string());
         status = "Saved scene";
@@ -683,6 +654,7 @@ struct App {
       if (ImGui::CollapsingHeader("Materials")) materialsUi(changed);
       if (ImGui::CollapsingHeader("Bodies", ImGuiTreeNodeFlags_DefaultOpen)) bodiesUi(changed);
       if (changed) {
+        if (replayView.replay.active) replayView.close();  // editing the scene ends a replay
         resetPlayback();
         status.clear();
       }
@@ -691,6 +663,7 @@ struct App {
       renderUi();
       ImGui::SeparatorText("Runs");
       runsUi();
+      if (ImGui::CollapsingHeader("Replay, camera and video", ImGuiTreeNodeFlags_DefaultOpen)) replayUi();
     } catch (const std::exception& e) {
       status = e.what();
       playing = false;

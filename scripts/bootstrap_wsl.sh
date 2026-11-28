@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 
 sudo apt-get update
 sudo apt-get install -y \
-  build-essential cmake ninja-build ccache gdb \
+  build-essential cmake ninja-build ccache gdb ffmpeg \
   libeigen3-dev nlohmann-json3-dev \
   libglfw3-dev libgl1-mesa-dev libglu1-mesa-dev \
   libx11-dev libxcursor-dev libxi-dev libxinerama-dev libxrandr-dev \

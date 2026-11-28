@@ -27,6 +27,7 @@ cd ~/eth/fruit-fly-town
 | Drop a deformable (FEM) ball, load it with a weight, make it plastic | `build/dev/fft_deform` → **Play** |
 | Drop a deformable ball into the water basin | `build/dev/fft_deform_fluid` → **Play** |
 | Test one physics engine on its own | pick a **Module** in `fft_app`, or pass it to `fft_sim` |
+| Watch a saved run again, set cameras, record an MP4 | `build/dev/fft_app` → **Replay, camera and video** (needs `ffmpeg`, see below) |
 | Debug the code step by step | VS Code: **Run and Debug** → pick a configuration → F5 |
 
 ## 1. Build
@@ -142,6 +143,63 @@ Works in both modes and in `fft_sim`:
   Blender** then writes to `runs/latest/`, which the next Blender simulation overwrites.
 - **Run** list + **Open run in Blender** reopens any saved run (newest first) without
   simulating again.
+
+### Replay, cameras and videos
+
+The section **Replay, camera and video** (in the editor's panel, below Runs) shows a run again
+**without simulating**: only the saved poses are drawn, at any speed, forwards and backwards. It
+also places the camera and records videos (MP4 with ffmpeg, see below). Nothing here touches
+the physics.
+
+**Open a run**
+- **Replay the current run**: the run you just played with Play in Polyscope (in memory).
+- **Replay the selected run**: a saved run, chosen in the Runs list (`runs/<date_time>/`; save
+  one with Save run, or use `fft_sim`).
+- **Back to editing** leaves the replay. Editing the scene also ends it.
+
+**Timeline:** Play/Pause, `|<` (start), `<` `>` (one frame), Loop, the Frame slider (drag to
+scrub), Speed (0.1–4×). Eaten fruit disappears at the moment it was eaten.
+
+**Camera** (Mode):
+
+| mode | what it does | how to set it up |
+|---|---|---|
+| Free (mouse) | the normal Polyscope camera | drag to turn, scroll to zoom, right-drag to move |
+| Fixed shot | one still camera | tick **Adjust**, frame the shot with the mouse, press **Use the current view**; Field of view = zoom |
+| Path | the camera glides through keyframes (smooth Catmull–Rom spline for position and aim, the zoom eases in and out) | tick **Adjust**; for each keyframe go to a frame (slider), frame the view, press **Add the current view at … s**; each key has its own zoom, **go to** and **delete**; untick Adjust to watch |
+| Follow a body | stays at an offset from a body (a fly, a fruit, the wrecking ball) and looks at it, smoothed | pick the body (search box; flies and fruit are listed first); **Use the current view as offset**, or type the offset (m); field of view; smoothing (s) |
+| First person | the body's own view: from its surface, looking where it moves | pick the body; field of view; eye height; turn smoothing; **Level horizon** keeps the view level (a thruster's hops would otherwise bob it) |
+
+**Save camera** writes `cameras.json` into the run folder; it is loaded the next time that run
+is replayed (a run that is not saved yet gets saved when you record).
+
+**Video:** set a **Name** and the frame range, press **Record video**. The replay is rendered
+**frame by frame** (not in real time), so the video is smooth at the run's fps even for the
+1581-plank town:
+- what is recorded is exactly what the camera shows, without the panels. In **Free** mode you
+  can move the camera with the mouse while it records; in the other modes the camera rig drives
+  it;
+- each frame is saved as a PNG, at the window size, into `runs/<run>/videos/<name>_frames/`;
+- at the end ffmpeg encodes `runs/<run>/videos/<name>.mp4` (H.264, `-crf 18`, even width/height)
+  in the background and deletes the PNGs. Names are never overwritten (`<name>_2.mp4`, …);
+- capturing takes about 0.15 s per frame at 2560×1400 (a 10 s clip at 30 fps: about 45 s);
+- if the current run is not saved yet, Record saves it first, so the video sits next to its run.
+
+**ffmpeg is needed for MP4** (without it you get the PNG frames only, and the panel says so):
+
+```bash
+sudo apt install ffmpeg
+```
+
+A PNG folder can also be encoded by hand:
+
+```bash
+ffmpeg -framerate 30 -i runs/<run>/videos/<name>_frames/frame_%05d.png -c:v libx264 -pix_fmt yuv420p video.mp4
+```
+
+Polyscope's own **Screenshot** button (top left) still saves single images. The code is
+`apps/replay_view.hpp` (replay, cameras, recorder) and `apps/scene_view.hpp` (drawing the
+bodies, shared with the live view).
 
 ## 3. The terminal app: `fft_sim`
 
@@ -642,6 +700,14 @@ bash scripts/bootstrap_ubuntu2404.sh   # apt packages, CUDA (NVIDIA repo), GLFW 
 - RTX 50xx (Blackwell, `sm_120`) needs CUDA ≥ 12.8. It is in the default
   `CMAKE_CUDA_ARCHITECTURES` (75 86 89 120).
 
+### ffmpeg for videos
+
+Recording videos in the editor (Replay, cameras and videos) needs `ffmpeg`:
+
+```bash
+sudo apt install ffmpeg
+```
+
 ### CUDA for the GPU fluid solver
 
 `bootstrap_wsl.sh` already does this; to add CUDA to an existing Ubuntu 26.04 setup (on
@@ -693,6 +759,7 @@ simulation loop; `src/io/` JSON; `apps/` executables (`fruit_fly_town.cpp` = edi
 `simulate.cpp` = terminal `fft_sim`, `fluid_lab.cpp` = `fft_fluid`, `deform_lab.cpp` =
 `fft_deform`, `deform_fluid_lab.cpp` = `fft_deform_fluid`, `deform_view.hpp` their shared
 panel and drawing);
+`apps/replay_view.hpp` replay, cameras and video recording, `apps/scene_view.hpp` drawing the bodies in Polyscope;
 `scripts/blender_import.py` Blender renderer; `scripts/assets/` models such as the basin;
 `src/solvers/FluidGpu.cu` + `include/fft/solvers/FluidKernels.hpp` the GPU/CPU fluid phases;
 `src/solvers/TledGpu.cu` + `include/fft/solvers/TledKernels.hpp` the GPU/CPU TLED loops;
