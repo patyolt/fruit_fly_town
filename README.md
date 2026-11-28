@@ -28,6 +28,8 @@ cd ~/eth/fruit-fly-town
 | Drop a deformable ball into the water basin | `build/dev/fft_deform_fluid` → **Play** |
 | Test one physics engine on its own | pick a **Module** in `fft_app`, or pass it to `fft_sim` |
 | Watch a saved run again, set cameras, record an MP4 | `build/dev/fft_app` → **Replay, camera and video** (needs `ffmpeg`, see below) |
+| Record an MP4 of the fountain or a deformable fruit | `fft_fluid` / `fft_deform` / `fft_deform_fluid` → **Camera and video** → **Record video** |
+| Change the timestep of a lab | `fft_fluid` / `fft_deform` / `fft_deform_fluid` → **Timestep** ([what to watch out for](#timestep-in-the-labs)) |
 | Debug the code step by step | VS Code: **Run and Debug** → pick a configuration → F5 |
 
 ## 1. Build
@@ -179,13 +181,20 @@ is replayed (a run that is not saved yet gets saved when you record).
 - what is recorded is exactly what the camera shows, without the panels. In **Free** mode you
   can move the camera with the mouse while it records; in the other modes the camera rig drives
   it;
-- each frame is saved as a PNG, at the window size, into `runs/<run>/videos/<name>_frames/`;
-- at the end ffmpeg encodes `runs/<run>/videos/<name>.mp4` (H.264, `-crf 18`, even width/height)
-  in the background and deletes the PNGs. Names are never overwritten (`<name>_2.mp4`, …);
-- capturing takes about 0.15 s per frame at 2560×1400 (a 10 s clip at 30 fps: about 45 s);
-- if the current run is not saved yet, Record saves it first, so the video sits next to its run.
+- each frame goes, at the window size, straight into ffmpeg through a pipe (no files in between),
+  which encodes `runs/<run>/videos/<name>.mp4` (H.264, `-crf 18`, even width/height) while you
+  record. Names are never overwritten (`<name>_2.mp4`, …);
+- it takes about 19 ms per frame at 2560×1400: a 30 s run at 30 fps (901 frames) records in
+  about 17 s;
+- don't resize the window while recording (the video's size is fixed at the start; recording
+  stops and keeps what it has). **Stop recording** and **Back to editing** also keep the frames
+  so far;
+- if the current run is not saved yet, Record saves it first, so the video sits next to its run;
+- `runs/` is in `.gitignore`, so videos are never committed.
 
-**ffmpeg is needed for MP4** (without it you get the PNG frames only, and the panel says so):
+**ffmpeg is needed for MP4.** Without it every frame is saved as a PNG in
+`runs/<run>/videos/<name>_frames/` instead (about 8× slower: 0.15 s per frame), and the panel
+says so:
 
 ```bash
 sudo apt install ffmpeg
@@ -198,8 +207,25 @@ ffmpeg -framerate 30 -i runs/<run>/videos/<name>_frames/frame_%05d.png -c:v libx
 ```
 
 Polyscope's own **Screenshot** button (top left) still saves single images. The code is
-`apps/replay_view.hpp` (replay, cameras, recorder) and `apps/scene_view.hpp` (drawing the
-bodies, shared with the live view).
+`apps/camera_video.hpp` (cameras, recorder, the camera panel; shared with the labs),
+`apps/replay_view.hpp` (the replay) and `apps/scene_view.hpp` (drawing the bodies, shared
+with the live view).
+
+**The same cameras and recorder in the labs** (`fft_fluid`, `fft_deform`,
+`fft_deform_fluid`, section **Camera and video**). The labs don't save runs, so **Record
+video** simulates while it records: from the state shown now, it captures a frame, simulates
+exactly one frame (1/fps), and repeats for **Length (s)**. The video is smooth at the lab's
+fps (30, `fft_deform` 60) even when the water simulates slower than real time. Press
+**Reset** first to record from 0 s. While recording, Play, Step and the restart controls are
+paused; live settings (fountain on, PBF tuning, dropping the weight, the plate) still work and
+show in the video.
+- All five camera modes work. **Follow** and **First person** can pick the spheres
+  (`fft_fluid`), the ball and the weight (`fft_deform`) or the fruit (`fft_deform_fluid`); a
+  deformable body is followed at its centre of mass.
+- **Path** keyframe times are simulated times. Play or Step to a time, add the view, and so
+  on; then Reset and record (the simulations are deterministic, so the run repeats exactly).
+- Videos go to `runs/videos/<name>.mp4`; **Save camera** writes
+  `runs/cameras/<app>.json`, which loads when the lab starts.
 
 ## 3. The terminal app: `fft_sim`
 
@@ -274,6 +300,58 @@ build/dev/fft_fluid path/to/fluid.json    # another fluid scene
   step and device, mean/worst density error, fastest particle; per body its height, speed
   and the water's force compared with its weight and with ρ g V; total momentum of the
   water and the free bodies.
+- **Timestep (restarts the scene)**: steps per second, PBF iterations per step and the XSPH
+  viscosity, see [Timestep in the labs](#timestep-in-the-labs).
+- **Camera and video**: cameras and MP4 recording, see
+  [Replay, cameras and videos](#replay-cameras-and-videos).
+
+### Timestep in the labs
+
+All three labs step with one fixed timestep dt; each display frame is the whole number of
+steps nearest to it, so dt is set as **steps per second** (a multiple of the fps). Changing it
+restarts the scene. The defaults are the scene file's values (fluid scenes: 240 steps/s,
+4 iterations, c = 0.01) or, in `fft_deform`, 240 steps/s; left at the defaults, the labs give
+bit-identical results to before. With water, two more parameters depend on dt:
+
+| parameter | where | why it depends on dt |
+|---|---|---|
+| **steps per second** (1/dt) | all three labs | The one setting. In the deformable labs it is all there is: TLED splits every step into substeps below its critical timestep by itself (safety factor in the solver panel); the corotational solver takes one implicit step. |
+| **PBF iterations per step** | `fft_fluid`, `fft_deform_fluid` | Each step predicts positions with gravity, then corrects them toward rest density this many times. A larger dt moves particles further per step, so they squeeze more and need more iterations; a smaller dt makes the same iterations stiffer. The panel shows **constraint iterations per second** = steps per second × iterations (default 960). |
+| **XSPH viscosity c** | `fft_fluid`, `fft_deform_fluid` | Each step blends every particle's velocity by c toward its neighbours', so the damping per second grows with the number of steps. For about the same damping per second scale it: c' = 1 − (1 − c)^(dt'/dt). |
+
+The fountain also releases at most one disc of water per step, so a dt longer than
+spacing / jet speed (0.02 s at h = 0.1 m) weakens the jet. PBF's stiffness depending on
+dt and the iteration count is a known property of the method; XPBD (Macklin et al. 2016)
+was made to remove it.
+
+**Measured** (scratch tests driving the labs' own code; GPU; full list in the guide notes):
+
+| setting | fountain (6 s) | floating spheres (`float.json`, 8 s) | fruit in the basin (6 s) |
+|---|---|---|---|
+| 240/s × 4 (default) | density error +0.7 %, jet runs | cork 4.9 cm above the surface (Archimedes 4.1), stone on the floor | 70 % under water (Archimedes 70 %) |
+| 480/s × 4 | +0.0 %, same jet | within 4 mm of the default | 72 % |
+| 120/s × 4 / × 8 | +3.0 % / +1.4 % | +4.0 % / +1.9 %, within 1 cm | 66 % / 70 % |
+| 60/s × 4 / × 16 | +9.7 % / +2.4 % | +12.9 % / +3.6 % | 70 % / 67 %, the fruit loses 8 % volume |
+| 30/s × 4 | +11 %, weaker jet, overlapping discs at the nozzle | | |
+| 960/s × 4, 1920/s × 1 | **sticky**: water hangs over the drain grate, the fountain stops | the stone hovers 4.5 cm above the floor | the fruit sinks in only to 64 % |
+| 960/s × 1 | jet runs, +0.0 % | stone on the floor, cork within 1 cm | 68 % |
+
+So: for a **larger dt**, raise the iterations (keep about 960 iterations per second); for a
+**smaller dt**, lower them (960 steps/s: 1–2 iterations). The panel warns in both cases.
+**Sticky water** comes from PBF's density constraint pulling particles together where the
+density is too low (it is not clamped): at a small dt, gravity moves a particle only g dt² per
+step while the correction does not shrink, so the water's surface holds against gravity.
+
+Deformable ball (`fft_deform`, dropped from 0.5 m, then a 40 kg weight):
+
+| solver | 60/s | 240/s (default) | 960/s |
+|---|---|---|---|
+| corotational: bounce height of the centre | 0.15 m (no bounce) | 0.20 m | 0.25 m |
+| corotational: height under the weight | 83.2 % | 82.5 % | 83.4 % |
+| TLED: bounce / under the weight | 0.40 m / 80.0 % (29 substeps) | 0.40 m / 80.6 % (8) | 0.40 m / 80.6 % (2) |
+
+The resting compression (a static equilibrium) barely depends on dt. The corotational
+bounce does: backward Euler damps more at a larger dt, as the panel says.
 
 ### Drain and fountain: the water never changes
 
@@ -429,6 +507,10 @@ build/dev/fft_deform_fluid                            # ball dropped into the wa
 build/dev/fft_deform_fluid path/to/fluid_scene.json   # other basin / water (fft_fluid format)
 ```
 
+Both have **Timestep (restarts)** ([Timestep in the labs](#timestep-in-the-labs); in
+`fft_deform_fluid` also the water's PBF iterations and viscosity) and **Camera and video**
+([cameras and recording](#replay-cameras-and-videos)).
+
 **`fft_deform`**: a ball (radius 0.15 m, 127 vertices, 560 tets) dropped from 0.5 m onto
 the ground.
 
@@ -446,7 +528,9 @@ the ground.
   apply immediately, also in the middle of a run; **Forget plastic deformation** resets the
   plastic state (the current shape stays).
 - **Ball and mesh (restart)**: radius, drop height, icosphere refinement and tet layers
-  (refinement 2 / 4 layers: 649 vertices, 3200 tets), steps per second (120–960).
+  (refinement 2 / 4 layers: 649 vertices, 3200 tets).
+- **Timestep (restarts)**: steps per second (60–1920, default 240); it moved here from "Ball
+  and mesh". See [Timestep in the labs](#timestep-in-the-labs).
 - **Heavy weight**: mass, size; **Drop weight on the ball** drops a rigid box onto it
   (default 40 kg, 3× the ball), **Lift weight off** removes it. With **weight on a vertical
   guide** (default) it moves like a press platen: only up and down, no tilting. Untick it
@@ -759,7 +843,8 @@ simulation loop; `src/io/` JSON; `apps/` executables (`fruit_fly_town.cpp` = edi
 `simulate.cpp` = terminal `fft_sim`, `fluid_lab.cpp` = `fft_fluid`, `deform_lab.cpp` =
 `fft_deform`, `deform_fluid_lab.cpp` = `fft_deform_fluid`, `deform_view.hpp` their shared
 panel and drawing);
-`apps/replay_view.hpp` replay, cameras and video recording, `apps/scene_view.hpp` drawing the bodies in Polyscope;
+`apps/camera_video.hpp` cameras and video recording (editor replay and labs), `apps/replay_view.hpp` the editor's replay,
+`apps/step_settings.hpp` the labs' timestep panel, `apps/scene_view.hpp` drawing the bodies in Polyscope;
 `scripts/blender_import.py` Blender renderer; `scripts/assets/` models such as the basin;
 `src/solvers/FluidGpu.cu` + `include/fft/solvers/FluidKernels.hpp` the GPU/CPU fluid phases;
 `src/solvers/TledGpu.cu` + `include/fft/solvers/TledKernels.hpp` the GPU/CPU TLED loops;

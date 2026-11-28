@@ -8,26 +8,30 @@
 //   fft_deform
 //
 // The scene is set up here in C++; every parameter is in the panel.
+#include "camera_video.hpp"
 #include "deform_view.hpp"
+#include "step_settings.hpp"
 #include <polyscope/surface_mesh.h>
 #include <chrono>
+#include <filesystem>
 #include <iostream>
 #include <memory>
 
+namespace fs = std::filesystem;
 using fft::Vec3;
 
 namespace {
+const fs::path root = FFT_SOURCE_DIR;
+const double kDefaultTimestep = 1.0 / 240;
+
 struct Setup {
   double radius = .15, dropHeight = .5;  // m, height of the lowest point above the ground
   int refinement = 1, shells = 3;        // mesh: icosphere subdivisions, tet layers
-  double timestep = 1.0 / 240;
   fft::DeformableMaterial material;
   // The weight: a rigid box dropped onto the ball
   double weightMass = 40, weightSide = .5, weightThickness = .08, weightGap = .05;
   bool guided = true;  // slides on a vertical guide (a press platen)
 };
-
-const int kTimestepChoices[] = {120, 240, 480, 960};
 
 void drawWeight(const fft::Body* weight) {
   if (!weight) {
@@ -60,6 +64,9 @@ struct DeformLab {
   deform::History heightHistory, energyHistory;
   double restDiameter = 0, startEnergy = 0, msPerStep = 0;
   double lowestHeight = 1e9;  // smallest vertical extent seen (largest compression)
+  fft_view::StepSettings steps;  // the timestep (default 1/240 s)
+  fft_view::CameraVideo video;
+  fft::Body ballForCamera;
   std::string status;
 
   fft::DeformableBody makeBody() const {
@@ -69,7 +76,7 @@ struct DeformLab {
   }
 
   void reset() {
-    sim = std::make_unique<fft::DeformableSimulation>(makeBody(), setup.timestep);
+    sim = std::make_unique<fft::DeformableSimulation>(makeBody(), steps.timestep(kDefaultTimestep));
     solver.apply(*sim, setup.material);
     restDiameter = sim->body.extent(2);
     startEnergy = deform::totalEnergy(*sim);
@@ -156,16 +163,32 @@ struct DeformLab {
     changed |= deform::drag("drop height (m)", setup.dropHeight, .01f, 0, 5, "%.2f");
     changed |= ImGui::SliderInt("icosphere refinement", &setup.refinement, 0, 3);
     changed |= ImGui::SliderInt("tet layers", &setup.shells, 1, 6);
-    int perSecond = int(std::lround(1 / setup.timestep));
-    if (ImGui::BeginCombo("steps per second", std::to_string(perSecond).c_str())) {
-      for (int choice : kTimestepChoices)
-        if (ImGui::Selectable(std::to_string(choice).c_str(), choice == perSecond)) setup.timestep = 1.0 / choice, changed = true;
-      ImGui::EndCombo();
-    }
     if (changed) reset();
     ImGui::TextDisabled("%zu vertices, %zu tets", sim->body.x.size(), sim->body.mesh().tets.size());
+  }
+
+  void timestepUi(bool recording) {
+    if (!ImGui::CollapsingHeader("Timestep (restarts)")) return;
+    if (recording) return ImGui::TextDisabled("(not while recording)");
+    if (steps.ui(kDefaultTimestep, nullptr, playback.fps)) reset();
     ImGui::TextDisabled("Corotational: backward Euler damps the bounce; more steps per second keep");
-    ImGui::TextDisabled("more of it. TLED: explicit substeps, the bounce is not damped numerically.");
+    ImGui::TextDisabled("more of it. TLED: explicit substeps below its critical timestep inside each");
+    ImGui::TextDisabled("step (safety factor in the solver panel), the bounce is not damped numerically.");
+  }
+
+  // The camera's and recorder's view of the lab: the ball (centre) and the weight.
+  fft_view::LiveSource videoSource() {
+    fft_view::LiveSource s;
+    s.now = [this] { return sim->time(); };
+    s.rate = playback.fps;
+    s.advance = [this] { advanceFrame(); };
+    s.list = [this] {
+      ballForCamera = deform::cameraBody(sim->body, "ball");
+      std::vector<const fft::Body*> bodies{&ballForCamera};
+      if (const fft::Body* w = weight()) bodies.push_back(w);
+      return bodies;
+    };
+    return s;
   }
 
   void weightUi() {
@@ -213,15 +236,24 @@ struct DeformLab {
   void ui() {
     ImGui::PushItemWidth(170);
     try {
+      fft_view::LiveSource source = videoSource();
+      bool recording = video.tick(source);  // places the camera; while recording: captures and simulates one frame
+      if (recording) playback.playing = false;
       ImGui::SeparatorText("Playback");
-      if (ImGui::Button(playback.playing ? "Pause" : "Play")) playback.playing = !playback.playing;
-      ImGui::SameLine();
-      if (ImGui::Button("Step")) advanceFrame();
-      ImGui::SameLine();
-      if (ImGui::Button("Reset (drop the ball)")) reset();
-      if (playback.tick()) advanceFrame();
-      if (playback.playing && playback.behind)
-        ImGui::TextColored({1, .6f, .2f, 1}, "Slower than real time: playing in slow motion");
+      if (recording) {
+        ImGui::TextColored({1, .6f, .2f, 1}, "Recording: playback and Reset wait until it ends");
+      } else {
+        if (ImGui::Button(playback.playing ? "Pause" : "Play")) playback.playing = !playback.playing;
+        ImGui::SameLine();
+        if (ImGui::Button("Step")) advanceFrame();
+        ImGui::SameLine();
+        if (ImGui::Button("Reset (drop the ball)")) reset();
+        if (playback.tick()) advanceFrame();
+        if (playback.playing && playback.behind)
+          ImGui::TextColored({1, .6f, .2f, 1}, "Slower than real time: playing in slow motion");
+      }
+      timestepUi(recording);
+      if (ImGui::CollapsingHeader("Camera and video")) video.livePanel(source, root / "runs");
 
       ImGui::SeparatorText("Solver (live)");
       solver.ui(*sim, setup.material);
@@ -256,6 +288,9 @@ int main(int argc, char**) {
     DeformLab app;
     app.setup.material.youngs_modulus = 2e5;
     app.reset();
+    app.video.cameraFile = root / "runs" / "cameras" / "fft_deform.json";
+    app.video.loadCamera();
+    std::snprintf(app.video.recorder.name, sizeof app.video.recorder.name, "deform");
     polyscope::state::userCallback = [&] { app.ui(); };
     polyscope::show();
   } catch (const std::exception& e) {

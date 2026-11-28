@@ -96,6 +96,7 @@ if(FFT_BUILD_VIEWER)
   # heavy weight, plasticity) and a sphere dropped into the PBF basin.
   add_executable(fft_deform apps/deform_lab.cpp)
   target_link_libraries(fft_deform PRIVATE fft_core polyscope)
+  target_compile_definitions(fft_deform PRIVATE FFT_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
   add_executable(fft_deform_fluid apps/deform_fluid_lab.cpp)
   target_link_libraries(fft_deform_fluid PRIVATE fft_core polyscope)
   target_compile_definitions(fft_deform_fluid PRIVATE FFT_SOURCE_DIR="${CMAKE_SOURCE_DIR}")

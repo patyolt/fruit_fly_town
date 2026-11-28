@@ -625,7 +625,7 @@ struct App {
       ImGui::TextDisabled("Current run = the last Play in Polyscope; a saved run: choose it under Runs.");
       return;
     }
-    if (!replayView.recorder.active && ImGui::Button("Back to editing")) {
+    if (!replayView.video.recorder.active && ImGui::Button("Back to editing")) {
       replayView.close();
       resetPlayback();
       return;

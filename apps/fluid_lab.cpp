@@ -5,11 +5,13 @@
 // The scene file gives the time settings, the fluid material, the basin model
 // (scripts/assets/basin/basin.json), a block of still water, the fountain jet and optional
 // rigid spheres coupled two-way with the water (free, or kinematic: moved along a path).
+#include "camera_video.hpp"
 #include "fft/io/FluidSceneIO.hpp"
 #include "fft/model/FluidSimulation.hpp"
 #include <polyscope/point_cloud.h>
 #include <polyscope/polyscope.h>
 #include <polyscope/surface_mesh.h>
+#include "step_settings.hpp"
 #include <imgui.h>
 #include <algorithm>
 #include <chrono>
@@ -87,10 +89,16 @@ struct FluidApp {
   bool showBodyParticles = false;
   bool useGpu = fft::FluidSolver::gpuAvailable();  // CUDA build with an NVIDIA GPU
   double particleSize = 0;  // smoothing radius h in m chosen with the slider; 0 = the scene's
+  fft_view::StepSettings steps;  // timestep, PBF iterations, viscosity (overrides of the file's)
+  double fileTimestep = 0;       // the scene file's values, for the panel
+  fft::FluidMaterial fileMaterial;
+  fft_view::CameraVideo video;
   std::string status;
 
   void reset() {
     scene = fft::loadFluidScene(scenePath.string());
+    fileTimestep = scene.timestep, fileMaterial = scene.material;
+    steps.apply(scene);
     // Particle size: the water block, basin and fountain stay the same, so the particle
     // count grows as 1/h^3 (spacing h/2). epsilon scales as 1/h^2 like the scaling scenes
     // (the lambda denominator shrinks as h^2).
@@ -209,28 +217,57 @@ struct FluidApp {
     ImGui::Text("Momentum of water and free bodies: (%.2f, %.2f, %.2f) kg m/s", momentum.x(), momentum.y(), momentum.z());
   }
 
+  // The camera's and recorder's view of the lab: simulated time, one frame = 1 / fps, the spheres.
+  fft_view::LiveSource videoSource() {
+    fft_view::LiveSource s;
+    s.now = [this] { return sim->time(); };
+    s.rate = scene.fps;
+    s.advance = [this] { advanceFrame(); };
+    s.list = [this] {
+      std::vector<const fft::Body*> bodies;
+      for (const auto& b : sim->rigid.bodies) bodies.push_back(&b);
+      return bodies;
+    };
+    return s;
+  }
+
   void ui() {
     ImGui::PushItemWidth(180);
     ImGui::TextWrapped("Scene: %s", scenePath.c_str());
     try {
-      if (ImGui::Button("Reload scene")) reset();
+      fft_view::LiveSource source = videoSource();
+      bool recording = video.tick(source);  // places the camera; while recording: captures and simulates one frame
+      if (recording) playing = false;
+      if (!recording && ImGui::Button("Reload scene")) reset();
 
       ImGui::SeparatorText("Playback");
-      if (ImGui::Button(playing ? "Pause" : "Play")) playing = !playing;
-      ImGui::SameLine();
-      if (ImGui::Button("Step")) advanceFrame();
-      ImGui::SameLine();
-      if (ImGui::Button("Reset")) reset();
-      if (playing) playRealTime();
-      if (playing && behindRealTime) ImGui::TextColored({1, .6f, .2f, 1}, "Slower than real time: playing in slow motion");
+      if (recording) {
+        ImGui::TextColored({1, .6f, .2f, 1}, "Recording: playback and restarts wait until it ends");
+      } else {
+        if (ImGui::Button(playing ? "Pause" : "Play")) playing = !playing;
+        ImGui::SameLine();
+        if (ImGui::Button("Step")) advanceFrame();
+        ImGui::SameLine();
+        if (ImGui::Button("Reset")) reset();
+        if (playing) playRealTime();
+        if (playing && behindRealTime) ImGui::TextColored({1, .6f, .2f, 1}, "Slower than real time: playing in slow motion");
+      }
       ImGui::Checkbox("Fountain on", &sim->fountain->enabled());
-      ImGui::BeginDisabled(!fft::FluidSolver::gpuAvailable());
-      if (ImGui::Checkbox("Run on the GPU (restarts the scene)", &useGpu)) reset();
-      ImGui::EndDisabled();
-      if (!fft::FluidSolver::gpuAvailable()) ImGui::TextDisabled("No GPU: built without CUDA or no NVIDIA GPU found");
-      ImGui::SliderScalar("particle size h (m)", ImGuiDataType_Double, &particleSize, &kSmallestH, &kLargestH, "%.3f");
-      if (ImGui::IsItemDeactivatedAfterEdit()) reset();
-      ImGui::TextDisabled("Restarts the scene with the same water: smaller h, more particles (x8 per half)");
+      if (!recording) {
+        ImGui::BeginDisabled(!fft::FluidSolver::gpuAvailable());
+        if (ImGui::Checkbox("Run on the GPU (restarts the scene)", &useGpu)) reset();
+        ImGui::EndDisabled();
+        if (!fft::FluidSolver::gpuAvailable()) ImGui::TextDisabled("No GPU: built without CUDA or no NVIDIA GPU found");
+        ImGui::SliderScalar("particle size h (m)", ImGuiDataType_Double, &particleSize, &kSmallestH, &kLargestH, "%.3f");
+        if (ImGui::IsItemDeactivatedAfterEdit()) reset();
+        ImGui::TextDisabled("Restarts the scene with the same water: smaller h, more particles (x8 per half)");
+      }
+
+      if (ImGui::CollapsingHeader("Timestep (restarts the scene)")) {
+        if (recording) ImGui::TextDisabled("(not while recording)");
+        else if (steps.ui(fileTimestep, &fileMaterial, scene.fps)) reset();
+      }
+      if (ImGui::CollapsingHeader("Camera and video")) video.livePanel(source, root / "runs");
 
       ImGui::SeparatorText("View");
       if (ImGui::RadioButton("Colour by speed", colorBy == 0)) colorBy = 0, drawWater();
@@ -280,6 +317,9 @@ int main(int argc, char** argv) {
 #endif
     polyscope::init();
     app.reset();
+    app.video.cameraFile = root / "runs" / "cameras" / "fft_fluid.json";
+    app.video.loadCamera();
+    std::snprintf(app.video.recorder.name, sizeof app.video.recorder.name, "fluid");
     polyscope::state::userCallback = [&] { app.ui(); };
     polyscope::show();
   } catch (const std::exception& e) {

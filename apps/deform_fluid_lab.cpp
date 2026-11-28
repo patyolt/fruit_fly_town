@@ -6,7 +6,9 @@
 //
 // The fluid scene file gives the time settings, the water material, the basin and the still
 // water (its fountain and rigid bodies are not used); the fruit is set up in the panel.
+#include "camera_video.hpp"
 #include "deform_view.hpp"
+#include "step_settings.hpp"
 #include "fft/io/FluidSceneIO.hpp"
 #include <polyscope/point_cloud.h>
 #include <chrono>
@@ -61,10 +63,17 @@ struct DeformFluidLab {
   bool useGpu = fft::FluidSolver::gpuAvailable();
   bool showBodyParticles = false, showForces = false;
   double startEnergy = 0, msPerStep = 0, restDiameter = 0;
+  fft_view::StepSettings steps;  // timestep, PBF iterations, viscosity (overrides of the file's)
+  double fileTimestep = 0;       // the scene file's values, for the panel
+  fft::FluidMaterial fileMaterial;
+  fft_view::CameraVideo video;
+  fft::Body fruitForCamera;
   std::string status;
 
   void reset() {
     scene = fft::loadFluidScene(scenePath.string());
+    fileTimestep = scene.timestep, fileMaterial = scene.material;
+    steps.apply(scene);
     fft::DeformableBody body(fft::TetMesh::sphere(fruit.radius, fruit.refinement, fruit.shells), fruit.material);
     body.translate(fruit.position);
     body.setVelocity({0, 0, -fruit.speed});
@@ -124,6 +133,19 @@ struct DeformFluidLab {
     drawWater();
   }
 
+  // The camera's and recorder's view of the lab: the fruit (centre).
+  fft_view::LiveSource videoSource() {
+    fft_view::LiveSource s;
+    s.now = [this] { return sim->time(); };
+    s.rate = playback.fps;
+    s.advance = [this] { advanceFrame(); };
+    s.list = [this] {
+      fruitForCamera = deform::cameraBody(sim->body, "fruit");
+      return std::vector<const fft::Body*>{&fruitForCamera};
+    };
+    return s;
+  }
+
   // Free surface away from the fruit: highest water particle plus half a spacing.
   double surfaceHeight() const {
     const fft::FluidSolver& w = *sim->water;
@@ -170,18 +192,31 @@ struct DeformFluidLab {
     ImGui::PushItemWidth(170);
     ImGui::TextWrapped("Fluid scene: %s", scenePath.c_str());
     try {
+      fft_view::LiveSource source = videoSource();
+      bool recording = video.tick(source);  // places the camera; while recording: captures and simulates one frame
+      if (recording) playback.playing = false;
       ImGui::SeparatorText("Playback");
-      if (ImGui::Button(playback.playing ? "Pause" : "Play")) playback.playing = !playback.playing;
-      ImGui::SameLine();
-      if (ImGui::Button("Step")) advanceFrame();
-      ImGui::SameLine();
-      if (ImGui::Button("Reset (drop the fruit)")) reset();
-      if (playback.tick()) advanceFrame();
-      if (playback.playing && playback.behind)
-        ImGui::TextColored({1, .6f, .2f, 1}, "Slower than real time: playing in slow motion");
-      ImGui::BeginDisabled(!fft::FluidSolver::gpuAvailable());
-      if (ImGui::Checkbox("Water on the GPU (restarts)", &useGpu)) reset();
-      ImGui::EndDisabled();
+      if (recording) {
+        ImGui::TextColored({1, .6f, .2f, 1}, "Recording: playback and restarts wait until it ends");
+      } else {
+        if (ImGui::Button(playback.playing ? "Pause" : "Play")) playback.playing = !playback.playing;
+        ImGui::SameLine();
+        if (ImGui::Button("Step")) advanceFrame();
+        ImGui::SameLine();
+        if (ImGui::Button("Reset (drop the fruit)")) reset();
+        if (playback.tick()) advanceFrame();
+        if (playback.playing && playback.behind)
+          ImGui::TextColored({1, .6f, .2f, 1}, "Slower than real time: playing in slow motion");
+        ImGui::BeginDisabled(!fft::FluidSolver::gpuAvailable());
+        if (ImGui::Checkbox("Water on the GPU (restarts)", &useGpu)) reset();
+        ImGui::EndDisabled();
+      }
+      if (ImGui::CollapsingHeader("Timestep (restarts)")) {
+        if (recording) ImGui::TextDisabled("(not while recording)");
+        else if (steps.ui(fileTimestep, &fileMaterial, playback.fps)) reset();
+        ImGui::TextDisabled("The fruit's FEM uses the same dt (TLED: its own substeps inside it).");
+      }
+      if (ImGui::CollapsingHeader("Camera and video")) video.livePanel(source, root / "runs");
 
       ImGui::SeparatorText("Solver (live)");
       solver.ui(*sim, fruit.material);
@@ -230,6 +265,9 @@ int main(int argc, char** argv) {
     app.fruit.material.density = 700;
     app.fruit.material.youngs_modulus = 1e5;
     app.reset();
+    app.video.cameraFile = root / "runs" / "cameras" / "fft_deform_fluid.json";
+    app.video.loadCamera();
+    std::snprintf(app.video.recorder.name, sizeof app.video.recorder.name, "deform_fluid");
     polyscope::state::userCallback = [&] { app.ui(); };
     polyscope::show();
   } catch (const std::exception& e) {

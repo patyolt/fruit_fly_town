@@ -257,6 +257,18 @@ inline void energyStats(const fft::DeformableSimulation& sim, double startEnergy
   ImGui::Text("        total %.2f J, dissipated since the start %.2f J", total, startEnergy - total);
 }
 
+// The deformable body as a sphere-like body for the camera (follow / first person): its centre
+// of mass, mean velocity and half its largest extent as the radius. Only for the camera.
+inline fft::Body cameraBody(const fft::DeformableBody& b, const std::string& id) {
+  fft::Body proxy;
+  proxy.id = id;
+  proxy.kind = "fruit";
+  proxy.position = b.centreOfMass();
+  proxy.velocity = b.momentum() / b.totalMass();
+  proxy.radius = std::max({b.extent(0), b.extent(1), b.extent(2)}) / 2;
+  return proxy;
+}
+
 inline void initPolyscope(const char* title) {
   polyscope::options::programName = title;
   polyscope::view::upDir = polyscope::UpDir::ZUp;
