@@ -14,7 +14,6 @@
     "solver_iterations": 10,
     "enable_fly": false,
     "enable_biting": false,
-    "fly_force": 2.0,
     "bite_rate": 0.06,
     "bite_distance": 0.15
   },

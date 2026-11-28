@@ -124,7 +124,7 @@ def main():
         "schema_version": 1,
         "settings": {"frames": 241, "fps": 30, "timestep": 1 / 240, "gravity": [0, 0, -G], "ground_z": 0.0,
                      "solver_iterations": 10, "ground_material": "ground_mat", "sleeping": True, "enable_fly": False,
-                     "enable_biting": False, "fly_force": 2.0, "bite_rate": 0.06, "bite_distance": 0.15},
+                     "enable_biting": False, "bite_rate": 0.06, "bite_distance": 0.15},
         "physical_materials": {
             "wood": {"type": "RIGID", "density": 700.0, "friction": 0.4, "static_friction": 0.6, "restitution": 0.1},
             "stone": {"type": "RIGID", "density": 2500.0, "friction": 0.5, "static_friction": 0.7, "restitution": 0.3,

@@ -27,7 +27,15 @@ struct Scene {
 
   // Flies and fruit
   bool enable_fly = true;
-  double fly_force = 2;          // N, maximum fly thrust
+  // Fly thrust as multiples of the fly's weight (m * 9.81 N); docs/FLIES.md.
+  double drifter_thrust = 2;          // drifter: maximum continuous force
+  double drifter_damping = .3;        // drifter: PID damping ratio (1: no overshoot; lower: more drift, faster)
+  double thruster_min_thrust = 2;     // thruster: weakest flap
+  double thruster_max_thrust = 8;     // thruster: strongest flap
+  double thruster_flap_interval = .25;  // s, thruster: earliest time between two flaps
+  double fly_vision_range = 8;   // m, fruit further away is invisible
+  double fly_clear_range = 1;    // m, fruit this close is seen exactly
+  double fly_vision_noise = .15; // m of position noise per m beyond the clear range
   bool enable_biting = true;
   double bite_rate = .06;        // m/s, fruit radius lost while bitten
   double bite_distance = .15;    // m, extra reach beyond fruit + fly radius

@@ -413,7 +413,7 @@ def make_plank_drops_scene(seed=7, count=20):
              "python3 scripts/rigid_validation.py plank_drops (regenerate: ... plank_drops --new-scene).",
              "schema_version": 1,
              "settings": {"frames": 721, "fps": 240, "timestep": 1 / 240, "gravity": [0, 0, -9.81], "ground_z": 0.0,
-                          "solver_iterations": 10, "enable_fly": False, "enable_biting": False, "fly_force": 2.0,
+                          "solver_iterations": 10, "enable_fly": False, "enable_biting": False,
                           "bite_rate": 0.06, "bite_distance": 0.15},
              "physical_materials": {}, "bodies": bodies}
     (ROOT / "scenes" / "plank_drops.json").write_text(json.dumps(scene, indent=2) + "\n")

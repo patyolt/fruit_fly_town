@@ -1,0 +1,1551 @@
+{
+  "description": "Flies and obstacles: a brick wall (lane y = 0) and a Jenga tower (lane y = 4) stand between the flies and their fruit (they push, get stuck, climb over); in lane y = 8 a fixed wall stands right behind the fruit and stops the drifter's overshoot.",
+  "schema_version": 1,
+  "settings": {
+    "frames": 451,
+    "fps": 30,
+    "timestep": 0.004166666666666667,
+    "gravity": [
+      0,
+      0,
+      -9.81
+    ],
+    "ground_z": 0.0,
+    "solver_iterations": 10,
+    "ground_material": "ground_mat",
+    "sleeping": true,
+    "enable_fly": true,
+    "enable_biting": true,
+    "drifter_thrust": 2.0,
+    "drifter_damping": 0.3,
+    "thruster_min_thrust": 2.0,
+    "thruster_max_thrust": 8.0,
+    "thruster_flap_interval": 0.25,
+    "fly_vision_range": 8.0,
+    "fly_clear_range": 1.0,
+    "fly_vision_noise": 0.15,
+    "bite_rate": 0.06,
+    "bite_distance": 0.15
+  },
+  "physical_materials": {
+    "ground_mat": {
+      "type": "RIGID",
+      "density": 2000.0,
+      "friction": 0.5,
+      "static_friction": 0.7,
+      "restitution": 0.1,
+      "rolling_resistance": 0.05
+    },
+    "fruit": {
+      "type": "RIGID",
+      "density": 900.0,
+      "friction": 0.3,
+      "static_friction": 0.5,
+      "restitution": 0.4,
+      "rolling_resistance": 0.05
+    },
+    "wood": {
+      "type": "RIGID",
+      "density": 700.0,
+      "friction": 0.4,
+      "static_friction": 0.6,
+      "restitution": 0.1
+    }
+  },
+  "bodies": [
+    {
+      "id": "apple",
+      "kind": "fruit",
+      "shape": "sphere",
+      "material": "fruit",
+      "position": [
+        0,
+        0,
+        0.1499
+      ],
+      "radius": 0.15,
+      "mass": 12.723,
+      "velocity": [
+        0,
+        0,
+        0
+      ],
+      "angular_velocity": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "cherry",
+      "kind": "fruit",
+      "shape": "sphere",
+      "material": "fruit",
+      "position": [
+        0,
+        4,
+        0.1499
+      ],
+      "radius": 0.15,
+      "mass": 12.723,
+      "velocity": [
+        0,
+        0,
+        0
+      ],
+      "angular_velocity": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "wall-0-0",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        -1.0,
+        0.0999
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.2,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2
+    },
+    {
+      "id": "wall-0-1",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        -0.6,
+        0.0999
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.2,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2
+    },
+    {
+      "id": "wall-0-2",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        -0.2,
+        0.0999
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.2,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2
+    },
+    {
+      "id": "wall-0-3",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        0.2,
+        0.0999
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.2,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2
+    },
+    {
+      "id": "wall-0-4",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        0.6,
+        0.0999
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.2,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2
+    },
+    {
+      "id": "wall-0-5",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        1.0,
+        0.0999
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.2,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2
+    },
+    {
+      "id": "wall-1-0",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        -0.8,
+        0.2998
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.2,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2
+    },
+    {
+      "id": "wall-1-1",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        -0.4,
+        0.2998
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.2,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2
+    },
+    {
+      "id": "wall-1-2",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        0.0,
+        0.2998
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.2,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2
+    },
+    {
+      "id": "wall-1-3",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        0.4,
+        0.2998
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.2,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2
+    },
+    {
+      "id": "wall-1-4",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        0.8,
+        0.2998
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.2,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2
+    },
+    {
+      "id": "wall-2-0",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        -1.0,
+        0.4997
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.2,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2
+    },
+    {
+      "id": "wall-2-1",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        -0.6,
+        0.4997
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.2,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2
+    },
+    {
+      "id": "wall-2-2",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        -0.2,
+        0.4997
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.2,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2
+    },
+    {
+      "id": "wall-2-3",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        0.2,
+        0.4997
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.2,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2
+    },
+    {
+      "id": "wall-2-4",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        0.6,
+        0.4997
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.2,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2
+    },
+    {
+      "id": "wall-2-5",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        1.0,
+        0.4997
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.2,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2
+    },
+    {
+      "id": "wall-3-0",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        -0.8,
+        0.6996
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.2,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2
+    },
+    {
+      "id": "wall-3-1",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        -0.4,
+        0.6996
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.2,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2
+    },
+    {
+      "id": "wall-3-2",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        0.0,
+        0.6996
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.2,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2
+    },
+    {
+      "id": "wall-3-3",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        0.4,
+        0.6996
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.2,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2
+    },
+    {
+      "id": "wall-3-4",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        0.8,
+        0.6996
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.2,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2
+    },
+    {
+      "id": "wall-4-0",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        -1.0,
+        0.8995
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.2,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2
+    },
+    {
+      "id": "wall-4-1",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        -0.6,
+        0.8995
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.2,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2
+    },
+    {
+      "id": "wall-4-2",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        -0.2,
+        0.8995
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.2,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2
+    },
+    {
+      "id": "wall-4-3",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        0.2,
+        0.8995
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.2,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2
+    },
+    {
+      "id": "wall-4-4",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        0.6,
+        0.8995
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.2,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2
+    },
+    {
+      "id": "wall-4-5",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        1.0,
+        0.8995
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.2,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2
+    },
+    {
+      "id": "wall-5-0",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        -0.8,
+        1.0994
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.2,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2
+    },
+    {
+      "id": "wall-5-1",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        -0.4,
+        1.0994
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.2,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2
+    },
+    {
+      "id": "wall-5-2",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        0.0,
+        1.0994
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.2,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2
+    },
+    {
+      "id": "wall-5-3",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        0.4,
+        1.0994
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.2,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2
+    },
+    {
+      "id": "wall-5-4",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        0.8,
+        1.0994
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.2,
+        0.4,
+        0.2
+      ],
+      "mass": 11.2
+    },
+    {
+      "id": "jenga-0-0",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        3.75,
+        0.0749
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.75,
+        0.25,
+        0.15
+      ],
+      "mass": 19.688
+    },
+    {
+      "id": "jenga-0-1",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        4.0,
+        0.0749
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.75,
+        0.25,
+        0.15
+      ],
+      "mass": 19.688
+    },
+    {
+      "id": "jenga-0-2",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        4.25,
+        0.0749
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.75,
+        0.25,
+        0.15
+      ],
+      "mass": 19.688
+    },
+    {
+      "id": "jenga-1-0",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2.25,
+        4,
+        0.2248
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.25,
+        0.75,
+        0.15
+      ],
+      "mass": 19.688
+    },
+    {
+      "id": "jenga-1-1",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2.0,
+        4,
+        0.2248
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.25,
+        0.75,
+        0.15
+      ],
+      "mass": 19.688
+    },
+    {
+      "id": "jenga-1-2",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -1.75,
+        4,
+        0.2248
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.25,
+        0.75,
+        0.15
+      ],
+      "mass": 19.688
+    },
+    {
+      "id": "jenga-2-0",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        3.75,
+        0.3747
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.75,
+        0.25,
+        0.15
+      ],
+      "mass": 19.688
+    },
+    {
+      "id": "jenga-2-1",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        4.0,
+        0.3747
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.75,
+        0.25,
+        0.15
+      ],
+      "mass": 19.688
+    },
+    {
+      "id": "jenga-2-2",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        4.25,
+        0.3747
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.75,
+        0.25,
+        0.15
+      ],
+      "mass": 19.688
+    },
+    {
+      "id": "jenga-3-0",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2.25,
+        4,
+        0.5246
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.25,
+        0.75,
+        0.15
+      ],
+      "mass": 19.688
+    },
+    {
+      "id": "jenga-3-1",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2.0,
+        4,
+        0.5246
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.25,
+        0.75,
+        0.15
+      ],
+      "mass": 19.688
+    },
+    {
+      "id": "jenga-3-2",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -1.75,
+        4,
+        0.5246
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.25,
+        0.75,
+        0.15
+      ],
+      "mass": 19.688
+    },
+    {
+      "id": "jenga-4-0",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        3.75,
+        0.6745
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.75,
+        0.25,
+        0.15
+      ],
+      "mass": 19.688
+    },
+    {
+      "id": "jenga-4-1",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        4.0,
+        0.6745
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.75,
+        0.25,
+        0.15
+      ],
+      "mass": 19.688
+    },
+    {
+      "id": "jenga-4-2",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        4.25,
+        0.6745
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.75,
+        0.25,
+        0.15
+      ],
+      "mass": 19.688
+    },
+    {
+      "id": "jenga-5-0",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2.25,
+        4,
+        0.8244
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.25,
+        0.75,
+        0.15
+      ],
+      "mass": 19.688
+    },
+    {
+      "id": "jenga-5-1",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2.0,
+        4,
+        0.8244
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.25,
+        0.75,
+        0.15
+      ],
+      "mass": 19.688
+    },
+    {
+      "id": "jenga-5-2",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -1.75,
+        4,
+        0.8244
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.25,
+        0.75,
+        0.15
+      ],
+      "mass": 19.688
+    },
+    {
+      "id": "jenga-6-0",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        3.75,
+        0.9743
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.75,
+        0.25,
+        0.15
+      ],
+      "mass": 19.688
+    },
+    {
+      "id": "jenga-6-1",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        4.0,
+        0.9743
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.75,
+        0.25,
+        0.15
+      ],
+      "mass": 19.688
+    },
+    {
+      "id": "jenga-6-2",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2,
+        4.25,
+        0.9743
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.75,
+        0.25,
+        0.15
+      ],
+      "mass": 19.688
+    },
+    {
+      "id": "jenga-7-0",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2.25,
+        4,
+        1.1242
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.25,
+        0.75,
+        0.15
+      ],
+      "mass": 19.688
+    },
+    {
+      "id": "jenga-7-1",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -2.0,
+        4,
+        1.1242
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.25,
+        0.75,
+        0.15
+      ],
+      "mass": 19.688
+    },
+    {
+      "id": "jenga-7-2",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        -1.75,
+        4,
+        1.1242
+      ],
+      "rotation": [
+        1.0,
+        0,
+        0,
+        0.0
+      ],
+      "size": [
+        0.25,
+        0.75,
+        0.15
+      ],
+      "mass": 19.688
+    },
+    {
+      "id": "plum",
+      "kind": "fruit",
+      "shape": "sphere",
+      "material": "fruit",
+      "position": [
+        0,
+        8,
+        0.1499
+      ],
+      "radius": 0.15,
+      "mass": 12.723,
+      "velocity": [
+        0,
+        0,
+        0
+      ],
+      "angular_velocity": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "backstop",
+      "kind": "rigid",
+      "shape": "box",
+      "material": "wood",
+      "position": [
+        0.45,
+        8,
+        0.6
+      ],
+      "size": [
+        0.2,
+        3.0,
+        1.2
+      ],
+      "mass": 500.0,
+      "fixed": true
+    },
+    {
+      "id": "wall-thruster",
+      "kind": "fly",
+      "shape": "sphere",
+      "fly_type": "thruster",
+      "position": [
+        -5,
+        -0.3,
+        0.6
+      ],
+      "radius": 0.05,
+      "mass": 0.05,
+      "friction": 0.3,
+      "static_friction": 0.4,
+      "restitution": 0.2
+    },
+    {
+      "id": "wall-drifter",
+      "kind": "fly",
+      "shape": "sphere",
+      "fly_type": "drifter",
+      "position": [
+        -5,
+        0.3,
+        0.6
+      ],
+      "radius": 0.06,
+      "mass": 0.12,
+      "friction": 0.3,
+      "static_friction": 0.4,
+      "restitution": 0.2
+    },
+    {
+      "id": "tower-thruster",
+      "kind": "fly",
+      "shape": "sphere",
+      "fly_type": "thruster",
+      "position": [
+        -5,
+        3.8,
+        0.6
+      ],
+      "radius": 0.05,
+      "mass": 0.05,
+      "friction": 0.3,
+      "static_friction": 0.4,
+      "restitution": 0.2
+    },
+    {
+      "id": "tower-drifter",
+      "kind": "fly",
+      "shape": "sphere",
+      "fly_type": "drifter",
+      "position": [
+        -5,
+        4.2,
+        0.6
+      ],
+      "radius": 0.06,
+      "mass": 0.12,
+      "friction": 0.3,
+      "static_friction": 0.4,
+      "restitution": 0.2
+    },
+    {
+      "id": "backstop-thruster",
+      "kind": "fly",
+      "shape": "sphere",
+      "fly_type": "thruster",
+      "position": [
+        -6,
+        7.7,
+        0.6
+      ],
+      "radius": 0.05,
+      "mass": 0.05,
+      "friction": 0.3,
+      "static_friction": 0.4,
+      "restitution": 0.2
+    },
+    {
+      "id": "backstop-drifter",
+      "kind": "fly",
+      "shape": "sphere",
+      "fly_type": "drifter",
+      "position": [
+        -6,
+        8.3,
+        0.6
+      ],
+      "radius": 0.06,
+      "mass": 0.12,
+      "friction": 0.3,
+      "static_friction": 0.4,
+      "restitution": 0.2
+    }
+  ]
+}

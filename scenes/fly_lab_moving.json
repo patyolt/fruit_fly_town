@@ -1,0 +1,135 @@
+{
+  "description": "Flies chasing moving fruit: one fruit is thrown and bounces, then rolls (rolling resistance), the other rolls sideways at 1.5 m/s.",
+  "schema_version": 1,
+  "settings": {
+    "frames": 361,
+    "fps": 30,
+    "timestep": 0.004166666666666667,
+    "gravity": [
+      0,
+      0,
+      -9.81
+    ],
+    "ground_z": 0.0,
+    "solver_iterations": 10,
+    "ground_material": "ground_mat",
+    "sleeping": true,
+    "enable_fly": true,
+    "enable_biting": true,
+    "drifter_thrust": 2.0,
+    "drifter_damping": 0.3,
+    "thruster_min_thrust": 2.0,
+    "thruster_max_thrust": 8.0,
+    "thruster_flap_interval": 0.25,
+    "fly_vision_range": 8.0,
+    "fly_clear_range": 1.0,
+    "fly_vision_noise": 0.15,
+    "bite_rate": 0.06,
+    "bite_distance": 0.15
+  },
+  "physical_materials": {
+    "ground_mat": {
+      "type": "RIGID",
+      "density": 2000.0,
+      "friction": 0.5,
+      "static_friction": 0.7,
+      "restitution": 0.1,
+      "rolling_resistance": 0.05
+    },
+    "fruit": {
+      "type": "RIGID",
+      "density": 900.0,
+      "friction": 0.3,
+      "static_friction": 0.5,
+      "restitution": 0.4,
+      "rolling_resistance": 0.05
+    },
+    "wood": {
+      "type": "RIGID",
+      "density": 700.0,
+      "friction": 0.4,
+      "static_friction": 0.6,
+      "restitution": 0.1
+    }
+  },
+  "bodies": [
+    {
+      "id": "bouncer",
+      "kind": "fruit",
+      "shape": "sphere",
+      "material": "fruit",
+      "position": [
+        -1,
+        0,
+        1.0
+      ],
+      "radius": 0.15,
+      "mass": 12.723,
+      "velocity": [
+        2.0,
+        0,
+        2.5
+      ],
+      "angular_velocity": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "roller",
+      "kind": "fruit",
+      "shape": "sphere",
+      "material": "fruit",
+      "position": [
+        -2,
+        -3,
+        0.1499
+      ],
+      "radius": 0.15,
+      "mass": 12.723,
+      "velocity": [
+        0,
+        1.5,
+        0
+      ],
+      "angular_velocity": [
+        -10,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "thruster",
+      "kind": "fly",
+      "shape": "sphere",
+      "fly_type": "thruster",
+      "position": [
+        -5,
+        -2,
+        1.5
+      ],
+      "radius": 0.05,
+      "mass": 0.05,
+      "friction": 0.3,
+      "static_friction": 0.4,
+      "restitution": 0.2
+    },
+    {
+      "id": "drifter",
+      "kind": "fly",
+      "shape": "sphere",
+      "fly_type": "drifter",
+      "position": [
+        -5,
+        2,
+        1.5
+      ],
+      "radius": 0.06,
+      "mass": 0.12,
+      "friction": 0.3,
+      "static_friction": 0.4,
+      "restitution": 0.2
+    }
+  ]
+}

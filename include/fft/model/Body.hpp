@@ -25,6 +25,9 @@ struct Body {
   double restitution = .2;      // 0 = no bounce, 1 = perfectly elastic
   double rolling_resistance = 0; // rolling resistance coefficient c_rr (spheres; 0 = rolls freely)
   bool fixed = false;           // fixed bodies never move
+  std::string fly_type = "thruster";  // flies only: thruster | drifter (FlyController)
+  bool removed = false;         // runtime only (not saved): an eaten fruit, out of the simulation:
+                                // no gravity, motion or contacts, invisible to flies and the viewer
 
   double inverseMass() const { return fixed ? 0 : 1 / mass; }
   Eigen::Matrix3d inverseInertia() const;  // world space

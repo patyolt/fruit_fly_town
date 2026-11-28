@@ -27,6 +27,7 @@ void validateBody(const Body& b, const Scene& s) {
   require(finite(b.static_friction) && b.static_friction >= b.friction, id + ": static_friction must be >= friction");
   require(b.restitution >= 0 && b.restitution <= 1, id + ": restitution must be in [0, 1]");
   require(nonNegative(b.rolling_resistance), id + ": rolling_resistance must be >= 0");
+  require(b.kind != "fly" || b.fly_type == "thruster" || b.fly_type == "drifter", id + ": fly_type must be thruster or drifter");
 }
 }  // namespace
 
@@ -35,7 +36,14 @@ void Scene::validate() const {
   require(finite(timestep) && timestep >= 1e-6 && timestep <= .1, "Timestep must be in [1e-6, 0.1]");
   require(gravity.allFinite() && finite(ground_z), "Invalid gravity or ground height");
   require(solver_iterations >= 1 && solver_iterations <= 100, "Contact iterations must be in [1, 100]");
-  require(nonNegative(fly_force) && nonNegative(bite_rate) && nonNegative(bite_distance), "Invalid fly or bite parameters");
+  require(nonNegative(bite_rate) && nonNegative(bite_distance), "Invalid bite parameters");
+  require(positive(drifter_damping), "Drifter damping must be > 0");
+  require(nonNegative(drifter_thrust) && nonNegative(thruster_min_thrust) && thruster_max_thrust >= thruster_min_thrust &&
+              finite(thruster_max_thrust) && positive(thruster_flap_interval),
+          "Fly thrust: need drifter thrust >= 0, 0 <= thruster min <= max, flap interval > 0");
+  require(nonNegative(fly_clear_range) && finite(fly_vision_range) && fly_vision_range >= fly_clear_range &&
+              nonNegative(fly_vision_noise),
+          "Fly vision: need 0 <= clear range <= vision range and noise >= 0");
 
   for (const auto& [name, m] : materials) {
     bool valid = std::visit([](const auto& material) { return material.valid(); }, m);

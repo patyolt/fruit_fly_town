@@ -6,7 +6,10 @@ live (debug), or Blender (`scripts/blender_import.py`) renders the recorded anim
 ## Scene JSON
 
 `schema_version: 1`; `settings`: fps, frames (frame 1 = initial state), max timestep,
-gravity, ground_z, solver_iterations, ground_material, sleeping (bool, default false), enable_fly, enable_biting, fly_force, bite_rate,
+gravity, ground_z, solver_iterations, ground_material, sleeping (bool, default false), enable_fly,
+fly_vision_range, fly_clear_range, fly_vision_noise (see docs/FLIES.md), enable_biting, drifter_thrust, drifter_damping (PID damping ratio, lower = more drift),
+thruster_min_thrust, thruster_max_thrust (thrust as multiples of a
+fly's weight), thruster_flap_interval (s), bite_rate,
 bite_distance. `physical_materials`: name → `{type: RIGID|FLUID|DEFORMABLE, ...}`
 (RIGID: density, friction, static_friction, restitution, rolling_resistance; FLUID: density, viscosity, smoothing_radius,
 iterations; DEFORMABLE: density, youngs_modulus (Pa; the old name `stiffness` is still
@@ -14,7 +17,8 @@ read), poisson_ratio, damping (β, s), mass_damping (α, 1/s), yield_strength (P
 elastic), hardening (Pa), friction). `bodies`: unique id, optional
 material, kind (rigid/fruit/fly), shape (box/sphere), position, rotation, size (full
 box dimensions), radius, mass, fixed, friction, static_friction, restitution,
-rolling_resistance (default 0 = off; spheres only), velocity,
+rolling_resistance (default 0 = off; spheres only), fly_type (flies: thruster | drifter, default
+thruster), velocity,
 angular_velocity. `friction` is the kinetic (sliding) Coulomb coefficient, `static_friction`
 the static (sticking) one, `static_friction >= friction`; when `static_friction` is missing
 it equals `friction` (older files). A RIGID material overrides the body's

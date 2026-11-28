@@ -57,7 +57,14 @@ void readSettings(const json& p, Scene& s) {
   s.sleeping = p.value("sleeping", s.sleeping);
   s.enable_fly = p.value("enable_fly", s.enable_fly);
   s.enable_biting = p.value("enable_biting", s.enable_biting);
-  s.fly_force = p.value("fly_force", s.fly_force);
+  s.drifter_thrust = p.value("drifter_thrust", s.drifter_thrust);
+  s.drifter_damping = p.value("drifter_damping", s.drifter_damping);
+  s.thruster_min_thrust = p.value("thruster_min_thrust", s.thruster_min_thrust);
+  s.thruster_max_thrust = p.value("thruster_max_thrust", s.thruster_max_thrust);
+  s.thruster_flap_interval = p.value("thruster_flap_interval", s.thruster_flap_interval);
+  s.fly_vision_range = p.value("fly_vision_range", s.fly_vision_range);
+  s.fly_clear_range = p.value("fly_clear_range", s.fly_clear_range);
+  s.fly_vision_noise = p.value("fly_vision_noise", s.fly_vision_noise);
   s.bite_rate = p.value("bite_rate", s.bite_rate);
   s.bite_distance = p.value("bite_distance", s.bite_distance);
 }
@@ -114,6 +121,7 @@ Body readBody(const json& o) {
   b.restitution = o.value("restitution", b.restitution);
   b.rolling_resistance = o.value("rolling_resistance", b.rolling_resistance);
   b.fixed = o.value("fixed", b.fixed);
+  b.fly_type = o.value("fly_type", b.fly_type);
   return b;
 }
 
@@ -129,7 +137,14 @@ json settingsToJson(const Scene& s) {
           {"sleeping", s.sleeping},
           {"enable_fly", s.enable_fly},
           {"enable_biting", s.enable_biting},
-          {"fly_force", s.fly_force},
+          {"drifter_thrust", s.drifter_thrust},
+          {"drifter_damping", s.drifter_damping},
+          {"thruster_min_thrust", s.thruster_min_thrust},
+          {"thruster_max_thrust", s.thruster_max_thrust},
+          {"thruster_flap_interval", s.thruster_flap_interval},
+          {"fly_vision_range", s.fly_vision_range},
+          {"fly_clear_range", s.fly_clear_range},
+          {"fly_vision_noise", s.fly_vision_noise},
           {"bite_rate", s.bite_rate},
           {"bite_distance", s.bite_distance}};
 }
@@ -173,6 +188,7 @@ json bodyToJson(const Body& b) {
             {"velocity", toJson(b.velocity)},
             {"angular_velocity", toJson(b.angular_velocity)}};
   if (!b.material.empty()) o["material"] = b.material;
+  if (b.kind == "fly") o["fly_type"] = b.fly_type;
   return o;
 }
 }  // namespace
@@ -215,7 +231,7 @@ json snapshot(const Scene& s, int frame, double time) {
     bodies.push_back({{"id", b.id},
                       {"position", toJson(b.position)},
                       {"rotation", toJson(b.rotation)},
-                      {"radius", b.radius},
+                      {"radius", b.removed ? 0. : b.radius},  // eaten fruit: drawn with radius 0
                       {"mass", b.mass}});
   return {{"frame", frame}, {"time", time}, {"bodies", bodies}};
 }

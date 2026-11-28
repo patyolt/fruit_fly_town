@@ -96,6 +96,7 @@ void update(const fft::Scene& s) {
       auto* cloud = polyscope::getPointCloud(b.id);
       cloud->updatePointPositions(p);
       cloud->setPointRadius(b.radius, false);  // fruit shrinks while bitten
+      cloud->setEnabled(!b.removed);           // and disappears once eaten
     }
   }
 }
@@ -341,7 +342,15 @@ struct App {
     groundMaterialUi(changed);
     changed |= ImGui::Checkbox("Sleeping (freeze bodies at rest)", &s.sleeping);
     changed |= ImGui::Checkbox("Fly steering", &s.enable_fly);
-    changed |= dragD("Fly max thrust (N)", s.fly_force, .01f, 0, 100);
+    ImGui::TextDisabled("Fly thrust in multiples of the fly's weight (hover = 1):");
+    changed |= dragD("Drifter thrust (x weight)", s.drifter_thrust, .05f, 0, 100);
+    changed |= dragD("Drifter damping (1 = no drift)", s.drifter_damping, .01f, .01, 2);
+    changed |= dragD("Thruster min flap (x weight)", s.thruster_min_thrust, .05f, 0, 100);
+    changed |= dragD("Thruster max flap (x weight)", s.thruster_max_thrust, .05f, 0, 100);
+    changed |= dragD("Thruster flap interval (s)", s.thruster_flap_interval, .005f, .01, 10);
+    changed |= dragD("Fly vision range (m)", s.fly_vision_range, .05f, 0, 1000);
+    changed |= dragD("Fly clear-sight range (m)", s.fly_clear_range, .05f, 0, 1000);
+    changed |= dragD("Fly vision noise (m per m)", s.fly_vision_noise, .005f, 0, 10);
     changed |= ImGui::Checkbox("Fruit biting", &s.enable_biting);
     changed |= dragD("Bite rate (m/s)", s.bite_rate, .001f, 0, 10);
     changed |= dragD("Bite reach (m)", s.bite_distance, .001f, 0, 10);
@@ -403,6 +412,7 @@ struct App {
     }
     changed |= combo("Kind", b.kind, {"rigid", "fruit", "fly"});
     changed |= combo("Shape", b.shape, {"box", "sphere"});
+    if (b.kind == "fly") changed |= combo("Fly type", b.fly_type, {"thruster", "drifter"});
     changed |= materialPicker(b);
     changed |= ImGui::Checkbox("Fixed", &b.fixed);
     changed |= drag3("Position", b.position);

@@ -467,7 +467,7 @@ td.what { min-width: 260px; }
               <text class="s" x="386" y="108">gravity, ground_z</text>
               <text class="s" x="386" y="126">solver_iterations</text>
               <text class="s" x="386" y="144">enable_fly, enable_biting</text>
-              <text class="s" x="386" y="162">fly_force, bite_rate, bite_distance</text>
+              <text class="s" x="386" y="162">fly thrust + vision, bite_rate, bite_distance</text>
               <text class="s" x="386" y="180">materials, bodies</text>
               <text class="s" x="386" y="198">validate(), uses&lt;M&gt;()</text></g>
             <g class="n core"><rect x="700" y="40" width="260" height="110" rx="6"/>
@@ -515,7 +515,7 @@ td.what { min-width: 260px; }
               <text class="s" x="445" y="113" text-anchor="middle">module all | fly</text>
               <text class="s" x="445" y="129" text-anchor="middle">and enable_fly</text>
               <text class="s" x="445" y="155" text-anchor="middle">seek nearest fruit</text>
-              <text class="s" x="445" y="173" text-anchor="middle">thrust ≤ fly_force</text>
+              <text class="s" x="445" y="173" text-anchor="middle">thrust ≤ k × weight</text>
               <text class="s" x="445" y="199" text-anchor="middle">reads gravity</text></g>
             <g class="n core"><rect x="570" y="70" width="190" height="150" rx="6"/>
               <text class="t" x="665" y="93" text-anchor="middle">RigidBodySolver</text>
@@ -884,7 +884,7 @@ td.what { min-width: 260px; }
       <div class="tablewrap"><table>
         <tr><td>Simulation()</td><td class="where">src/model/Simulation.cpp:11</td><td class="what">Validates, checks the module, copies rigid material friction/restitution onto bodies, and stops on fluid or deformable use.</td></tr>
         <tr><td>Simulation::step(), advanceTo()</td><td class="where">src/model/Simulation.cpp:30, :42</td><td class="what"><code>step()</code> runs the engines once with exactly <code>dt = timestep</code>; steps are never shortened. <code>advanceTo(t)</code> takes whole steps up to the step nearest to time t, which is how every output frame is produced.</td></tr>
-        <tr><td>FlyController::step()</td><td class="where">src/agents/FlyController.cpp:25</td><td class="what">Steers each fly toward the nearest fruit with thrust capped at <code>fly_force</code>, including gravity compensation.</td></tr>
+        <tr><td>FlyController::step()</td><td class="where">src/agents/FlyController.cpp:25</td><td class="what">Each fly sees fruit (exact near, noisy far, not beyond its range), picks the nearest and steers to it: drifter = PID force, thruster = flaps; thrust in multiples of the fly's weight, including gravity compensation (docs/FLIES.md).</td></tr>
         <tr><td>RigidBodySolver::step()</td><td class="where">src/solvers/RigidBodySolver.cpp:89</td><td class="what">Gravity and integration, one-point ground contact with restitution and friction, then sphere-sphere impulses repeated <code>solver_iterations</code> times.</td></tr>
         <tr><td>FruitInteraction::step()</td><td class="where">src/interactions/FruitInteraction.cpp:20</td><td class="what">Shrinks a fruit's radius while a fly is within reach and scales its mass to keep density constant.</td></tr>
         <tr><td>DeformableSolver, FluidSolver::step(Scene&amp;)</td><td class="where">src/solvers/DeformableSolver.cpp:6, FluidSolver.cpp:448</td><td class="what">Throw: the deformable solver is not written yet, and the fluid is not coupled to the <code>fft_app</code> scene yet (it runs, with rigid spheres, in <code>fft_fluid</code>).</td></tr>

@@ -131,7 +131,6 @@
     "bite_rate": 0.06,
     "enable_biting": true,
     "enable_fly": true,
-    "fly_force": 2.0,
     "fps": 30,
     "frames": 90,
     "gravity": [

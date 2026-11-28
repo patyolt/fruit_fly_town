@@ -1,4 +1,4 @@
-# Rigid bodies: cheat sheet
+# Rigid bodies and flies: cheat sheet
 
 The short version of [RIGID_BODY.md](RIGID_BODY.md) (section numbers in brackets).
 
@@ -76,3 +76,35 @@ an awake body touches it or something changes it from outside. Box2D's threshold
 - Baraff 1992 and Cohen et al. 1995 (sweep and prune); Catto, Simulation Islands, 2023 (sleeping).
 - Guendelman, Bridson & Fedkiw 2003.
 - Ericson 2005 (collision geometry).
+
+## Flies ([FLIES.md](FLIES.md))
+
+**In the step:** fly controller (steering force incl. hover), then the rigid solver (flies are ordinary spheres), then biting; eaten fruit is removed. **Thrust is in multiples of the fly's weight** (1 = hover).
+
+**Seeing filter:**
+- exact within 1 m;
+- noisy beyond that, σ = 0.15·(d − 1) per axis, redrawn every 0.25 s glance;
+- invisible beyond 8 m;
+- no occlusion.
+
+**Goal:** the nearest seen fruit (switching only to one 25% nearer). The fly aims at the point of the biting zone closest to itself, at least 45° above the fruit.
+
+**Nothing seen → search:** an outward spiral around where it lost sight at 2.5 m/s, 0.75 × vision range further out per loop (loops overlap), 0.8–2.5 m high, plus a slow random wander (~0.4 m).
+
+**Stuck → climb:** far from the goal (> 0.3 m) and the smoothed velocity below 0.25 m/s for 0.75 s → climb straight up 1 m, then try again. Obstacles are only felt.
+
+**Drifter:** continuous force up to `drifter_thrust`·W (2). PID with the error clamped to 1.2 m: a = ω²·e + 0.3·∫e + 2ζω·(v_fruit − v), ω = 2.2 rad/s.
+- **`drifter_damping` = ζ** (0.3) is the drift knob: 1 = no overshoot; 0.3 → 37% overshoot.
+- It also sets the cruise speed, 0.6·ω/ζ (4.4 m/s at 0.3): less damping = faster to distant fruit, more swinging around it.
+
+**Thruster (flappy):**
+- 0.05 s flaps of 2–8 W, at most one per `thruster_flap_interval` (0.25 s); it falls freely in between.
+- A flap targets v_plan = v_fruit + min(2 m/s, √(2·a·d)) as the average velocity over the next interval: F = m·(v_plan − v − g·(T/2 + flap))/flap.
+- If a flap would be below the minimum thrust it skips it and falls. Hovering = a 3.5 W flap every 0.25 s, 13 cm hops.
+
+**Eaten fruit:** at the minimum radius it is removed: no motion, no contacts, invisible to flies and to the viewer.
+
+**Measured (damping 0.3):**
+- the drifter arrives first in the open (apple 1.8 vs 2.7 s), with a wall behind the fruit (2.0 vs 3.2 s) and past a tower;
+- the thruster stays on the fruit longer (5.1 vs 2.5 s within reach) and catches rolling fruit;
+- both find a fruit beyond sight by searching.

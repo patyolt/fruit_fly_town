@@ -61,12 +61,16 @@ It also starts from the **Fruit Fly Town** desktop entry, and from VS Code with 
 The panel, top to bottom:
 
 - **Save scene / Reload** write or re-read the scene JSON. Nothing else changes that file.
-- **Settings**: frames, FPS, timestep, gravity, ground height, **Ground material** (which
+- **Settings**: frames, FPS, timestep, gravity, ground height, fly thrust (as multiples of the
+  fly's weight: drifter thrust, thruster min/max flap, flap interval), **drifter damping** (how far
+  the drifter drifts: 1 = not at all, lower = more and faster) and vision (range,
+  clear-sight range, noise), **Ground material** (which
   material the ground is made of; its values are edited under Materials), contact iterations,
   **Sleeping**, fly/bite parameters.
 - **Materials**: add solid, fluid or deformable materials and edit their parameters. The ground
   material is marked "ground".
-- **Bodies**: add box/sphere/fruit/fly; edit material, pose, size, mass, velocities; delete.
+- **Bodies**: add box/sphere/fruit/fly; edit material, pose, size, mass, velocities, the
+  **Fly type** of a fly (thruster or drifter, see [docs/FLIES.md](docs/FLIES.md)); delete.
   Bodies are sorted into folders *kind > shape > material* (and, for big groups, by the start of
   the id, e.g. a building or a district `d12`) with the number of bodies in each; **search body
   id** shows only matching bodies (e.g. `ball`, `melon`, `d3-`) with their folders opened.
@@ -161,6 +165,9 @@ It prints the folder it saved, e.g. `Saved run to …/runs/2026-11-09_21-40-12`.
 | `scenes/friction_ramp.json` | 20° ramp: a brick held by static friction, one that breaks loose, one that keeps sliding although static friction could hold it, one pushed uphill that stops and stays |
 | `scenes/impulse_lab.json` | zero gravity: six collisions (box-box, ball off-centre on a cube, oblique bounces with friction, a cube landing on an edge, a three-ball chain) |
 | `scenes/town_50.json`, `town_100.json`, `town_400.json`, `town_1600.json` | a town (Jenga towers, log cabins, brick walls, portals) of 50 / 100 / 408 / 1581 planks knocked down by thrown balls and melons, with sleeping on; any size: `python3 scripts/make_town_scene.py 800` |
+| `scenes/fly_lab_open.json` | a thruster fly (flaps) and a drifter fly (PID) find and eat two fruit (noisy vision at distance); eaten fruit disappears; then they search in spirals for a third fruit beyond their sight ([docs/FLIES.md](docs/FLIES.md)) |
+| `scenes/fly_lab_obstacles.json` | flies behind a brick wall and a Jenga tower (they push, get stuck, climb over), and a fruit with a wall behind it that stops the drifter's overshoot |
+| `scenes/fly_lab_moving.json` | flies chase a bouncing and a rolling fruit |
 | `scenes/plank_drops.json` | 25 planks of different sizes dropped at different angles and spins, bouncing until rest (analytic comparison) |
 
 The ground can have its own material: in the editor, **Settings → Ground material** picks a

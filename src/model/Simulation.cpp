@@ -31,7 +31,7 @@ Simulation::Simulation(Scene s, std::string m) : world(std::move(s)), module(std
 
 void Simulation::step() {
   const double dt = world.timestep;  // never shortened: every step has the same length
-  if ((module == "all" || module == "fly") && world.enable_fly) FlyController{}.step(world, dt);
+  if ((module == "all" || module == "fly") && world.enable_fly) flies.step(world, dt);
   rigidSolver.step(world, dt);  // always runs
   if ((module == "all" || module == "fruit") && world.enable_biting) FruitInteraction{}.step(world, dt);
   ++steps;
