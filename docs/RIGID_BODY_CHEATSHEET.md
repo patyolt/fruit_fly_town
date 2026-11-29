@@ -11,7 +11,7 @@ The short version of [RIGID_BODY.md](RIGID_BODY.md) (section numbers in brackets
 3. Add gravity.
 4. Velocity impulses.
 5. Split-impulse overlap removal.
-6. Update positions (symplectic Euler).
+6. Update positions (symplectic Euler) and turn each body torque-free (2.1).
 7. Islands that have been still for 0.5 s fall asleep (if `sleeping` is on).
 
 **Contacts** [3]:
@@ -51,6 +51,12 @@ an awake body touches it or something changes it from outside. Box2D's threshold
 - A rolling solid sphere decelerates at (5/7)·c_rr·g.
 - c_rr = 0 means the feature is switched off (results are byte-for-byte identical).
 
+**Free rotation** [2.1]: in flight the **angular momentum** L = I_world·w is kept, not w. A box's
+world inertia turns with it, so w changes: skew spins wobble, and a spin about the middle axis
+flips periodically (tennis racket effect). A splitting integrator does this (exact turns about L
+and the body axes): L is kept to round-off, energy within 1e-6, second order; spheres, cubes
+and principal-axis spins are exact.
+
 **Overlap** [5]: split impulse. Separate throw-away "push" velocities remove 20% of the overlap beyond 0.1 mm per step. Unlike Baumgarte, this adds no energy, so impacts stay exact.
 
 **Mixing two bodies** [6.2]:
@@ -65,12 +71,14 @@ an awake body touches it or something changes it from outside. Box2D's threshold
   - 1st impact: median 2.8% at dt = 1/240, 0.6% at 1/960;
   - flat drop: rebounds within 0.2–0.8%;
   - the main error is contacts found up to one step late; near-flat double impacts are excluded and reported.
+- Tumble lab (free rotation vs the exact elliptic-function solution): body-frame angular momentum within 0.04 %, middle-axis flips within 0.12 ms (the old constant-w update: 11–200 % off, no flips).
 - Town of 1600 planks: 6.6× faster with sleeping. The broad phase alone saves 7–19%, because the contacts, not the pair tests, dominate.
 
-**Not yet** [8]: speculative contacts / time of impact (late detection, fast flies), gyroscopic term.
+**Not yet** [8]: speculative contacts / time of impact (late detection, fast flies); the two corners of an edge landing are solved one after the other (small sideways spin).
 
 **Main references**:
 - Catto, GDC 2005 and GDC 2006 (sequential and accumulated impulses, warm starting).
+- McLachlan 1993, Dullweber et al. 1997, Fassò 2003 (splitting integrator); Landau and Lifshitz §37 (free top).
 - Catto, Solver2D blog post, 2024 (split impulse versus Baumgarte).
 - Mirtich 1996 (effective mass at a contact).
 - Baraff 1992 and Cohen et al. 1995 (sweep and prune); Catto, Simulation Islands, 2023 (sleeping).
@@ -99,8 +107,8 @@ an awake body touches it or something changes it from outside. Box2D's threshold
 
 **Thruster (flappy):**
 - 0.05 s flaps of 2–8 W, at most one per `thruster_flap_interval` (0.25 s); it falls freely in between.
-- A flap targets v_plan = v_fruit + min(2 m/s, √(2·a·d)) as the average velocity over the next interval: F = m·(v_plan − v − g·(T/2 + flap))/flap.
-- If a flap would be below the minimum thrust it skips it and falls. Hovering = a 3.5 W flap every 0.25 s, 13 cm hops.
+- A flap targets v_plan = v_fruit + min(2 m/s, √(2·a·d)) as the average velocity over the next interval T (flap f, then free fall): F = m·[(v_plan − v)·T − g·(T − f)²/2] / (f·(T − f/2)) − m·g.
+- If a flap would be below the minimum thrust it skips it and falls. Hovering = a 2.8 W flap every 0.25 s, about 6 cm hops, no net rise.
 
 **Eaten fruit:** at the minimum radius it is removed: no motion, no contacts, invisible to flies and to the viewer.
 

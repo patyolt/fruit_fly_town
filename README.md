@@ -19,7 +19,7 @@ cd ~/eth/fruit-fly-town
 | Edit a scene and render it in Blender | `build/dev/fft_app` → Renderer **Blender** → **Simulate and open in Blender** |
 | Open an earlier run in Blender | `build/dev/fft_app` → **Run** list → **Open run in Blender** |
 | Simulate without any window | `build/dev/fft_sim scenes/contact_lab.json [module]` |
-| Watch boxes stack, topple and slide | `build/dev/fft_app scenes/box_tower.json` (also `box_drop`, `friction_ramp`, `impulse_lab`) |
+| Watch boxes stack, topple and slide | `build/dev/fft_app scenes/box_tower.json` (also `box_drop`, `friction_ramp`, `impulse_lab`, `tumble_lab`) |
 | Compare the rigid solver with analytic answers | `python3 scripts/rigid_validation.py all` → `docs/validation/` |
 | Run the water fountain (PBF fluid) | `build/dev/fft_fluid` → **Play** |
 | Simulate a fluid scene as a run and render it in Blender | `build/dev/fft_fluid_render` → **Simulate** → **Open run in Blender** |
@@ -253,6 +253,7 @@ It prints the folder it saved, e.g. `Saved run to …/runs/2026-11-09_21-40-12`.
 | `scenes/fly_lab_obstacles.json` | flies behind a brick wall and a Jenga tower (they push, get stuck, climb over), and a fruit with a wall behind it that stops the drifter's overshoot |
 | `scenes/fly_lab_moving.json` | flies chase a bouncing and a rolling fruit |
 | `scenes/plank_drops.json` | 25 planks of different sizes dropped at different angles and spins, bouncing until rest (analytic comparison) |
+| `scenes/tumble_lab.json` | zero gravity: four planks spinning in the air about the long, middle and short axis and a skew axis; the middle-axis one flips over every 2.55 s (tennis racket effect; analytic comparison) |
 
 The ground can have its own material: in the editor, **Settings → Ground material** picks a
 RIGID material, or **+ ground_mat** creates one; its friction, static friction, restitution and
@@ -262,7 +263,7 @@ rolling resistance can be edited right there (or under **Materials**). In the sc
 **Settings → Sleeping** freezes groups of bodies that have been at rest for 0.5 s until something
 touches them (`settings.sleeping`; 6.6× faster on the 1600-plank town).
 
-`python3 scripts/rigid_validation.py all` simulates `impulse_lab`, `friction_ramp` and `plank_drops` and writes the analytic
+`python3 scripts/rigid_validation.py all` simulates `impulse_lab`, `friction_ramp`, `plank_drops` and `tumble_lab` and writes the analytic
 answers and the differences to `docs/validation/<scene>/` (`analytic.md`,
 `differences.md`). The physics, the parameters and their references are in
 [docs/RIGID_BODY.md](docs/RIGID_BODY.md); a one-page summary is

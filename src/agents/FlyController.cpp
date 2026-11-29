@@ -168,9 +168,11 @@ void FlyController::step(Scene& s, double dt) {
       // Thruster (flappy): a flap is a burst of kFlap s; a new one may start only
       // thruster_flap_interval s after the last. When it may, it plans a velocity towards the
       // goal that it can still brake from, v = v_fruit + min(cruise, sqrt(2 a d)), and the flap
-      // that makes its average velocity over the coming interval equal to that: after the flap
-      // it falls freely (gravity g), so the velocity right after the flap must be
-      // v_plan - g T / 2, and the burst must also make up for gravity during the burst itself.
+      // that makes its average velocity over the coming interval T equal to that. During the
+      // flap (length f) it accelerates at a = F/m + g, then falls freely for T - f, so it moves
+      //   v T + a f (T - f/2) + g (T - f)^2 / 2,
+      // which must equal v_plan T: F = m [(v_plan - v) T - g (T - f)^2 / 2] / (f (T - f/2)) - m g.
+      // (Hovering from rest: 2.78 x its weight per default flap, net rise 0 over the interval.)
       // A flap weaker than the minimum thrust is not worth it: it waits (falls) and checks again
       // next step; a stronger one than the maximum is capped.
       double weight = fly.mass * kWeightG, interval = s.thruster_flap_interval;
@@ -181,7 +183,8 @@ void FlyController::step(Scene& s, double dt) {
         double brake = std::max(.5, .5 * kWeightG * (s.thruster_max_thrust * flap / interval - 1));
         Vec3 planned = goalVelocity;
         if (d > 1e-9) planned += toGoal / d * std::min(kCruise, std::sqrt(2 * brake * d));
-        Vec3 needed = fly.mass * (planned - fly.velocity - s.gravity * (interval / 2 + flap)) / flap;
+        Vec3 needed = fly.mass * (((planned - fly.velocity) * interval - s.gravity * ((interval - flap) * (interval - flap) / 2)) /
+                                      (flap * (interval - flap / 2)) - s.gravity);
         double strength = needed.norm();
         if (strength >= s.thruster_min_thrust * weight) {
           m.thrustDirection = needed / strength;

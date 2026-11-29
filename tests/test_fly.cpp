@@ -53,7 +53,10 @@ int main() {
   }
 
   // 1b. Thruster flaps: a new flap starts at least thruster_flap_interval after the previous one,
-  //     and a flap's force lies between the minimum and maximum thrust.
+  //     and a flap's force lies between the minimum and maximum thrust. Measured only in free
+  //     flight: hovering at the fruit, its hops touch the fruit, and a contact push is no flap. The
+  //     first flap seen after a contact may have begun during it, so intervals are only measured
+  //     from the second one on.
   {
     fft::Scene air;
     air.thruster_flap_interval = .3;
@@ -62,19 +65,26 @@ int main() {
     const double dt = air.timestep, weight = 9.81;
     double lastStart = -1, minGap = 1e9, peak = 0, weakestPeak = 1e9, strongest = 0;
     bool thrusting = false;
+    int since = 0;  // flap starts since the last contact
     for (int i = 0; i < int(4 / dt); ++i) {
       fft::Vec3 before = sim.world.bodies[0].velocity;
       sim.step();
-      double thrust = ((sim.world.bodies[0].velocity - before) / dt - air.gravity).norm() / weight;  // in the air: thrust only
+      const fft::Body &fly = sim.world.bodies[0], &fruit = sim.world.bodies[1];
+      bool touching = (fly.position - fruit.position).norm() - fly.radius - fruit.radius < 1e-3 || fly.position.z() - fly.radius < 1e-3;
+      if (touching) {
+        thrusting = false, since = 0;
+        continue;
+      }
+      double thrust = ((fly.velocity - before) / dt - air.gravity).norm() / weight;  // in free flight: thrust only
       bool now = thrust > 1e-6;
       if (now && !thrusting) {  // a flap starts
-        if (lastStart >= 0) minGap = std::min(minGap, sim.time() - lastStart), weakestPeak = std::min(weakestPeak, peak);
-        lastStart = sim.time(), peak = 0;
+        if (since >= 2) minGap = std::min(minGap, sim.time() - lastStart), weakestPeak = std::min(weakestPeak, peak);
+        lastStart = sim.time(), peak = 0, ++since;
       }
       if (now) peak = std::max(peak, thrust), strongest = std::max(strongest, thrust);
       thrusting = now;
     }
-    require(lastStart > 0 && minGap >= air.thruster_flap_interval - 1e-9, "Thruster flaps closer than the flap interval");
+    require(minGap < 1e9 && minGap >= air.thruster_flap_interval - 1e-9, "Thruster flaps closer than the flap interval");
     require(strongest <= air.thruster_max_thrust + 1e-9 && weakestPeak >= air.thruster_min_thrust - 1e-9,
             "Thruster flap force outside [min, max] thrust");
   }

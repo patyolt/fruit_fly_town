@@ -33,7 +33,7 @@ A body (`include/fft/model/Body.hpp`) is a solid **sphere** (radius) or **box** 
 lengths `size`) with explicit `mass`. Its state is `x, q, v, w`.
 
 Inertia assumes uniform density and is computed from shape and mass
-(`Body::inverseInertia`), in the body frame:
+(`Body::localInertia`, `Body::inverseInertia`), in the body frame:
 
 | shape | principal moments |
 |---|---|
@@ -65,7 +65,8 @@ can set masses from it on request (density × volume, per body or for all bodies
 3. apply the warm-start impulses once, then
    repeat solver_iterations times:   for every contact: friction impulse, then normal impulse
 4. repeat solver_iterations times:   for every contact: push impulse (pseudo-velocities)
-5. x += (v + v_push) dt,   q = exp((w + w_push) dt) q      (non-fixed, awake bodies)
+5. x += (v + v_push) dt;   q: torque-free turn over dt (2.1), then q = exp(w_push dt) q;
+   w = I_world⁻¹ L for the new orientation (non-fixed, awake bodies)
 6. (sleeping on) islands whose bodies have all been still for 0.5 s fall asleep
 ```
 
@@ -76,14 +77,76 @@ gravity kick, see 4.2), and overlap is removed by a split impulse (section 5) in
 Baumgarte term.
 
 **Integration** is symplectic (semi-implicit) Euler: velocities first, then positions with
-the new velocities [13]. The rotation is advanced by the exact rotation of angle `|w| dt`
-about `w`. There is no gyroscopic term (`w` of a free, non-spherical body is kept constant
-instead of following Euler's equations); for spheres and cubes this is exact.
+the new velocities [13]. The rotation after the contacts is torque-free: the angular momentum
+is kept and the body turns as Euler's equations say (2.1). For spheres and cubes this is one
+exact rotation of angle `|w| dt` about `w`.
 
 Symplectic Euler has an O(dt) error in positions that the validation shows directly: a box
 sliding to a stop under constant deceleration `a` travels `v0²/(2a) − v0 dt / 2` instead of
 `v0²/(2a)` (sum of the discrete steps), 6 mm short at 3 m/s and dt = 1/240 s, which is
 exactly what is measured (section 7).
+
+### 2.1 Free rotation: torque-free tumbling
+
+After the contact impulses nothing turns a body (gravity acts at the centre of mass), so for
+the rest of the step its **world angular momentum** `L = I_world w` is constant, with
+`I_world = R I_body Rᵀ`. The inertia in world space turns with the body, so `w = I_world⁻¹ L`
+changes even without any torque. This is Euler's equations, `I dW/dt = −W × (I W)` in the body
+frame [27]. A plank spun about a skew axis therefore wobbles, and a spin about the axis of the
+middle moment flips over periodically (the tennis racket or Dzhanibekov effect [28]). Until
+this step (commit 5d48562) `w` was kept constant in flight. That is right for spheres, cubes and
+spins about a principal axis, but wrong otherwise: the orientation of a skew-spinning plank was
+off by up to 62° after 2 s and `L` by 31 %, at every timestep (7.2, tumble lab).
+
+**Method: a splitting integrator** [24–26]. With the body-frame angular momentum `M = Rᵀ L`
+and a reference moment `I_r`, the kinetic energy splits as
+
+```
+T = |M|² / (2 I_r)  +  Σ over the other two axes k of  (1/I_k − 1/I_r) M_k² / 2
+```
+
+Each part on its own is an exact rotation. The first turns the body about the fixed vector `L`
+at the rate `|L| / I_r` (in world space). Each other part turns it about its own body axis `k`
+at the rate `(1/I_k − 1/I_r) M_k`, and `M_k` stays constant. One step composes them
+symmetrically:
+
+```
+k-axis turns for dt/2 (both corrections) → turn about L for dt → k-axis turns for dt/2 (reverse order)
+w = R I_body⁻¹ Rᵀ L
+```
+
+Properties:
+- `L` is kept to round-off: every part is a rotation that conserves it.
+- The energy is not exactly constant, but its error stays small and bounded, with no drift. The
+  method is symplectic: it keeps the geometric structure of the exact flow [13, 24].
+- It is time reversible and second order: the orientation error falls 16× when dt falls 4×.
+- It is exact for a spin about a principal axis, for spheres and cubes, and for symmetric tops
+  (two equal moments).
+
+**Reference axis.** The largest or the middle moment works well (over six test shapes the
+largest was the more robust); the smallest is poor, because its fast
+turn about `L` and its large corrections cancel. When two moments are equal (a square plate),
+`I_r` is one of them: then the two remaining parts commute and the step is exact. Measured over
+2 s on a 2 × 0.3 × 0.1 m plank spinning about a skew axis, at dt = 1/240, the orientation error
+is 9e-6 rad with the middle moment, 5e-5 with the largest, and 1 rad with the smallest.
+Fassò [26] compares these choices in detail.
+
+**Split impulse.** The push turn `exp(w_push dt)` (section 5) only corrects overlap; it is not
+motion. It is applied after the torque-free turn and does not change `L`: `w` is recomputed from
+`L` for the corrected orientation.
+
+**Cost:** five quaternion products per non-spherical body per step, which is invisible in the
+timings (town_400: 1.78 s before, 1.83 s after).
+
+Two things the new rotation shows:
+- A spin about the middle axis is unstable in reality. A plank tossed spinning about its width
+  (the plank-drop scene) now amplifies a tiny out-of-plane spin, as a real plank would. The
+  growth rate is `λ = ω √((I3 − I2)(I2 − I1) / (I1 I3))`, about 6/s for the spinning toss. For
+  that reason the unit test of steady spin uses only the stable axes, and a separate test checks
+  the flips themselves.
+- Planks that land on an edge already got a small out-of-plane spin from the contact solver
+  before this change: the two corners are solved one after the other (8, limitations). The old
+  integrator kept that spin constant; the new one makes it tumble physically.
 
 ## 3. Finding contacts
 
@@ -473,6 +536,9 @@ mu_s = 0.6 → pair mu_k = sqrt(0.1) = 0.316, mu_s = 0.6.
 | 6c | mu_s = 0.6, but sliding at 1 m/s with mu_k = 0.4 | keeps accelerating: 3.179 m | 3.182 m |
 | 7 | ball rolling at 2 m/s, c_rr = 0 and c_rr = 0.1 | rolls on unchanged; stops after 7 v0²/(10 c g) − v0 dt/2 = 2.850 m | exactly 2 m/s; 2.850 m |
 | 8 | sleeping: 3-brick stack, a separate brick, a thrown ball | stack asleep after 1 s and exactly still; an outside push wakes only that body; the ball wakes the whole stack | as expected |
+| 9 | free tumbling: brick 0.4 × 0.2 × 0.1 m, w = (3, 1, 6) rad/s about a skew axis, no gravity or contact, 2 s at dt = 1/240, 1/480, 1/960 | `L` constant, energy constant, orientation converges to an RK4 reference (dt = 1e-5) | \|ΔL\|/\|L\| ≤ 1e-13; \|ΔE\|/E 1.9e-6, 4.6e-7, 1.2e-7; orientation error 5.7e-5, 1.4e-5, 3.6e-6 rad (4× per halving: second order). The old constant-w update: 0.65 rad and 24 % in L |
+| 10 | steady spin about the long and the short axis of a 2 × 0.3 × 0.1 plank, and a sphere spinning about a skew axis | `w` constant | within 1e-10; sphere exactly |
+| 11 | tennis racket: the brick of test 9 spinning at 5 rad/s about its middle axis, disturbed by 0.05 rad/s | flips at `t = (K + 2nK)/λ` (exact elliptic-function solution, 2.1) | 3 flips in 12 s, each within 1 ms of the exact time |
 
 ### 7.2 Validation scenes (`scripts/rigid_validation.py`, not part of `ctest`)
 
@@ -492,6 +558,24 @@ landing on an edge (two symmetric corners), and a chain of three balls with thre
 sequence. All post-collision velocities and angular velocities agree with the analytic values to
 1e-12 or better, except the edge landing (4.5e-7: the two corners are solved one after the other
 and 10 Gauss–Seidel passes leave that residual).
+
+**`scenes/tumble_lab.json`** (zero gravity, 12 s): four planks 0.8 × 0.4 × 0.2 m spinning in the
+air at 6 rad/s about the long, middle and short axis (each disturbed by 0.2–0.3 rad/s), and about
+a skew axis (3, 0, 6). The exact solution of Euler's equations is in Jacobi elliptic functions
+(Landau and Lifshitz §37 [27]; computed by the arithmetic-geometric mean, Abramowitz and Stegun
+16.4 [29]). The script compares the body-frame angular momentum `M(t) = R(t)ᵀ L`, taken from the
+simulated orientation, with the exact solution, and the flip times of the middle-axis plank with
+`K/λ + n·2K/λ`. For comparison it also gives what the old constant-`w` solver would have shown:
+
+| plank | max \|M − M_exact\| / \|L\| | old solver (constant w) |
+|---|---|---|
+| long axis (stable, small wobble) | 4e-7 | 39 % |
+| middle axis (flips every 2.55 s) | 4.4e-4 | 200 % (it never flips) |
+| short axis (stable, small wobble) | 3.6e-5 | 11 % |
+| skew axis (large tumbling) | 3.2e-4 | 99 % |
+
+All five flips fall within 0.12 ms of the exact times (2.55 s apart). In the viewer:
+`build/dev/fft_app scenes/tumble_lab.json`.
 
 **`scenes/friction_ramp.json`** (fixed 20° ramp, tan 20° = 0.364, T = 1.5 s):
 
@@ -546,7 +630,9 @@ mu_k 0.2–0.8, mu_s up to 0.3 higher), 3 s, one frame per step.
 
 **Analytic model.** Each plank is tilted and spins about its own y axis only, which is also
 world y: the motion is planar, and rotation about a principal axis is steady, so the free flight
-is exactly a parabola plus constant spin (no gyroscopic effects missing). An impact is one point
+is exactly a parabola plus constant spin. That spin is about the middle axis, which is unstable
+(2.1), and edge landings add a tiny out-of-plane spin (section 8), so the simulated motion stays
+planar only approximately; the effect is far below the errors listed here. An impact is one point
 in the plane, the lowest edge (two symmetric corners). It is solved exactly with Newton's
 restitution and Coulomb friction (the velocity-level problem the solver's iterations converge
 to [14]): with `r` = contact − centre and
@@ -578,17 +664,20 @@ Newton's law is not unique [23]); afterwards the two sequences are different mot
 | impact | compared | median error | max | median impact-time difference | at dt = 1/960: median | max |
 |---|---|---|---|---|---|---|
 | 1st | 15 | 2.8 % | 7.7 % | 3.0 ms | 0.6 % | 2.7 % |
-| 2nd | 11 | 3.1 % | 34 % | 5.4 ms | 3.6 % | 50 % |
-| 3rd | 8 | 6.4 % | 91 % | 7.2 ms | 11 % | 1061 % |
+| 2nd | 10 | 3.1 % | 12 % | 5.5 ms | 1.0 % | 70 % |
+| 3rd | 7 | 3.7 % | 93 % | 7.0 ms | 2.4 % | 2132 % |
+
+(Numbers with the free-rotation integrator of 2.1. First impacts are unchanged. Later impacts
+moved a little, by divergence: before, the 2nd row was 11 compared, 3.1 % median, 34 % max.)
 
 Chosen planks (error of the rebound velocity, dt = 1/240 → 1/960):
 
 | plank | 1st impact | 2nd | 3rd |
 |---|---|---|---|
 | flat drop (e = 0.5, 1 m) | 0.19 % → 0.09 % | 0.23 % → 0.24 % | 0.78 % → 0.64 % |
-| edge drop 30° | 0.30 % → 0.09 % | 1.17 % → 0.16 % | 6.4 % → 2.3 % |
-| spinning toss | 4.5 % → 0.38 % | (2nd, 3rd: flights too short to measure) | |
-| sticking corner (mu_k = 1) | 2.8 % → 0.9 % | 5.3 % → 1.0 % | 6.9 % → 2.4 % |
+| edge drop 30° | 0.30 % → 0.09 % | 1.18 % → 0.16 % | 6.3 % → 2.2 % |
+| spinning toss | 4.6 % → 0.28 % | (2nd, 3rd: flights too short to measure) | |
+| sticking corner (mu_k = 1) | 2.8 % → 0.9 % | 5.3 % → 1.0 % | 6.8 % → 2.4 % |
 
 The flat drop until rest: analytic 9 bounces with apex e^(2k)·1 m (0.25, 0.0625, 0.0156, 0.0039,
 … m) and rest at 1.353 s; simulated apexes 0.2509, 0.0628, 0.0154, 0.0034, 0.0007, 0.0001 m, then
@@ -668,7 +757,13 @@ support, as it physically should); before, the jitter toppled it.
   parallel, are the next speed-ups.
 - Sleeping: a body sleeping on a *fixed* body that is moved only wakes if the fixed body has a
   velocity (the editor's moves reset the simulation anyway).
-- No gyroscopic term. Rolling resistance is off by default (a ball then rolls forever).
+- Rolling resistance is off by default (a ball then rolls forever).
+- **Order dependence on symmetric contacts.** Gauss–Seidel solves the two corners of an edge
+  landing one after the other, so their impulses differ slightly. A plank that lands exactly on
+  an edge picks up a small spin about the out-of-plane axis and drifts sideways: about 1 cm in
+  0.1 s for the plank-drop planks, both before and after 2.1. Alternating the solving order
+  each pass, or solving the 2–4 points of one manifold together as a block (Box2D v2 has such a
+  block solver for two-point manifolds [16]), would remove it.
 - The ground material affects rigid bodies only; the deformable labs and the fluid basin keep
   their own contact friction.
 - Only spheres and boxes. Water coupling (`FluidSolver::addBody`) still accepts spheres only.
@@ -730,3 +825,16 @@ support, as it physically should); before, the jitter toppled it.
     22(2):215–225, 1975 — union-find.
 23. B. Brogliato. *Nonsmooth Mechanics*. Springer, 3rd ed., 2016 — impacts with friction,
     multiple (simultaneous) impacts and their non-uniqueness.
+24. R. I. McLachlan. *Explicit Lie–Poisson integration and the Euler equations*. Physical Review
+    Letters 71(19):3043–3046, 1993 — splitting the free rigid body into exactly solvable rotations.
+25. A. Dullweber, B. Leimkuhler, R. McLachlan. *Symplectic splitting methods for rigid body
+    molecular dynamics*. Journal of Chemical Physics 107(15):5840–5851, 1997 — the symmetric
+    splitting of the kinetic energy and its conservation properties.
+26. F. Fassò. *Comparison of splitting algorithms for the rigid body*. Journal of Computational
+    Physics 189(2):527–538, 2003 — which axis to split around, accuracy of the variants.
+27. L. D. Landau, E. M. Lifshitz. *Mechanics* (Course of Theoretical Physics, vol. 1). 3rd ed.,
+    Pergamon, 1976, §§35–37 — Euler's equations and the free asymmetric top in elliptic functions.
+28. M. S. Ashbaugh, C. C. Chicone, R. H. Cushman. *The twisting tennis racket*. Journal of
+    Dynamics and Differential Equations 3(1):67–85, 1991 — the flip of a spin about the middle axis.
+29. M. Abramowitz, I. A. Stegun. *Handbook of Mathematical Functions*. Dover, 1964, §16.4 and
+    §17.6 — Jacobi elliptic functions and K(k) by the arithmetic-geometric mean.

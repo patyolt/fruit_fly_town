@@ -1,5 +1,37 @@
 #include "check.hpp"
 #include "fft/solvers/RigidBodySolver.hpp"
+#include <algorithm>
+#include <tuple>
+
+namespace {
+// Reference for torque-free rotation: Euler's equations in the body frame,
+// I dW/dt = -W x (I W), with dq/dt = q (0, W) / 2, integrated by classic RK4 with a tiny step.
+Eigen::Quaterniond tumbleReference(Eigen::Quaterniond q, fft::Vec3 W, const fft::Vec3& I, double seconds, double h) {
+  auto rate = [&](const Eigen::Quaterniond& q, const fft::Vec3& W, Eigen::Vector4d& dq, fft::Vec3& dW) {
+    dW = -W.cross(I.cwiseProduct(W)).cwiseQuotient(I);
+    dq = .5 * (q * Eigen::Quaterniond(0, W.x(), W.y(), W.z())).coeffs();
+  };
+  auto shifted = [](const Eigen::Quaterniond& q, const Eigen::Vector4d& d, double t) {
+    Eigen::Quaterniond r;
+    r.coeffs() = q.coeffs() + t * d;
+    return r;
+  };
+  for (int i = 0; i < int(seconds / h + .5); ++i) {
+    Eigen::Vector4d a, b, c, d;
+    fft::Vec3 ka, kb, kc, kd;
+    rate(q, W, a, ka);
+    rate(shifted(q, a, h / 2), W + h / 2 * ka, b, kb);
+    rate(shifted(q, b, h / 2), W + h / 2 * kb, c, kc);
+    rate(shifted(q, c, h), W + h * kc, d, kd);
+    q.coeffs() += h / 6 * (a + 2 * b + 2 * c + d), W += h / 6 * (ka + 2 * kb + 2 * kc + kd);
+    q.normalize();
+  }
+  return q;
+}
+fft::Vec3 angularMomentum(const fft::Body& b) {
+  return b.rotation * b.localInertia().cwiseProduct(b.rotation.conjugate() * b.angular_velocity);
+}
+}  // namespace
 
 int main() {
   // One solver per scene: a solver remembers last step's contacts (warm starting).
@@ -196,4 +228,116 @@ int main() {
   for (int i = 0; i < 120; ++i) sleepSolver.step(sleepy, 1. / 240);
   for (int k = 0; k < 3; ++k) require(!sleepSolver.isAsleep("brick-" + std::to_string(k)), "A hit wakes the whole island");
   require(sleepy.bodies[2].position.x() > topBefore.x() + .05, "The hit brick must move");
+
+  // 9. Torque-free tumbling: an asymmetric brick (0.4 x 0.2 x 0.1 m) spinning about a
+  //    non-principal axis, no gravity, no contacts. Its world angular momentum L = I_world w must
+  //    stay fixed (w itself changes: it tumbles), the rotational energy w.L/2 stay close to its
+  //    start, and the orientation converge (second order) to an accurate reference as dt shrinks.
+  {
+    fft::Body tumbler;
+    tumbler.id = "tumbler";
+    tumbler.shape = "box";
+    tumbler.size = {.4, .2, .1};
+    tumbler.rotation = Eigen::Quaterniond(Eigen::AngleAxisd(.3, fft::Vec3(1, 2, 3).normalized()));
+    tumbler.angular_velocity = {3, 1, 6};
+    const double seconds = 2;
+    const Eigen::Quaterniond exact = tumbleReference(tumbler.rotation, tumbler.rotation.conjugate() * tumbler.angular_velocity,
+                                                     tumbler.localInertia(), seconds, 1e-5);
+    const fft::Vec3 L0 = angularMomentum(tumbler);
+    const double E0 = .5 * tumbler.angular_velocity.dot(L0);
+    double previous = 0;
+    for (int steps : {240, 480, 960}) {
+      fft::Scene air;
+      air.gravity.setZero();
+      air.ground_z = -100;
+      air.bodies = {tumbler};
+      fft::RigidBodySolver free;
+      double driftL = 0, driftE = 0;
+      for (int i = 0; i < int(seconds * steps); ++i) {
+        free.step(air, 1. / steps);
+        const fft::Body& b = air.bodies[0];
+        driftL = std::max(driftL, (angularMomentum(b) - L0).norm() / L0.norm());
+        driftE = std::max(driftE, std::abs(.5 * b.angular_velocity.dot(angularMomentum(b)) - E0) / E0);
+      }
+      const double error = air.bodies[0].rotation.angularDistance(exact);
+      require(driftL < 1e-12, "Free tumbling must keep the world angular momentum");
+      require(driftE < 1e-4, "Free tumbling must keep the rotational energy");
+      require(error < 2e-3 && (previous == 0 || error < previous / 3), "Free tumbling must converge to the reference");
+      previous = error;
+    }
+    require(previous < 1e-4, "Free tumbling at dt = 1/960 must be close to the reference");
+  }
+
+  // 10. Spin about a principal axis (and any spin of a sphere) is steady: w stays constant. Only
+  //     the axes of the largest and smallest moments are stable; spin about the middle one (here
+  //     the plank's y axis) flips over from the tiniest disturbance (tennis racket theorem), so
+  //     it is not tested here.
+  {
+    fft::Scene air;
+    air.gravity.setZero();
+    air.ground_z = -100;
+    fft::Body plank;
+    plank.shape = "box";
+    plank.size = {2, .3, .1};
+    plank.rotation = Eigen::Quaterniond(Eigen::AngleAxisd(.7, fft::Vec3(1, -1, 2).normalized()));
+    for (int axis : {0, 2}) {  // smallest (long x) and largest (z) moment
+      plank.id = "plank-" + std::to_string(axis);
+      plank.position = {0, 3. * axis, 0};
+      plank.angular_velocity = plank.rotation * (5 * fft::Vec3::Unit(axis));
+      air.bodies.push_back(plank);
+    }
+    fft::Body sphere;
+    sphere.id = "sphere";
+    sphere.position = {5, 0, 0};
+    sphere.angular_velocity = {1, -4, 2};
+    air.bodies.push_back(sphere);
+    const auto start = air.bodies;
+    fft::RigidBodySolver free;
+    for (int i = 0; i < 480; ++i) free.step(air, 1. / 240);
+    for (int k = 0; k < 2; ++k)
+      require((air.bodies[k].angular_velocity - start[k].angular_velocity).norm() < 1e-10, "Principal-axis spin must stay constant");
+    require(air.bodies[2].angular_velocity == sphere.angular_velocity, "A sphere's spin must stay constant");
+  }
+
+  // 11. Tennis racket theorem: spin about the middle axis, slightly disturbed, flips over and back
+  //     periodically. Exact solution (Landau & Lifshitz, Mechanics, section 37): with
+  //     L^2 > 2E I2 the middle component of the body-frame angular momentum is A sn(lambda t + K),
+  //     so it changes sign at t = K/lambda + n 2K/lambda, where
+  //     lambda^2 = (I3 - I2)(L^2 - 2E I1) / (I1 I2 I3), k^2 = (I2 - I1)(2E I3 - L^2) / ((I3 - I2)(L^2 - 2E I1))
+  //     and K = K(k) is the complete elliptic integral (here by the arithmetic-geometric mean).
+  {
+    fft::Body racket;
+    racket.id = "racket";
+    racket.shape = "box";
+    racket.size = {.4, .2, .1};
+    racket.rotation = Eigen::Quaterniond(Eigen::AngleAxisd(.4, fft::Vec3(1, 1, 0).normalized()));
+    const fft::Vec3 W(0, 5, .05), I = racket.localInertia();  // body frame: about the middle axis y
+    racket.angular_velocity = racket.rotation * W;
+    const double L2 = I.cwiseProduct(W).squaredNorm(), E2 = W.dot(I.cwiseProduct(W));
+    const double lambda = std::sqrt((I[2] - I[1]) * (L2 - E2 * I[0]) / (I[0] * I[1] * I[2]));
+    const double k2 = (I[1] - I[0]) * (E2 * I[2] - L2) / ((I[2] - I[1]) * (L2 - E2 * I[0]));
+    double a = 1, b = std::sqrt(1 - k2);
+    for (int i = 0; i < 40; ++i) std::tie(a, b) = std::make_pair((a + b) / 2, std::sqrt(a * b));
+    const double K = 3.14159265358979323846 / (2 * a);
+    fft::Scene air;
+    air.gravity.setZero();
+    air.ground_z = -100;
+    air.bodies = {racket};
+    fft::RigidBodySolver free;
+    const fft::Vec3 L = angularMomentum(racket);
+    const double dt = 1. / 240;
+    double before = (racket.rotation.conjugate() * L).y();
+    int flips = 0;
+    for (int i = 1; i <= int(12 / dt); ++i) {
+      free.step(air, dt);
+      double now = (air.bodies[0].rotation.conjugate() * L).y();
+      if ((now > 0) != (before > 0)) {
+        double t = i * dt - dt * now / (now - before);  // sign change, linearly interpolated
+        require(near(t, (K + 2 * K * flips) / lambda, 1e-3), "Middle-axis flip must come at the exact time");
+        ++flips;
+      }
+      before = now;
+    }
+    require(flips == 3, "Middle-axis spin must flip over three times in 12 s");
+  }
 }

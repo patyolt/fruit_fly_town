@@ -146,20 +146,23 @@ When it may flap, it decides whether and how:
    `v_plan = v_fruit + dir(goal − x) · min(2 m/s, √(2·a_brake·|goal − x|))`, where `a_brake` is
    half the net acceleration its flaps can deliver on average:
    `½ · 9.81 · (max_thrust · flap / interval − 1)` (3 m/s² by default).
-2. **The flap that makes the coming interval average `v_plan`.** After the flap it falls
-   freely, so its average velocity over the interval `T` is the velocity right after the flap
-   plus `g·T/2`. The velocity right after the flap must therefore be `v_plan − g·T/2`. During
-   the burst gravity also acts, so the force needed is
-   `F = m · (v_plan − v − g·(T/2 + flap)) / flap`.
+2. **The flap that makes the coming interval average `v_plan`.** During the flap (length `f`)
+   it accelerates at `a = F/m + g`; afterwards it falls freely for `T − f`. Over the interval it
+   therefore moves `v·T + a·f·(T − f/2) + g·(T − f)²/2`, and this must equal `v_plan·T`:
+   `F = m · [(v_plan − v)·T − g·(T − f)²/2] / (f·(T − f/2)) − m·g`.
+   (Until the fix after step 7 the formula was `m·(v_plan − v − g·(T/2 + f))/f`. It counted the
+   free fall as lasting the whole `T` and left out the rise during the flap, so a hovering
+   flap was 3.5 W and rose about 8 cm net per interval; the position feedback then kept it about
+   2 cm above its goal.)
 3. **Too weak to bother:** if `|F|` is below the minimum thrust, it does not flap. It keeps
    falling and checks again next step (it is going down anyway). If `|F|` is above the maximum,
    the flap is capped.
 
-Hovering is therefore a flap of about `W·(1 + T/(2·flap)) = 3.5 W` every 0.25 s: it hops by
-about 13 cm (measured), clearly visible. Because it moves up right after each flap, the hops
-have a slight upward bias; the distance feedback in step 1 corrects it, as long as the goal
-does not move along with the fly (an early version hovered at "where the fly is now" and climbed
-at 0.37 m/s; the search spiral of section 4b has a fixed centre).
+Hovering is therefore a flap of `W·(1 + (T − f)²/(2·f·(T − f/2))) = 2.78 W` every 0.25 s. It
+rises 2.2 cm during the flap and another 3.9 cm to the top of the hop, then falls back to where
+it started: hops of about 6 cm (computed), still clearly visible, with no net rise. A goal must
+not move along with the fly (an early version hovered at "where the fly is now" and climbed at
+0.37 m/s); the search spiral of section 4b has a fixed centre.
 
 ## 7. Eating: fruit disappears
 
@@ -215,6 +218,8 @@ disappears.
    `drifter_thrust · 9.81 · dt` (drifter) or `thruster_max_thrust · 9.81 · dt` (thruster).
 2. Flaps: over 4 s a thruster never starts a flap less than `thruster_flap_interval` after the
    previous one (set to 0.3 s), and every flap's peak force is within [min, max] thrust.
+   Measured in free flight only: hovering at the fruit, its hops touch it, and a contact push is
+   not a flap.
 3. Seeing filter: exact within 1 m, invisible beyond 8 m, and at 5 m the measured noise standard
    deviation over 2000 glances is within 10 % of `0.15 · (5 − 1) = 0.6 m`, with no bias.
 4. Both types reach biting reach of a fruit 5 m away within 8 s and bite it; the eaten fruit is

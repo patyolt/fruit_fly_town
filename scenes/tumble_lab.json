@@ -1,0 +1,151 @@
+{
+  "description": "Torque-free rotation (validation, zero gravity): four planks 0.8 x 0.4 x 0.2 m spinning in the air, about the long, middle and short axis (each slightly disturbed) and about no principal axis. The middle-axis one flips over periodically (tennis racket theorem). Compare with: python3 scripts/rigid_validation.py tumble_lab (exact solution: Jacobi elliptic functions).",
+  "schema_version": 1,
+  "settings": {
+    "frames": 2881,
+    "fps": 240,
+    "timestep": 0.004166666666666667,
+    "gravity": [
+      0,
+      0,
+      0
+    ],
+    "ground_z": -3.0,
+    "solver_iterations": 10,
+    "enable_fly": false,
+    "enable_biting": false,
+    "bite_rate": 0.06,
+    "bite_distance": 0.15
+  },
+  "physical_materials": {},
+  "bodies": [
+    {
+      "id": "long-axis",
+      "kind": "rigid",
+      "shape": "box",
+      "position": [
+        0.0,
+        0.0,
+        2.0
+      ],
+      "rotation": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "size": [
+        0.8,
+        0.4,
+        0.2
+      ],
+      "mass": 10.0,
+      "velocity": [
+        0,
+        0,
+        0
+      ],
+      "angular_velocity": [
+        6.0,
+        0.0,
+        0.3
+      ]
+    },
+    {
+      "id": "middle-axis",
+      "kind": "rigid",
+      "shape": "box",
+      "position": [
+        3.0,
+        0.0,
+        2.0
+      ],
+      "rotation": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "size": [
+        0.8,
+        0.4,
+        0.2
+      ],
+      "mass": 10.0,
+      "velocity": [
+        0,
+        0,
+        0
+      ],
+      "angular_velocity": [
+        0.0,
+        6.0,
+        0.2
+      ]
+    },
+    {
+      "id": "short-axis",
+      "kind": "rigid",
+      "shape": "box",
+      "position": [
+        6.0,
+        0.0,
+        2.0
+      ],
+      "rotation": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "size": [
+        0.8,
+        0.4,
+        0.2
+      ],
+      "mass": 10.0,
+      "velocity": [
+        0,
+        0,
+        0
+      ],
+      "angular_velocity": [
+        0.3,
+        0.0,
+        6.0
+      ]
+    },
+    {
+      "id": "tumbling",
+      "kind": "rigid",
+      "shape": "box",
+      "position": [
+        9.0,
+        0.0,
+        2.0
+      ],
+      "rotation": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "size": [
+        0.8,
+        0.4,
+        0.2
+      ],
+      "mass": 10.0,
+      "velocity": [
+        0,
+        0,
+        0
+      ],
+      "angular_velocity": [
+        3.0,
+        0.0,
+        6.0
+      ]
+    }
+  ]
+}

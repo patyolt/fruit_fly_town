@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Rigid-body validation: analytic answers vs. the simulation (not part of the CTest suite).
 
-    python3 scripts/rigid_validation.py [impulse_lab|friction_ramp|plank_drops|all] [--new-scene]
+    python3 scripts/rigid_validation.py [impulse_lab|friction_ramp|plank_drops|tumble_lab|all] [--new-scene]
 
 For each case the script reads the initial conditions from scenes/<case>.json, computes the
 analytic result, runs build/dev/fft_sim on the scene (rigid module, saved under runs/), and
@@ -143,8 +143,9 @@ def pose(frames, k, id):
 
 
 def measured_velocity(frames, id, t):
-    """Linear and angular velocity from frames k and k+1 (the integrator rotates by
-    exp(w dt) * q, so the world angular velocity is the axis-angle of q1 * q0^-1 over dt)."""
+    """Linear and angular velocity from frames k and k+1: the axis-angle of q1 * q0^-1 over dt. Exact
+    for spheres and cubes (they turn by exp(w dt) * q); for other boxes in flight, w changes during
+    the step (torque-free tumbling, RIGID_BODY.md 2.1), so this is the step's average."""
     k = frame_at(frames, t)
     (x0, q0), (x1, q1) = pose(frames, k, id), pose(frames, k + 1, id)
     dt = frames[k + 1]["time"] - frames[k]["time"]
@@ -703,6 +704,152 @@ def plank_drops(new_scene=False):
     print("\n".join(lines[:40]))
 
 
+# ------------------------------------------------------------------ tumble lab (torque-free rotation)
+TUMBLE_SIZE, TUMBLE_MASS, TUMBLE_SECONDS = [0.8, 0.4, 0.2], 10.0, 12.0
+TUMBLE_CASES = [  # name, body angular velocity at t = 0 (rad/s), what it shows
+    ("long-axis", [6.0, 0.0, 0.3], "spin about the smallest moment (long axis), slightly disturbed: stable, a small wobble"),
+    ("middle-axis", [0.0, 6.0, 0.2], "spin about the middle moment, slightly disturbed: flips over and back periodically (tennis racket theorem)"),
+    ("short-axis", [0.3, 0.0, 6.0], "spin about the largest moment (short axis), slightly disturbed: stable, a small wobble"),
+    ("tumbling", [3.0, 0.0, 6.0], "spin about no principal axis: large periodic tumbling"),
+]
+
+
+def make_tumble_lab_scene():
+    bodies = [{"id": name, "kind": "rigid", "shape": "box", "position": [3.0 * i, 0.0, 2.0], "rotation": [1.0, 0.0, 0.0, 0.0],
+               "size": TUMBLE_SIZE, "mass": TUMBLE_MASS, "velocity": [0, 0, 0], "angular_velocity": w}
+              for i, (name, w, _) in enumerate(TUMBLE_CASES)]
+    scene = {"description": "Torque-free rotation (validation, zero gravity): four planks 0.8 x 0.4 x 0.2 m spinning in the air, "
+                            "about the long, middle and short axis (each slightly disturbed) and about no principal axis. The "
+                            "middle-axis one flips over periodically (tennis racket theorem). Compare with: python3 "
+                            "scripts/rigid_validation.py tumble_lab (exact solution: Jacobi elliptic functions).",
+             "schema_version": 1,
+             "settings": {"frames": int(TUMBLE_SECONDS * 240) + 1, "fps": 240, "timestep": 1 / 240, "gravity": [0, 0, 0],
+                          "ground_z": -3.0, "solver_iterations": 10, "enable_fly": False, "enable_biting": False,
+                          "bite_rate": 0.06, "bite_distance": 0.15},
+             "physical_materials": {}, "bodies": bodies}
+    (ROOT / "scenes" / "tumble_lab.json").write_text(json.dumps(scene, indent=2) + "\n")
+
+
+def ellipj(u, m):
+    """Jacobi elliptic functions sn, cn, dn of u with parameter m = k^2 (0 <= m < 1), by the
+    arithmetic-geometric mean (Abramowitz & Stegun 16.4)."""
+    a, b, c = [1.0], math.sqrt(1 - m), [math.sqrt(m)]
+    while abs(c[-1]) > 1e-16 and len(a) < 60:
+        a.append((a[-1] + b) / 2), c.append((a[-2] - b) / 2)
+        b = math.sqrt(a[-2] * b)
+    phi = 2 ** (len(a) - 1) * a[-1] * u
+    for n in range(len(a) - 1, 0, -1): phi = (phi + math.asin(c[n] / a[n] * math.sin(phi))) / 2
+    sn, cn = math.sin(phi), math.cos(phi)
+    return sn, cn, math.sqrt(1 - m * sn * sn)
+
+
+def ellipk(m):  # complete elliptic integral of the first kind K(m), m = k^2
+    a, b = 1.0, math.sqrt(1 - m)
+    for _ in range(60): a, b = (a + b) / 2, math.sqrt(a * b)
+    return math.pi / (2 * a)
+
+
+def euler_free(I, W0):
+    """Exact torque-free motion (Landau & Lifshitz, Mechanics, section 37) for I1 < I2 < I3 and a
+    start with W0[1] = 0 or W0[0] = 0: returns body angular velocity w(t), lambda, m = k^2, K and
+    whether the motion goes round axis 3 (L^2 > 2 E I2) or axis 1."""
+    L2 = sum((i * w) ** 2 for i, w in zip(I, W0))
+    E2 = sum(i * w * w for i, w in zip(I, W0))  # 2E
+    a, b, c = (0, 1, 2) if L2 > E2 * I[1] else (2, 1, 0)  # c: the axis it goes round (never changes sign)
+    lam = math.sqrt((I[c] - I[b]) * (L2 - E2 * I[a]) / (I[a] * I[b] * I[c]))
+    m = (I[b] - I[a]) * (E2 * I[c] - L2) / ((I[c] - I[b]) * (L2 - E2 * I[a]))
+    A = [0.0] * 3
+    A[a] = math.sqrt((E2 * I[c] - L2) / (I[a] * (I[c] - I[a])))
+    A[b] = math.sqrt((E2 * I[c] - L2) / (I[b] * (I[c] - I[b])))
+    A[c] = math.sqrt((L2 - E2 * I[a]) / (I[c] * (I[c] - I[a])))
+    K = ellipk(m)
+    tau0 = 0.0 if W0[1] == 0 else K  # w_b = A_b sn: 0 at tau = 0, its maximum at tau = K (then w_a = 0)
+    sign = [1.0 if x >= 0 else -1.0 for x in W0]
+    def w(t):
+        sn, cn, dn = ellipj(lam * t + tau0, m)
+        out = [0.0] * 3
+        out[a], out[b], out[c] = A[a] * cn, A[b] * sn, A[c] * dn
+        return [o * sg for o, sg in zip(out, sign)] if tau0 == 0 else out
+    return w, lam, m, K, ("3 (short)" if c == 2 else "1 (long)")
+
+
+def tumble_lab(new_scene=False):
+    if new_scene or not (ROOT / "scenes" / "tumble_lab.json").exists(): make_tumble_lab_scene()
+    scene = json.loads((ROOT / "scenes" / "tumble_lab.json").read_text())
+    x, y, z = TUMBLE_SIZE
+    I = [TUMBLE_MASS / 12 * (y * y + z * z), TUMBLE_MASS / 12 * (x * x + z * z), TUMBLE_MASS / 12 * (x * x + y * y)]
+    out = OUT / "tumble_lab"
+    out.mkdir(parents=True, exist_ok=True)
+    lines = ["# Tumble lab: analytic results", "",
+             "Generated by `scripts/rigid_validation.py` from `scenes/tumble_lab.json`: zero gravity, no contacts, so no",
+             "torque. Theory: docs/RIGID_BODY.md, section 2.1.", "",
+             f"Plank {x} x {y} x {z} m, {TUMBLE_MASS} kg: principal moments I1 = {I[0]:.5f}, I2 = {I[1]:.5f}, I3 = {I[2]:.5f} kg m^2",
+             "(about its long, middle and short axis).", "",
+             "Exact solution of Euler's equations I dw/dt = -w x (I w) (Landau & Lifshitz, Mechanics, section 37): with",
+             "L^2 = |I w|^2 and 2E = w . I w, if L^2 > 2E I2 (else swap axes 1 and 3)",
+             "",
+             "    w1 = A1 cn(tau), w2 = A2 sn(tau), w3 = A3 dn(tau),   tau = lambda t + tau0,",
+             "    A1^2 = (2E I3 - L^2) / (I1 (I3 - I1)),  A2^2 = (2E I3 - L^2) / (I2 (I3 - I2)),  A3^2 = (L^2 - 2E I1) / (I3 (I3 - I1)),",
+             "    lambda^2 = (I3 - I2)(L^2 - 2E I1) / (I1 I2 I3),  k^2 = (I2 - I1)(2E I3 - L^2) / ((I3 - I2)(L^2 - 2E I1)).",
+             "",
+             "The body-frame angular momentum M = I w (= R^T L, L fixed in the world) is periodic with period 4K(k)/lambda.",
+             "For the middle-axis plank the middle component M2 changes sign every 2K(k)/lambda: the plank flips over.",
+             "The angular momentum L and the energy E stay constant.", "",
+             "| plank | w(0) body (rad/s) | goes round axis | k^2 | lambda (1/s) | period 4K/lambda (s) | what it shows |",
+             "|---|---|---|---|---|---|---|"]
+    exact = {}
+    for name, W0, what in TUMBLE_CASES:
+        w, lam, m, K, axis = euler_free(I, W0)
+        exact[name] = (w, lam, m, K)
+        lines.append(f"| {name} | {fmt(W0)} | {axis} | {m:.6f} | {lam:.4f} | {4 * K / lam:.4f} | {what} |")
+    _, lam, m, K = exact["middle-axis"]
+    lines += ["", f"Middle-axis plank: flips (M2 changes sign) at t = K/lambda + n 2K/lambda = {K / lam:.4f} + n {2 * K / lam:.4f} s.", ""]
+    (out / "analytic.md").write_text("\n".join(lines) + "\n")
+
+    run, frames = simulate("tumble_lab")
+    rows = []
+    flips = []
+    for name, W0, _ in TUMBLE_CASES:
+        w, lam, m, K = exact[name]
+        L0 = [i * c for i, c in zip(I, W0)]  # the bodies start unrotated: world = body frame
+        Ln = norm(L0)
+        worst, worst_old = 0.0, 0.0
+        prev = None
+        for k, f in enumerate(frames):
+            t = f["time"]
+            _, q = pose(frames, k, name)
+            M = mat_vec(transpose(rotation_matrix(q)), L0)
+            Ma = [i * c for i, c in zip(I, w(t))]
+            worst = max(worst, norm(sub(M, Ma)) / Ln)
+            # The old solver kept w constant in the world: the plank turned about w(0) at |w(0)|.
+            s0 = norm(W0)
+            ang, ax = s0 * t, mul(1 / s0, W0)
+            half = [math.cos(ang / 2)] + mul(math.sin(ang / 2), ax)
+            worst_old = max(worst_old, norm(sub(mat_vec(transpose(rotation_matrix(half)), L0), Ma)) / Ln)
+            if name == "middle-axis":
+                if prev is not None and (M[1] > 0) != (prev[1] > 0):
+                    flips.append(prev[0] + (t - prev[0]) * prev[1] / (prev[1] - M[1]))
+                prev = (t, M[1])
+        rows.append(f"| {name} | {100 * worst:.1e} % | {100 * worst_old:.1f} % |")
+    _, lam, m, K = exact["middle-axis"]
+    flip_rows = [f"| {n + 1} | {K / lam + n * 2 * K / lam:.4f} | {tf:.4f} | {1000 * (tf - K / lam - n * 2 * K / lam):+.3f} |"
+                 for n, tf in enumerate(flips)]
+    lines = ["# Tumble lab: simulation vs analytic", "",
+             f"Simulated with `build/dev/fft_sim scenes/tumble_lab.json rigid` (run `{run.relative_to(ROOT)}`), timestep "
+             f"{scene['settings']['timestep']:.6f} s, {TUMBLE_SECONDS:.0f} s, one frame per step.", "",
+             "## Body-frame angular momentum M(t) = R(t)^T L", "",
+             "Largest |M_simulated - M_exact| / |L| over the run. M is computed from the simulated orientation, so this",
+             "measures the orientation error that matters for the rotation. Last column: the same for the old solver",
+             "(angular velocity kept constant in flight), computed in closed form.", "",
+             "| plank | simulated | old solver (constant w) |", "|---|---|---|", *rows, "",
+             "## Middle-axis plank: flip times (M2 changes sign)", "",
+             "| flip | exact t (s) | simulated t (s) | difference (ms) |", "|---|---|---|---|", *flip_rows, "",
+             f"The old solver never flips (constant angular velocity). L and E are kept to round-off by the "
+             "integrator (tests/test_rigid.cpp, test 9).", ""]
+    (out / "differences.md").write_text("\n".join(lines) + "\n")
+    print("\n".join(lines))
+
+
 def fmt(v): return "(" + ", ".join(f"{x:+.4f}" for x in v) + ")"
 
 
@@ -712,3 +859,4 @@ if __name__ == "__main__":
     if which in ("impulse_lab", "all"): impulse_lab()
     if which in ("friction_ramp", "all"): friction_ramp()
     if which in ("plank_drops", "all"): plank_drops("--new-scene" in sys.argv)
+    if which in ("tumble_lab", "all"): tumble_lab("--new-scene" in sys.argv)

@@ -298,13 +298,63 @@ std::pair<std::string, std::string> pairKey(const std::vector<Solid>& solids, co
   return {solids[c.a].body->id, solids[c.b].body->id};
 }
 
-// Symplectic Euler position update with the new velocity plus the push pseudo-velocity.
+// Torque-free rotation over dt (after the contacts, nothing turns the body): its angular
+// momentum in world space, L = I_world w, stays constant while the body turns. I_world = R I R^T
+// turns with the body, so for a box spinning about a non-principal axis w changes (it tumbles);
+// keeping w constant instead would be wrong. Splitting method (McLachlan 1993; Dullweber,
+// Leimkuhler & McLachlan 1997; Fasso 2003): with M = R^T L (body frame), the kinetic energy
+//   T = |M|^2 / (2 I_r) + sum over the other two axes k of (1/I_k - 1/I_r) M_k^2 / 2
+// is a sum of parts whose motions are exact rotations: about L at the rate |L| / I_r, and about
+// body axis k at the rate (1/I_k - 1/I_r) M_k. Composed symmetrically (half, half, full, half,
+// half) the step is second order and time reversible, L is kept to round-off and the energy
+// stays within a small, non-growing error. Reference axis r: the largest moment, or one of two
+// equal moments (then the step is exact: a symmetric top's motion is a sum of commuting parts).
+// (Spheres and cubes, all moments equal, never get here: w = L / I is constant, one exact turn.)
+void rotateFree(Body& b, double dt) {
+  const Vec3 I = b.localInertia();
+  int r = 0;
+  for (int k = 1; k < 3; ++k) if (I[k] > I[r]) r = k;
+  const double tie = 1e-12 * I[r];
+  for (int k = 0; k < 3; ++k)
+    for (int j = k + 1; j < 3; ++j) if (std::abs(I[k] - I[j]) <= tie) r = k;
+  const int j = (r + 1) % 3, k = (r + 2) % 3;
+  const Vec3 L = b.rotation * I.cwiseProduct(b.rotation.conjugate() * b.angular_velocity);
+  const double size = L.norm();
+  if (size < 1e-300) return;
+  auto aboutBodyAxis = [&](int axis, double h) {
+    double M = (b.rotation.conjugate() * L)[axis];
+    b.rotation = b.rotation * Eigen::Quaterniond(Eigen::AngleAxisd(h * (1 / I[axis] - 1 / I[r]) * M, Vec3::Unit(axis)));
+  };
+  aboutBodyAxis(j, dt / 2), aboutBodyAxis(k, dt / 2);
+  b.rotation = Eigen::Quaterniond(Eigen::AngleAxisd(dt * size / I[r], L / size)) * b.rotation;
+  aboutBodyAxis(k, dt / 2), aboutBodyAxis(j, dt / 2);
+  b.rotation.normalize();
+  b.angular_velocity = b.rotation * I.cwiseInverse().cwiseProduct(b.rotation.conjugate() * L);  // w = I_world^-1 L
+}
+
+// Position update: symplectic Euler with the new velocity plus the push pseudo-velocity; the
+// rotation is the torque-free turn above, then the push turn. The push only corrects the
+// orientation (split impulse): it is not physical motion, so it does not change L; w is
+// re-derived from L for the corrected orientation.
 void integratePosition(const Solid& x, double dt) {
   Body& b = *x.body;
   b.position += (b.velocity + x.pushVelocity) * dt;
-  Vec3 w = b.angular_velocity + x.pushAngularVelocity;
-  double spin = w.norm();
-  if (spin > 1e-12) b.rotation = (Eigen::Quaterniond(Eigen::AngleAxisd(spin * dt, w / spin)) * b.rotation).normalized();
+  const Vec3 I = b.localInertia();
+  const bool isotropic = (I.maxCoeff() - I.minCoeff()) <= 1e-12 * I.maxCoeff();
+  if (isotropic) {  // sphere or cube: one turn by w + push (bit-identical to the old update)
+    Vec3 w = b.angular_velocity + x.pushAngularVelocity;
+    double spin = w.norm();
+    if (spin > 1e-12) b.rotation = (Eigen::Quaterniond(Eigen::AngleAxisd(spin * dt, w / spin)) * b.rotation).normalized();
+    return;
+  }
+  const Vec3 L = b.rotation * I.cwiseProduct(b.rotation.conjugate() * b.angular_velocity);
+  rotateFree(b, dt);
+  const Vec3& p = x.pushAngularVelocity;
+  double push = p.norm();
+  if (push > 1e-12) {
+    b.rotation = (Eigen::Quaterniond(Eigen::AngleAxisd(push * dt, p / push)) * b.rotation).normalized();
+    b.angular_velocity = b.rotation * I.cwiseInverse().cwiseProduct(b.rotation.conjugate() * L);
+  }
 }
 }  // namespace
 

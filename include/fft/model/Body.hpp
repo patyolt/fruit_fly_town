@@ -30,6 +30,7 @@ struct Body {
                                 // no gravity, motion or contacts, invisible to flies and the viewer
 
   double inverseMass() const { return fixed ? 0 : 1 / mass; }
+  Vec3 localInertia() const;               // principal moments about the body's own axes (kg m^2)
   Eigen::Matrix3d inverseInertia() const;  // world space
 
   // Is the world point p inside this sphere or box? Then `normal` is the outward surface
