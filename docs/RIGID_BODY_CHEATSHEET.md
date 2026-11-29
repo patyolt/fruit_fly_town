@@ -32,6 +32,11 @@ The short version of [RIGID_BODY.md](RIGID_BODY.md) (section numbers in brackets
 - Clamping the total (not each correction) lets later passes take back too-large pushes. That is what removed the resting jitter.
 - `solver_iterations` passes per step. In each pass: friction, then rolling resistance, then the normal impulse.
 
+**Points of one body pair together** [4.7]: one at a time leaves an order-dependent remainder (an edge landing drifted sideways: friction of corner 1 turns the plank, corner 2 corrects, …).
+- Two points: normal impulses by the exact 2 × 2 complementarity solve (Box2D v2 block solver); friction while both stick from one 4 × 4 system, which is always singular (two points of a rigid body have the same velocity along their joining line, so only the sum of their friction along it is fixed: minimum-norm = equal split); if a point slides, both orders averaged.
+- Three or more points: at an impact passed over until they agree (≤ 30 times).
+- Corners in the same step are one simultaneous impact; a corner a step later is a separate one. Rigid double impacts have no unique answer; real contacts last ms, about one step.
+
 **Warm starting** [4.5]: each contact starts from last step's impulses instead of zero. Contacts are matched by the same body pair and a point within 2 cm. As a result, a 6-brick tower stands still with 4 passes.
 
 **Sleeping** [3.6]: bodies connected by contacts form an island. An island that has been still
@@ -68,17 +73,19 @@ and principal-axis spins are exact.
 - The impulse lab matches the analytic values to 1e-12.
 - Friction ramp, sliding stop distance and rolling stop distance are within 0.5%. The only systematic gap is symplectic Euler's −v₀·dt/2.
 - Plank drops (exact event-driven analytic bounces):
-  - 1st impact: median 2.8% at dt = 1/240, 0.6% at 1/960;
+  - 1st impact: median 1.7% at dt = 1/240, 0.4% at 1/960;
   - flat drop: rebounds within 0.2–0.8%;
+  - the planks stay in their plane (0.002 mm median sideways drift in 3 s; before 4.7: 25 mm);
   - the main error is contacts found up to one step late; near-flat double impacts are excluded and reported.
 - Tumble lab (free rotation vs the exact elliptic-function solution): body-frame angular momentum within 0.04 %, middle-axis flips within 0.12 ms (the old constant-w update: 11–200 % off, no flips).
 - Town of 1600 planks: 6.6× faster with sleeping. The broad phase alone saves 7–19%, because the contacts, not the pair tests, dominate.
 
-**Not yet** [8]: speculative contacts / time of impact (late detection, fast flies); the two corners of an edge landing are solved one after the other (small sideways spin).
+**Not yet** [8]: speculative contacts / time of impact (late detection, fast flies); body pairs are still solved one after the other (stacks converge with the usual lag).
 
 **Main references**:
 - Catto, GDC 2005 and GDC 2006 (sequential and accumulated impulses, warm starting).
 - McLachlan 1993, Dullweber et al. 1997, Fassò 2003 (splitting integrator); Landau and Lifshitz §37 (free top).
+- Brogliato 2016, Stronge 2000 (simultaneous impacts); Jean 1999 (local solves inside Gauss–Seidel).
 - Catto, Solver2D blog post, 2024 (split impulse versus Baumgarte).
 - Mirtich 1996 (effective mass at a contact).
 - Baraff 1992 and Cohen et al. 1995 (sweep and prune); Catto, Simulation Islands, 2023 (sleeping).

@@ -63,8 +63,10 @@ can set masses from it on request (density × volume, per body or for all bodies
    each contact that existed last step takes over last step's impulses (warm starting)
 2. v += g dt                         (non-fixed bodies)
 3. apply the warm-start impulses once, then
-   repeat solver_iterations times:   for every contact: friction impulse, then normal impulse
-4. repeat solver_iterations times:   for every contact: push impulse (pseudo-velocities)
+   repeat solver_iterations times:   body pair by body pair (4.7): one point: friction, then
+                                     normal impulse; two points: both together; three or more:
+                                     in turn, at an impact repeated until they agree
+4. repeat solver_iterations times:   push impulses (pseudo-velocities), two points together
 5. x += (v + v_push) dt;   q: torque-free turn over dt (2.1), then q = exp(w_push dt) q;
    w = I_world⁻¹ L for the new orientation (non-fixed, awake bodies)
 6. (sleeping on) islands whose bodies have all been still for 0.5 s fall asleep
@@ -144,9 +146,10 @@ Two things the new rotation shows:
   growth rate is `λ = ω √((I3 − I2)(I2 − I1) / (I1 I3))`, about 6/s for the spinning toss. For
   that reason the unit test of steady spin uses only the stable axes, and a separate test checks
   the flips themselves.
-- Planks that land on an edge already got a small out-of-plane spin from the contact solver
-  before this change: the two corners are solved one after the other (8, limitations). The old
-  integrator kept that spin constant; the new one makes it tumble physically.
+- Planks that land on an edge used to get a small out-of-plane spin from the contact solver (the
+  two corners were solved one after the other). The old integrator kept that spin constant, the
+  new one made it tumble, and the plank-drop planks drifted sideways by centimetres. The contact
+  points of one body pair are now solved together (4.7), which removes it.
 
 ## 3. Finding contacts
 
@@ -423,6 +426,103 @@ Analytic check: a solid sphere rolling without slipping, `m a = −F`, `I a/R = 
 with `I = 2/5 m R²`, gives `a = −5/7 c_rr g`. A ball at 2 m/s with `c_rr = 0.1` stops after
 `v0²/(2a) = 2.854 m`; simulated 2.850 m = 2.854 − v0 dt/2 (to 4 digits).
 
+### 4.7 Contact points of one body pair: solved together
+
+**The problem.** Projected Gauss–Seidel (4.3) visits the contact points one by one. For a body
+that touches with several points at once this leaves a remainder after a finite number of passes
+that depends on the order, and the order is arbitrary (the corner index). A plank landing exactly
+on an edge (two corners, mirror symmetric) should stay in its plane, but it picked up a spin
+about the vertical axis and drifted sideways, a little more every step it slid or rocked on the
+edge. Measured on a 1 × 0.3 × 0.15 m plank (mu 0.5, e 0.5, 10 passes, 1 s): 0.03 rad/s and
+3.9 mm sideways; in `plank_drops` 25 mm median and 1.08 m at most over 3 s (7.5).
+
+The cause is **friction, not the normal impulse**: with mu = 0 the same landing stays in its plane
+(spin 5e-10 rad/s, no drift). The first corner's friction impulse stops *its* sliding; acting off
+the centre, it also turns the plank about the vertical axis; the second corner then corrects
+that, and so on. The two corners are strongly coupled, so this settles slowly: 40 passes leave
+0.09 mm, 100 passes 0.0002 mm.
+
+**Physics: simultaneous within a step.** Two corners that are both below the ground at the start
+of a step are one simultaneous impact; a corner that arrives a step later is a separate impact
+(contacts only exist for points with depth > 0, 3.1). For perfectly rigid bodies a double impact
+has no unique answer: the outcome jumps with the order of arrival (Newton's cradle; Brogliato
+[23], Stronge [30]). Real bodies are slightly soft and a contact lasts a few milliseconds; if the
+second corner arrives within that time the two impacts overlap and the simultaneous answer is the
+physical one. At 240 steps per second "same step" means "within ~4 ms", the same order as real
+contact durations, so the model (simultaneous within a step, one after the other across steps) is
+a repeatable stand-in for that softness. Measured: the plank above, tilted about x so that one
+corner of the edge is `δ` lower; compared with the same solver at a 64× smaller step and
+100 passes, which resolves the order of arrival for `δ` > ~0.2 mm (out-of-plane velocity error
+at the plank's ends in m/s / in-plane error, after the first impact):
+
+| δ | reference roll (rad/s) | new, 10 passes | old, 10 passes | old, 100 passes (converged) |
+|---|---|---|---|---|
+| 0 | 0 | 0 / 0.50 % | 1e-4 / 0.50 % | 5e-16 / 0.50 % |
+| 0.1 mm | 0.0003 | 9e-6 / 0.50 % | 9e-5 / 0.50 % | 9e-6 / 0.50 % |
+| 0.5 mm, 1 mm | −3.36 | 1.8 / 2.12 % | 1.8 / 2.13 % | 1.8 / 2.12 % |
+| 3 mm, 1 cm, 3 cm | −3.35 … −3.21 | 0.01 / 0.7–0.8 % | same | same |
+
+From 3 mm on the corners are found in different steps and every variant gives the same, correct
+result. At 0.5–1 mm both are in one step: every variant gives the simultaneous answer, while the
+fine reference treats them one after the other (the rigid limit). The new solver gives what the
+old one converges to, in 10 passes.
+
+Other orders do not give "sequential physics" (same test, 10 passes): reversed, random,
+deepest-first and earliest-arrival-first orders all end at the same simultaneous answer as the
+index order (error 1.8 at 0.5 mm) and only change the unconverged remainder (≈ 1e-4 at δ = 0).
+Real sequential impacts inside a step (estimate each corner's arrival from depth / approach
+speed, apply the impacts one after the other with restitution recomputed each time) came 9×
+closer to the fine reference at 0.5–1 mm, but with an exact tie (δ = 0) they pick a corner
+arbitrarily and add a false roll (error 1.7, also at the fine step), and the in-plane error grew
+to 3.4 %. Rejected.
+
+**Two points** (an edge on the ground or on another box): solved as one small problem per pass.
+
+- *Normal impulses*: the 2 × 2 complementarity problem `x ≥ 0`, `w = u + K(x − x_old) ≥ target`,
+  `x_i (w_i − target_i) = 0` has only four cases (both push, only the first, only the second,
+  neither); the first valid one is the exact solution (Catto's block solver in Box2D v2 [16]).
+  `K_ij` = how much a unit impulse at point j along `n_j` changes the normal speed at point i:
+  `(1/m_a + 1/m_b) n_i·n_j + (r_ai × n_i)·I_a⁻¹(r_aj × n_j) + (same for b)`. If the matrix is badly
+  conditioned (`K11² ≥ 1000 det K`, the two points almost on top of each other) the points are
+  solved one after the other as before. The split-impulse push (5) uses the same 2 × 2 solve.
+- *Friction while both points stick*: the four impulses (two tangents per point) that stop both
+  points come from one 4 × 4 system `K Δ = −v`. **It is always singular**: two points of one rigid
+  body have the same velocity along the line joining them (their distance cannot change), so only
+  the *sum* of their friction impulses along that line is determined, not the split; the contact
+  is statically indeterminate, like a table on four legs. The minimum-norm solution splits that
+  part equally; it is computed as `(K + ε I) Δ = −v` with `ε = 1e-9 trace K` (an LDLT
+  factorisation; within ~1e-7 of the pseudo-inverse and much cheaper than an eigen-decomposition).
+  If both new totals lie inside their friction disks, they are taken.
+- *Friction when a point slides*: Coulomb's law says its friction must oppose *its own* sliding;
+  the joint solution clamped to the disk would point elsewhere (it also tries to stop the
+  rotation) and gave a 21 % in-plane error in the test above. So each point is updated on its own,
+  as in 4.4, in both orders (1 then 2, and 2 then 1, from the same start) and the two results are
+  averaged: neither point goes first, the average lies inside both disks (a disk is convex), and
+  for the undetermined part along the line it is again the equal split. Which points switch from
+  static to kinetic friction is decided once, from the joint solution, not inside one of the
+  orders (otherwise round-off could switch one corner and not its mirror image).
+
+**Three or more points** (a face, or two edges at once, e.g. a thick plank landing on two edges):
+statically indeterminate too, but the motion they lead to is unique (the velocity-level contact
+problem is a convex minimisation whose solutions all give the same velocities), and the passes
+converge to it. So at an **impact** (a new contact in the group that approached faster than
+`kBounceSpeed`, where the impulses change completely within one step) the group is passed over
+until its impulses change by less than 1e-8 of its largest normal impulse, at most 30 times, in
+every global pass: a local solve inside Gauss–Seidel, as in nonsmooth contact dynamics [31].
+Resting groups are warm started (4.5) and close to the answer already; they get one pass, as
+before. Measured on the thick plank of `plank_drops` (random-04, 0.99 × 0.26 × 0.27 m): sideways
+drift 51 mm → 0.23 mm in 3 s. The cap, by the largest drift over all 25 planks: 10 passes 38 mm
+(not converged), 20: 0.8 mm, 30 and 50: 0.23 mm.
+
+**What it does not change.** A single contact point, and every scene with only spheres (flies,
+fruit, the fluid couplings), is solved exactly as before. With the pair solve and the group
+passes switched off the solver reproduces the previous one bit for bit (checked on town_100). It
+is still Gauss–Seidel between body pairs: a whole stack converges with the usual lag (4.3).
+
+**Cost** (`fft_sim`, 8 s): town_400 1.78 → 1.88 s, town_1600 6.43 → 6.75 s, town_100 1.0 → 1.5 s
+(a collapse with many face impacts; the pair solve alone costs nothing measurable there, the
+group passes double the number of single-contact updates).
+
 ## 5. Removing overlap: split impulse
 
 Contacts are found from the start-of-step positions, so bodies may overlap by up to `v dt`
@@ -518,6 +618,9 @@ mu_s = 0.6 → pair mu_k = sqrt(0.1) = 0.316, mu_s = 0.6.
 | `kTimeToSleep` | 0.5 s | an island still this long falls asleep |
 | `sleeping` | scene setting (default false) | enables sleeping (editor: Settings → Sleeping) |
 | `solver_iterations` | scene setting (default 8) | Gauss–Seidel passes of the velocity and the push solver |
+| `kMaxCondition` | 1000 | a two-point 2 × 2 solve is used only if `K11² < 1000 det K` (4.7) |
+| `kRegularize` | 1e-9 | `ε / trace K` for the singular two-point friction system (4.7) |
+| `kGroupPasses`, `kGroupTolerance` | 30, 1e-8 | three or more points at an impact: repeated until the impulses change by less than 1e-8 of the largest, at most 30 times (4.7) |
 
 ## 7. Validation
 
@@ -528,7 +631,7 @@ mu_s = 0.6 → pair mu_k = sqrt(0.1) = 0.316, mu_s = 0.6.
 | 1 | ball dropped from 2 m, e = 0 | rests at z = R − slop | 0.49990 |
 | 2 | ball hits ground at 2 m/s, e = 0.5 | bounces at 1 m/s | 1.000 |
 | 3 | equal spheres, head-on, e = 1 | velocities swap, momentum conserved | exact |
-| 4 | tilted brick, brick on top, ball on top | z = 0.1, 0.3, 0.5, upright, still | z within 0.3 mm; bricks \|v\| < 1e-4, the ball rolls freely at 1.4 cm/s (v = w R) |
+| 4 | tilted brick, brick on top, ball on top (rolling resistance 0.01) | z = 0.1, 0.3, 0.5, upright, still | z within 0.3 mm; \|v\| < 1e-17. (Without rolling resistance the ball, set rolling while the top brick settles, rolls on at 1–2 cm/s on a face tilted by ~0.01°: before 4.7 it was 1.3 cm/s, after 2.3 cm/s; the test now gives it a small rolling resistance instead of relying on luck) |
 | 5 | brick sliding at 3 m/s, mu_k = 0.4 | stops after v0²/(2 mu_k g) = 1.147 m | 1.141 m (= 1.147 − v0 dt/2) |
 | 5b | same on a ground material with mu_k = 0.1 | sqrt(0.4 · 0.1) = 0.2: 2.294 − v0 dt/2 = 2.287 m | 2.287 m |
 | 6a | brick on 25° incline (via tilted gravity), mu_s = 0.6 > tan 25° | stays | < 0.01 mm |
@@ -539,6 +642,7 @@ mu_s = 0.6 → pair mu_k = sqrt(0.1) = 0.316, mu_s = 0.6.
 | 9 | free tumbling: brick 0.4 × 0.2 × 0.1 m, w = (3, 1, 6) rad/s about a skew axis, no gravity or contact, 2 s at dt = 1/240, 1/480, 1/960 | `L` constant, energy constant, orientation converges to an RK4 reference (dt = 1e-5) | \|ΔL\|/\|L\| ≤ 1e-13; \|ΔE\|/E 1.9e-6, 4.6e-7, 1.2e-7; orientation error 5.7e-5, 1.4e-5, 3.6e-6 rad (4× per halving: second order). The old constant-w update: 0.65 rad and 24 % in L |
 | 10 | steady spin about the long and the short axis of a 2 × 0.3 × 0.1 plank, and a sphere spinning about a skew axis | `w` constant | within 1e-10; sphere exactly |
 | 11 | tennis racket: the brick of test 9 spinning at 5 rad/s about its middle axis, disturbed by 0.05 rad/s | flips at `t = (K + 2nK)/λ` (exact elliptic-function solution, 2.1) | 3 flips in 12 s, each within 1 ms of the exact time |
+| 12 | edge landings (4.7): plank 1 × 0.3 × 0.15 m tilted 0.4 rad about y, mu 0.5, e 0.5, 10 passes; (a) level, (b) one corner 0.5 mm lower (same step), (c) 1 cm lower (different steps), (d) the thick plank random-04 landing on two edges | (a) no sideways drift; (b) 10 passes = 100 passes; (c) the real roll matches a 64× finer step with 100 passes; (d) no sideways drift | (a) 2.8e-7 m in 1 s (old: 3.9 mm, the test fails); (b) 7e-7 m/s; (c) roll −3.325 vs −3.306 rad/s, in-plane error 1.3 %; (d) 0.23 mm in 3 s (old: 51 mm) |
 
 ### 7.2 Validation scenes (`scripts/rigid_validation.py`, not part of `ctest`)
 
@@ -556,8 +660,9 @@ ball-ground impacts with friction (one ends rolling because the impulse that sto
 2/7 m |v_t|, is below mu_k J_n; one keeps slipping because friction is capped), a tilted cube
 landing on an edge (two symmetric corners), and a chain of three balls with three collisions in
 sequence. All post-collision velocities and angular velocities agree with the analytic values to
-1e-12 or better, except the edge landing (4.5e-7: the two corners are solved one after the other
-and 10 Gauss–Seidel passes leave that residual).
+1e-12 or better (the box-box face impact 1e-14 since its four points are converged at the impact,
+4.7), except the edge landing (4.5e-7). That residual is not the solving order: it is unchanged
+with the joint two-point solve (4.7).
 
 **`scenes/tumble_lab.json`** (zero gravity, 12 s): four planks 0.8 × 0.4 × 0.2 m spinning in the
 air at 6 rad/s about the long, middle and short axis (each disturbed by 0.2–0.3 rad/s), and about
@@ -631,8 +736,10 @@ mu_k 0.2–0.8, mu_s up to 0.3 higher), 3 s, one frame per step.
 **Analytic model.** Each plank is tilted and spins about its own y axis only, which is also
 world y: the motion is planar, and rotation about a principal axis is steady, so the free flight
 is exactly a parabola plus constant spin. That spin is about the middle axis, which is unstable
-(2.1), and edge landings add a tiny out-of-plane spin (section 8), so the simulated motion stays
-planar only approximately; the effect is far below the errors listed here. An impact is one point
+(2.1), so the simulated motion stays planar only approximately. Measured over 3 s (sideways drift
+of the centre / out-of-plane turn, median and max over the 25 planks): 0.002 mm / 0.0003° and
+0.23 mm / 0.03°. Before the contact points of a pair were solved together (4.7) it was 25 mm /
+3.6° and 1.08 m / 172° (planks drifting off and turning over). An impact is one point
 in the plane, the lowest edge (two symmetric corners). It is solved exactly with Newton's
 restitution and Coulomb friction (the velocity-level problem the solver's iterations converge
 to [14]): with `r` = contact − centre and
@@ -661,23 +768,28 @@ simultaneous double impact and give different rebounds (the outcome of simultane
 Newton's law is not unique [23]); afterwards the two sequences are different motions. Excluded:
 135 impacts at dt = 1/240 s, 27 at dt = 1/960 s.
 
-| impact | compared | median error | max | median impact-time difference | at dt = 1/960: median | max |
-|---|---|---|---|---|---|---|
-| 1st | 15 | 2.8 % | 7.7 % | 3.0 ms | 0.6 % | 2.7 % |
-| 2nd | 10 | 3.1 % | 12 % | 5.5 ms | 1.0 % | 70 % |
-| 3rd | 7 | 3.7 % | 93 % | 7.0 ms | 2.4 % | 2132 % |
+| impact | compared | median error | max | median impact-time difference | at dt = 1/960: compared | median | max |
+|---|---|---|---|---|---|---|---|
+| 1st | 15 | 1.7 % | 7.5 % | 3.0 ms | 24 | 0.39 % | 2.3 % |
+| 2nd | 11 | 2.3 % | 29 % | 4.3 ms | 20 | 0.65 % | 4.1 % |
+| 3rd | 9 | 3.3 % | 159 % | 7.0 ms | 17 | 1.6 % | 28 % |
 
-(Numbers with the free-rotation integrator of 2.1. First impacts are unchanged. Later impacts
-moved a little, by divergence: before, the 2nd row was 11 compared, 3.1 % median, 34 % max.)
+(With the joint solve of 4.7. Before it: 1st 2.8 % / 7.7 %, at dt/4 0.59 % / 2.7 %; 2nd 10
+compared, 3.1 % / 12 %, at dt/4 16 compared, 1.0 % / 70 %; 3rd 7 compared, 3.7 % / 93 %, at dt/4
+10 compared, 2.4 % / 2132 %. The first impacts are edge landings, so the converged corners
+improve them directly. At dt/4 the later impacts improve 10–75× because the planks stay in their
+plane; more of them can be matched, too. At dt = 1/240 two of the newly matched impacts are
+large (random-08 2nd and 3rd: 29 % and 159 %, but 0.5 % and 2.2 % at dt/4), which is late
+detection, first order in dt, not the solver.)
 
 Chosen planks (error of the rebound velocity, dt = 1/240 → 1/960):
 
 | plank | 1st impact | 2nd | 3rd |
 |---|---|---|---|
 | flat drop (e = 0.5, 1 m) | 0.19 % → 0.09 % | 0.23 % → 0.24 % | 0.78 % → 0.64 % |
-| edge drop 30° | 0.30 % → 0.09 % | 1.18 % → 0.16 % | 6.3 % → 2.2 % |
-| spinning toss | 4.6 % → 0.28 % | (2nd, 3rd: flights too short to measure) | |
-| sticking corner (mu_k = 1) | 2.8 % → 0.9 % | 5.3 % → 1.0 % | 6.8 % → 2.4 % |
+| edge drop 30° | 0.29 % → 0.05 % | 1.25 % → 0.14 % | 6.7 % → 0.34 % |
+| spinning toss | 4.4 % → 0.63 % | (2nd, 3rd: flights too short to measure; 4th: 18 % → 3.5 %, before 4.7 70 % → 108 %) | |
+| sticking corner (mu_k = 1) | 2.8 % → 0.9 % | 5.7 % → 1.0 % | 10 % → 5.1 % |
 
 The flat drop until rest: analytic 9 bounces with apex e^(2k)·1 m (0.25, 0.0625, 0.0156, 0.0039,
 … m) and rest at 1.353 s; simulated apexes 0.2509, 0.0628, 0.0154, 0.0034, 0.0007, 0.0001 m, then
@@ -697,7 +809,7 @@ the bounces are shorter than a step and the plank is at rest (6 rebounds above 0
    the impact number while the medians stay at a few percent.
 4. *Short flights*: bounces shorter than a few steps cannot be resolved (the flat drop's last
    bounces: 2 cm/s flies 4 ms, one step).
-5. Iteration residual of the two corners of an edge: ~1e-7, negligible.
+5. Iteration residual of the two corners of an edge: removed by the joint solve (4.7).
 
 ### 7.6 Reducing these errors: what was tried
 
@@ -758,12 +870,10 @@ support, as it physically should); before, the jitter toppled it.
 - Sleeping: a body sleeping on a *fixed* body that is moved only wakes if the fixed body has a
   velocity (the editor's moves reset the simulation anyway).
 - Rolling resistance is off by default (a ball then rolls forever).
-- **Order dependence on symmetric contacts.** Gauss–Seidel solves the two corners of an edge
-  landing one after the other, so their impulses differ slightly. A plank that lands exactly on
-  an edge picks up a small spin about the out-of-plane axis and drifts sideways: about 1 cm in
-  0.1 s for the plank-drop planks, both before and after 2.1. Alternating the solving order
-  each pass, or solving the 2–4 points of one manifold together as a block (Box2D v2 has such a
-  block solver for two-point manifolds [16]), would remove it.
+- **Order dependence between body pairs.** The points of one body pair are solved together
+  (4.7), but body pairs are still visited one after the other: a stack converges with the usual
+  Gauss–Seidel lag, and a resting face (three or more points, no impact) gets one pass per
+  iteration, as before. Double impacts within one step are simultaneous by design (4.7).
 - The ground material affects rigid bodies only; the deformable labs and the fluid basin keep
   their own contact friction.
 - Only spheres and boxes. Water coupling (`FluidSolver::addBody`) still accepts spheres only.
@@ -810,7 +920,8 @@ support, as it physically should); before, the jitter toppled it.
     option; `btManifoldResult::calculateCombinedFriction/Restitution`).
     <https://github.com/bulletphysics/bullet3>
 16. E. Catto. *Box2D* (`b2MixFriction`, `b2MixRestitution`, `b2_velocityThreshold`, the
-    face-preference tolerance in `b2CollidePolygons`). <https://github.com/erincatto/box2d>
+    face-preference tolerance in `b2CollidePolygons`; in version 2.4 the two-point block solver of
+    `b2ContactSolver::SolveVelocityConstraints`). <https://github.com/erincatto/box2d>
 17. NVIDIA. *PhysX SDK documentation*, `PxCombineMode` (default: average).
 18. K. L. Johnson. *Contact Mechanics*. Cambridge University Press, 1985 — Hertz contact
     (effective radius), rolling contact and rolling resistance.
@@ -838,3 +949,7 @@ support, as it physically should); before, the jitter toppled it.
     Dynamics and Differential Equations 3(1):67–85, 1991 — the flip of a spin about the middle axis.
 29. M. Abramowitz, I. A. Stegun. *Handbook of Mathematical Functions*. Dover, 1964, §16.4 and
     §17.6 — Jacobi elliptic functions and K(k) by the arithmetic-geometric mean.
+30. W. J. Stronge. *Impact Mechanics*. Cambridge University Press, 2000 — multiple and
+    simultaneous impacts, their dependence on contact compliance and on the order of arrival.
+31. M. Jean. *The non-smooth contact dynamics method*. Computer Methods in Applied Mechanics and
+    Engineering 177(3–4):235–257, 1999 — Gauss–Seidel over contacts, each solved exactly in turn.

@@ -3,6 +3,7 @@
 // phase and island sleeping. Theory, formulas and references: docs/RIGID_BODY.md.
 #include "fft/solvers/RigidBodySolver.hpp"
 #include "fft/solvers/BoxContact.hpp"
+#include <Eigen/Cholesky>
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -63,6 +64,7 @@ struct Contact {
   double mu;            // friction coefficient now: static while sticking, else kinetic
   double kineticMu;     // a sticking contact that needs more than mu_s * normal impulse slides
   bool remembered = false;  // existed last step (warm started): its normal impulse is reliable
+  bool impact = false;      // approached faster than kBounceSpeed when found (a collision, not resting)
   double rollingArm;    // rolling resistance c_rr * rolling radius: max torque per normal impulse (0: off)
   double kr1, kr2;      // inverse angular "mass" of the pair about t1, t2
   double normalImpulse = 0, tangentImpulse1 = 0, tangentImpulse2 = 0, pushImpulse = 0;  // accumulated
@@ -98,7 +100,8 @@ void addContact(std::vector<Contact>& contacts, const std::vector<Solid>& solids
 
   Vec3 v = B.velocityAt(c.rb) - A.velocityAt(c.ra);
   double normalSpeed = v.dot(n);
-  c.bounceSpeed = normalSpeed < -kBounceSpeed ? -restitution * normalSpeed : 0;
+  c.impact = normalSpeed < -kBounceSpeed;
+  c.bounceSpeed = c.impact ? -restitution * normalSpeed : 0;
 
   Vec3 slide = v - normalSpeed * n;
   double slideSpeed = slide.norm();
@@ -239,19 +242,17 @@ std::vector<Contact> findContacts(const Scene& s, const std::vector<Solid>& soli
   return contacts;
 }
 
-// One Gauss-Seidel update of one contact's velocities. Friction first, the normal last,
-// because not penetrating matters more than friction.
-void solveVelocity(std::vector<Solid>& solids, Contact& c) {
-  // Friction: the impulse that would stop sliding, added to the running total, which must stay
-  // inside the friction disk |total| <= mu * normal impulse (Coulomb).
-  Vec3 v = relativeVelocity(solids, c);
+// Friction of one contact: the impulse that would stop sliding, added to the running total,
+// which must stay inside the friction disk |total| <= mu * normal impulse (Coulomb).
+// `wanted` is the unclamped new total; the clamping and the static -> kinetic switch are shared
+// by the single-contact and the two-point solve.
+void clampFriction(std::vector<Solid>& solids, Contact& c, Eigen::Vector2d total, bool mayStartSliding = true) {
   Eigen::Vector2d old(c.tangentImpulse1, c.tangentImpulse2);
-  Eigen::Vector2d total = old - Eigen::Vector2d(v.dot(c.t1) / c.kt1, v.dot(c.t2) / c.kt2);
   double limit = c.mu * c.normalImpulse;
   if (total.norm() > limit) {
     // Static friction is not enough: the contact starts sliding. Only a remembered contact may
     // decide this; a new one's normal impulse is still building up during the iterations.
-    if (c.mu > c.kineticMu && c.remembered) {
+    if (mayStartSliding && c.mu > c.kineticMu && c.remembered) {
       c.mu = c.kineticMu;
       limit = c.mu * c.normalImpulse;
     }
@@ -259,38 +260,214 @@ void solveVelocity(std::vector<Solid>& solids, Contact& c) {
   }
   applyImpulse(solids, c, (total.x() - old.x()) * c.t1 + (total.y() - old.y()) * c.t2);
   c.tangentImpulse1 = total.x(), c.tangentImpulse2 = total.y();
+}
+// The new friction total one contact asks for on its own: the impulse that stops its sliding.
+Eigen::Vector2d wantedFriction(const std::vector<Solid>& solids, const Contact& c) {
+  Vec3 v = relativeVelocity(solids, c);
+  return Eigen::Vector2d(c.tangentImpulse1 - v.dot(c.t1) / c.kt1, c.tangentImpulse2 - v.dot(c.t2) / c.kt2);
+}
+void solveFriction(std::vector<Solid>& solids, Contact& c, bool mayStartSliding = true) {
+  clampFriction(solids, c, wantedFriction(solids, c), mayStartSliding);
+}
 
-  // Rolling resistance: the angular impulse that would stop the relative rolling, its total
-  // clamped to the disk |total| <= c_rr R * normal impulse. Skipped entirely when off.
-  if (c.rollingArm > 0) {
-    Vec3 w = solids[c.b].body->angular_velocity - solids[c.a].body->angular_velocity;
-    Eigen::Vector2d oldRoll(c.rollingImpulse1, c.rollingImpulse2);
-    Eigen::Vector2d roll = oldRoll - Eigen::Vector2d(w.dot(c.t1) / c.kr1, w.dot(c.t2) / c.kr2);
-    double rollLimit = c.rollingArm * c.normalImpulse;
-    if (roll.norm() > rollLimit) roll *= rollLimit / roll.norm();
-    Vec3 angular = (roll.x() - oldRoll.x()) * c.t1 + (roll.y() - oldRoll.y()) * c.t2;
-    solids[c.a].applyAngularImpulse(-angular);
-    solids[c.b].applyAngularImpulse(angular);
-    c.rollingImpulse1 = roll.x(), c.rollingImpulse2 = roll.y();
-  }
+// Rolling resistance: the angular impulse that would stop the relative rolling, its total
+// clamped to the disk |total| <= c_rr R * normal impulse. Skipped entirely when off.
+void solveRolling(std::vector<Solid>& solids, Contact& c) {
+  if (!(c.rollingArm > 0)) return;
+  Vec3 w = solids[c.b].body->angular_velocity - solids[c.a].body->angular_velocity;
+  Eigen::Vector2d oldRoll(c.rollingImpulse1, c.rollingImpulse2);
+  Eigen::Vector2d roll = oldRoll - Eigen::Vector2d(w.dot(c.t1) / c.kr1, w.dot(c.t2) / c.kr2);
+  double rollLimit = c.rollingArm * c.normalImpulse;
+  if (roll.norm() > rollLimit) roll *= rollLimit / roll.norm();
+  Vec3 angular = (roll.x() - oldRoll.x()) * c.t1 + (roll.y() - oldRoll.y()) * c.t2;
+  solids[c.a].applyAngularImpulse(-angular);
+  solids[c.b].applyAngularImpulse(angular);
+  c.rollingImpulse1 = roll.x(), c.rollingImpulse2 = roll.y();
+}
 
-  // Normal: reach the target separating speed; the running total may only push (>= 0).
+// Normal: reach the target separating speed; the running total may only push (>= 0).
+void solveNormal(std::vector<Solid>& solids, Contact& c) {
   double normalSpeed = relativeVelocity(solids, c).dot(c.n);
   double normalTotal = std::max(c.normalImpulse + (c.bounceSpeed - normalSpeed) / c.kn, 0.);
   applyImpulse(solids, c, (normalTotal - c.normalImpulse) * c.n);
   c.normalImpulse = normalTotal;
 }
 
+// One Gauss-Seidel update of one contact's velocities. Friction first, the normal last,
+// because not penetrating matters more than friction.
+void solveVelocity(std::vector<Solid>& solids, Contact& c) {
+  solveFriction(solids, c);
+  solveRolling(solids, c);
+  solveNormal(solids, c);
+}
+
 // Split impulse: the same normal update on the pseudo-velocities, aiming at a separating
 // speed that removes kPushFactor of the overlap (beyond kSlop) in this step.
-void solvePush(std::vector<Solid>& solids, Contact& c, double dt) {
-  Solid &A = solids[c.a], &B = solids[c.b];
-  double pushSpeed = (B.pushVelocityAt(c.rb) - A.pushVelocityAt(c.ra)).dot(c.n);
-  double target = kPushFactor * std::max(c.depth - kSlop, 0.) / dt;
-  double total = std::max(c.pushImpulse + (target - pushSpeed) / c.kn, 0.);
-  A.applyPushImpulse(c.ra, -(total - c.pushImpulse) * c.n);
-  B.applyPushImpulse(c.rb, (total - c.pushImpulse) * c.n);
+double pushTarget(const Contact& c, double dt) { return kPushFactor * std::max(c.depth - kSlop, 0.) / dt; }
+double pushSpeed(const std::vector<Solid>& solids, const Contact& c) {
+  return (solids[c.b].pushVelocityAt(c.rb) - solids[c.a].pushVelocityAt(c.ra)).dot(c.n);
+}
+void applyPush(std::vector<Solid>& solids, Contact& c, double total) {
+  solids[c.a].applyPushImpulse(c.ra, -(total - c.pushImpulse) * c.n);
+  solids[c.b].applyPushImpulse(c.rb, (total - c.pushImpulse) * c.n);
   c.pushImpulse = total;
+}
+void solvePush(std::vector<Solid>& solids, Contact& c, double dt) {
+  applyPush(solids, c, std::max(c.pushImpulse + (pushTarget(c, dt) - pushSpeed(solids, c)) / c.kn, 0.));
+}
+
+// ---- Two-point joint solve ---------------------------------------------------------------
+// A body pair that touches at exactly two points (an edge on the ground or on another box)
+// is solved as one small problem instead of one point after the other. Solving the points in
+// turn lets the first one take the whole correction, which turns the body a little about the
+// normal; the second one then corrects that, and so on. With finite passes a remainder is left
+// that leans the same way every step (a plank sliding on an edge drifts sideways, ~4 mm in 1 s
+// at 10 passes). Solving both together gives the same answer the passes converge to, so the
+// physics (both points of one step act simultaneously) is unchanged; docs/RIGID_BODY.md 4.7.
+
+// How much a unit impulse along d at point q (offsets qa, qb) changes the relative velocity
+// along e at point p (offsets pa, pb): 1/m e.d + (pa x e).I^-1 (qa x d) for each body.
+double coupling(const std::vector<Solid>& solids, const Contact& p, const Vec3& e, const Contact& q, const Vec3& d) {
+  const Solid &A = solids[p.a], &B = solids[p.b];
+  return (A.inverseMass + B.inverseMass) * e.dot(d) + p.ra.cross(e).dot(A.inverseInertia * q.ra.cross(d)) +
+         p.rb.cross(e).dot(B.inverseInertia * q.rb.cross(d));
+}
+
+// A 2x2 matrix is used only if it is well conditioned (Box2D's test, k11^2 < 1000 det): two
+// points almost on top of each other make it nearly singular.
+constexpr double kMaxCondition = 1000;
+constexpr double kRegularize = 1e-9;  // eps for the singular friction system, relative to its trace
+
+// Two normal impulses that may only push: find totals x >= 0 with the speeds after,
+// w = speed + K (x - old) >= target, and x_i (w_i - target_i) = 0 (a linear complementarity
+// problem). With two points there are only four cases: both push, only the first, only the
+// second, neither; the first valid one is the solution (Catto, Box2D v2 b2ContactSolver).
+bool solveTwoNormals(const Eigen::Matrix2d& K, const Eigen::Vector2d& speed, const Eigen::Vector2d& target,
+                     const Eigen::Vector2d& old, Eigen::Vector2d& x) {
+  if (!(K(0, 0) * K(0, 0) < kMaxCondition * K.determinant())) return false;
+  Eigen::Vector2d b = speed - target - K * old;  // speed after (minus target) = K x + b
+  x = -K.inverse() * b;                         // both push
+  if (x.minCoeff() >= 0) return true;
+  x = Eigen::Vector2d(-b[0] / K(0, 0), 0);      // only the first
+  if (x[0] >= 0 && K(1, 0) * x[0] + b[1] >= 0) return true;
+  x = Eigen::Vector2d(0, -b[1] / K(1, 1));      // only the second
+  if (x[1] >= 0 && K(0, 1) * x[1] + b[0] >= 0) return true;
+  x.setZero();                                  // neither
+  return b.minCoeff() >= 0;
+}
+
+void solvePairVelocity(std::vector<Solid>& solids, Contact& c1, Contact& c2) {
+  // Friction, first try: both points stick. Then the friction impulses solve the linear system
+  // K dx = -v (two tangents per point: 4 x 4) that stops both points sliding at once.
+  // K is always singular: two points of one rigid body have the same velocity along the line
+  // joining them, so only the sum of their friction impulses along that line is determined, not
+  // the split (statically indeterminate). The minimum-norm solution splits that part equally;
+  // it is computed as the limit of (K + eps I) dx = -v for a tiny eps (kRegularize of K's
+  // trace), which is cheaper than a pseudo-inverse and differs from it by ~1e-7.
+  const Vec3 d[4] = {c1.t1, c1.t2, c2.t1, c2.t2};
+  const Contact* at[4] = {&c1, &c1, &c2, &c2};
+  Eigen::Matrix4d K;
+  Eigen::Vector4d v;
+  for (int i = 0; i < 4; ++i) {
+    v[i] = relativeVelocity(solids, *at[i]).dot(d[i]);
+    for (int j = 0; j < 4; ++j) K(i, j) = coupling(solids, *at[i], d[i], *at[j], d[j]);
+  }
+  Eigen::Vector2d total1 = wantedFriction(solids, c1), total2 = wantedFriction(solids, c2);  // fallback
+  Eigen::LDLT<Eigen::Matrix4d> ldlt(K + kRegularize * K.trace() * Eigen::Matrix4d::Identity());
+  if (K.trace() > 0 && ldlt.info() == Eigen::Success) {
+    Eigen::Vector4d dx = ldlt.solve(-v);
+    total1 = Eigen::Vector2d(c1.tangentImpulse1 + dx[0], c1.tangentImpulse2 + dx[1]);
+    total2 = Eigen::Vector2d(c2.tangentImpulse1 + dx[2], c2.tangentImpulse2 + dx[3]);
+  }
+  bool fits1 = total1.norm() <= c1.mu * c1.normalImpulse, fits2 = total2.norm() <= c2.mu * c2.normalImpulse;
+  if (fits1 && fits2) {
+    clampFriction(solids, c1, total1), clampFriction(solids, c2, total2);
+  } else {
+    // At least one point slides. Its friction must oppose its own sliding (Coulomb), which the
+    // joint solution clamped to the disk would not do, so each point is updated on its own,
+    // in both orders (1 then 2, 2 then 1) from the same start, and the two results averaged:
+    // neither point goes first, the average stays inside both friction disks, and for the
+    // undetermined part along the line it is again the equal split. Which points start sliding
+    // (static -> kinetic) is decided here, from the joint solution, not inside one order.
+    for (auto [c, fits] : {std::pair{&c1, fits1}, std::pair{&c2, fits2}})
+      if (!fits && c->mu > c->kineticMu && c->remembered) c->mu = c->kineticMu;
+    Body &A = *solids[c1.a].body, &B = *solids[c1.b].body;
+    const Vec3 vA = A.velocity, wA = A.angular_velocity, vB = B.velocity, wB = B.angular_velocity;
+    const Eigen::Vector2d old1(c1.tangentImpulse1, c1.tangentImpulse2), old2(c2.tangentImpulse1, c2.tangentImpulse2);
+    auto restart = [&] {
+      A.velocity = vA, A.angular_velocity = wA, B.velocity = vB, B.angular_velocity = wB;
+      c1.tangentImpulse1 = old1.x(), c1.tangentImpulse2 = old1.y(), c2.tangentImpulse1 = old2.x(), c2.tangentImpulse2 = old2.y();
+    };
+    solveFriction(solids, c1, false), solveFriction(solids, c2, false);
+    const Eigen::Vector2d first1(c1.tangentImpulse1, c1.tangentImpulse2), first2(c2.tangentImpulse1, c2.tangentImpulse2);
+    restart();
+    solveFriction(solids, c2, false), solveFriction(solids, c1, false);
+    const Eigen::Vector2d second1(c1.tangentImpulse1, c1.tangentImpulse2), second2(c2.tangentImpulse1, c2.tangentImpulse2);
+    restart();
+    clampFriction(solids, c1, (first1 + second1) / 2, false), clampFriction(solids, c2, (first2 + second2) / 2, false);
+  }
+  solveRolling(solids, c1), solveRolling(solids, c2);
+
+  // Normal impulses together.
+  Eigen::Matrix2d N;
+  N << c1.kn, coupling(solids, c1, c1.n, c2, c2.n), coupling(solids, c2, c2.n, c1, c1.n), c2.kn;
+  Eigen::Vector2d speed(relativeVelocity(solids, c1).dot(c1.n), relativeVelocity(solids, c2).dot(c2.n));
+  Eigen::Vector2d old(c1.normalImpulse, c2.normalImpulse), x;
+  if (solveTwoNormals(N, speed, Eigen::Vector2d(c1.bounceSpeed, c2.bounceSpeed), old, x)) {
+    applyImpulse(solids, c1, (x[0] - old[0]) * c1.n), applyImpulse(solids, c2, (x[1] - old[1]) * c2.n);
+    c1.normalImpulse = x[0], c2.normalImpulse = x[1];
+  } else {
+    solveNormal(solids, c1), solveNormal(solids, c2);
+  }
+}
+
+void solvePairPush(std::vector<Solid>& solids, Contact& c1, Contact& c2, double dt) {
+  Eigen::Matrix2d N;
+  N << c1.kn, coupling(solids, c1, c1.n, c2, c2.n), coupling(solids, c2, c2.n, c1, c1.n), c2.kn;
+  Eigen::Vector2d speed(pushSpeed(solids, c1), pushSpeed(solids, c2)), x;
+  Eigen::Vector2d target(pushTarget(c1, dt), pushTarget(c2, dt)), old(c1.pushImpulse, c2.pushImpulse);
+  if (solveTwoNormals(N, speed, target, old, x)) applyPush(solids, c1, x[0]), applyPush(solids, c2, x[1]);
+  else solvePush(solids, c1, dt), solvePush(solids, c2, dt);
+}
+
+// One pass over all contacts, body pair by body pair: one point on its own, two points with the
+// joint solve, three or more as a group (below). Contacts of one body pair are consecutive in
+// the list (findContacts adds them pair by pair).
+template <class Pair, class Single, class Group>
+void forEachGroup(std::vector<Contact>& contacts, Pair pair, Single single, Group group) {
+  for (size_t j = 0; j < contacts.size();) {
+    size_t e = j + 1;
+    while (e < contacts.size() && contacts[e].a == contacts[j].a && contacts[e].b == contacts[j].b) ++e;
+    if (e - j == 1) single(contacts[j]);
+    else if (e - j == 2) pair(contacts[j], contacts[j + 1]);
+    else group(contacts.begin() + j, contacts.begin() + e);
+    j = e;
+  }
+}
+
+// Three or more points (a face, or two edges at once): statically indeterminate (several
+// impulse splits give the same motion), so there is no small exact solve. The motion they lead
+// to is unique, though, and the passes converge to it; only the remainder after a few passes
+// depends on the order. At an impact (a new contact that approached faster than kBounceSpeed)
+// the impulses change completely within one step, so the group is passed over until its
+// impulses change by less than kGroupTolerance of the largest normal impulse, at most
+// kGroupPasses times. Resting groups (warm started, already close) and slow touches get one
+// pass like every other contact.
+constexpr int kGroupPasses = 30;
+constexpr double kGroupTolerance = 1e-8;
+void solveGroupVelocity(std::vector<Solid>& solids, std::vector<Contact>::iterator begin, std::vector<Contact>::iterator end) {
+  bool impact = false;
+  for (auto c = begin; c != end; ++c) impact |= c->impact && !c->remembered;
+  for (int pass = 0; pass < (impact ? kGroupPasses : 1); ++pass) {
+    double change = 0, size = 0;
+    for (auto c = begin; c != end; ++c) {
+      double n = c->normalImpulse, t1 = c->tangentImpulse1, t2 = c->tangentImpulse2;
+      solveVelocity(solids, *c);
+      change = std::max({change, std::abs(c->normalImpulse - n), std::abs(c->tangentImpulse1 - t1), std::abs(c->tangentImpulse2 - t2)});
+      size = std::max(size, c->normalImpulse);
+    }
+    if (change <= kGroupTolerance * size) break;
+  }
 }
 
 // Key of a contact's body pair in the memory ("" = ground, which is always body a).
@@ -427,9 +604,13 @@ void RigidBodySolver::step(Scene& s, double dt) {
     solids[c.b].applyAngularImpulse(rolling);
   }
   for (int i = 0; i < s.solver_iterations; ++i)              //    warm start, then iterate
-    for (Contact& c : contacts) solveVelocity(solids, c);
+    forEachGroup(contacts, [&](Contact& c1, Contact& c2) { solvePairVelocity(solids, c1, c2); },
+                 [&](Contact& c) { solveVelocity(solids, c); },
+                 [&](auto begin, auto end) { solveGroupVelocity(solids, begin, end); });
   for (int i = 0; i < s.solver_iterations; ++i)              // 4. overlap removal
-    for (Contact& c : contacts) solvePush(solids, c, dt);
+    forEachGroup(contacts, [&](Contact& c1, Contact& c2) { solvePairPush(solids, c1, c2, dt); },
+                 [&](Contact& c) { solvePush(solids, c, dt); },
+                 [&](auto begin, auto end) { for (auto c = begin; c != end; ++c) solvePush(solids, *c, dt); });
 
   // Remember this step's impulses for the next step; a sleeping body keeps its old ones, so a
   // stack that is woken up starts with its load.

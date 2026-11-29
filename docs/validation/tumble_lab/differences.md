@@ -1,6 +1,6 @@
 # Tumble lab: simulation vs analytic
 
-Simulated with `build/dev/fft_sim scenes/tumble_lab.json rigid` (run `runs/2026-11-29_00-23-08`), timestep 0.004167 s, 12 s, one frame per step.
+Simulated with `build/dev/fft_sim scenes/tumble_lab.json rigid` (run `runs/2026-11-29_03-54-36_3`), timestep 0.004167 s, 12 s, one frame per step.
 
 ## Body-frame angular momentum M(t) = R(t)^T L
 

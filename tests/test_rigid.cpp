@@ -95,6 +95,11 @@ int main() {
   pebble.radius = .1;
   pebble.position = {0, .05, 1.8};
   pebble.restitution = 0;
+  // It lands while the top brick is still settling, which sets it rolling (~1-2 cm/s). Without
+  // rolling resistance a ball on a face that is not exactly level never stops, so ball and
+  // bricks get a small one (hard ball on wood; a pair uses sqrt(a b), and boxes do not roll).
+  pebble.rolling_resistance = .01;
+  for (auto& b : boxes.bodies) b.rolling_resistance = .01;
   boxes.bodies.push_back(pebble);
   fft::RigidBodySolver boxSolver;
   for (int i = 0; i < 3 * 240; ++i) boxSolver.step(boxes, 1. / 240);
@@ -339,5 +344,88 @@ int main() {
       before = now;
     }
     require(flips == 3, "Middle-axis spin must flip over three times in 12 s");
+  }
+
+  // 12. Edge landings (two-point joint solve, docs/RIGID_BODY.md 4.7). A plank (1 x 0.3 x 0.15 m,
+  //     mu 0.5, e 0.5, 10 passes) tilted 0.4 rad about y lands on its short edge: two corners.
+  //     Tilted by beta about x as well, one corner is delta lower and touches first.
+  //     a) delta = 0: by symmetry the plank must stay in the x-z plane. Solving the corners one
+  //        after the other left a remainder that drifted it sideways (3.9 mm in 1 s); now < 1e-5 m.
+  //     b) Corners in the same step act simultaneously: 10 passes give what 100 give.
+  //     c) delta = 1 cm: the corners land in different steps; the real roll this causes matches
+  //        a reference with a 64x smaller step and 100 passes.
+  //     d) A thick plank (random-04 of plank_drops) lands on two edges at once: four points, a
+  //        group passed over until it agrees. It must stay in its plane too (was 51 mm in 3 s).
+  {
+    struct Landing {
+      fft::Vec3 v, w;
+      double sideways;  // largest |y| of the centre (m)
+    };
+    auto land = [](double delta, int substeps, int passes, double seconds) {
+      fft::Body plank;
+      plank.id = "plank";
+      plank.shape = "box";
+      plank.size = {1, .3, .15};
+      plank.mass = 31.5;
+      plank.restitution = .5, plank.friction = .5, plank.static_friction = .5;
+      plank.rotation = Eigen::AngleAxisd(std::asin(delta / .3), fft::Vec3::UnitX()) * Eigen::AngleAxisd(.4, fft::Vec3::UnitY());
+      double low = 1e9;
+      for (int i = 0; i < 8; ++i)
+        low = std::min(low, (plank.rotation * fft::Vec3(i & 1 ? .5 : -.5, i & 2 ? .15 : -.15, i & 4 ? .075 : -.075)).z());
+      plank.position = {0, 0, .3 - low};  // lowest corner 0.3 m above the ground
+      fft::Scene scene;
+      scene.solver_iterations = passes;
+      scene.bodies = {plank};
+      fft::RigidBodySolver edge;
+      const double dt = 1. / 240 / substeps;
+      Landing out{{}, {}, 0};
+      for (int i = 0; i < int(std::lround(seconds / dt)); ++i) {
+        edge.step(scene, dt);
+        out.sideways = std::max(out.sideways, std::abs(scene.bodies[0].position.y()));
+      }
+      out.v = scene.bodies[0].velocity, out.w = scene.bodies[0].angular_velocity;
+      return out;
+    };
+    // Velocity difference at the plank's corners (half width 0.5 m): out of plane, in plane.
+    auto outOfPlane = [](const Landing& a, const Landing& b) {
+      return fft::Vec3(a.v.y() - b.v.y(), .5 * (a.w.x() - b.w.x()), .5 * (a.w.z() - b.w.z())).norm();
+    };
+    auto inPlane = [](const Landing& a, const Landing& b) {
+      return fft::Vec3(a.v.x() - b.v.x(), a.v.z() - b.v.z(), .5 * (a.w.y() - b.w.y())).norm();
+    };
+
+    Landing level = land(0, 1, 10, 1);
+    require(level.sideways < 1e-5, "A level edge landing must not drift sideways");
+    require(std::abs(level.w.x()) < 1e-3 && std::abs(level.w.z()) < 1e-3, "A level edge landing must not spin out of plane");
+
+    Landing same10 = land(5e-4, 1, 10, .3), same100 = land(5e-4, 1, 100, .3);
+    require(outOfPlane(same10, same100) < 1e-3 && inPlane(same10, same100) < 1e-3,
+            "Two corners in one step: 10 passes must give the converged answer");
+
+    Landing first = land(.01, 1, 10, .3), reference = land(.01, 64, 100, .3);
+    require(std::abs(reference.w.x()) > 3, "A corner landing first must make the plank roll");
+    require(outOfPlane(first, reference) < .05 && inPlane(first, reference) < .02 * reference.v.norm(),
+            "A corner landing first must match the fine-step reference");
+
+    fft::Body thick;
+    thick.id = "thick";
+    thick.shape = "box";
+    thick.size = {.989, .258, .269};
+    thick.mass = 48.047;
+    thick.restitution = .554, thick.friction = .346, thick.static_friction = .392;
+    thick.position = {0, 0, 1.262270338};
+    thick.rotation = Eigen::Quaterniond(.4123095512106547, 0, .9110438156205598, 0);
+    thick.velocity = {1.921, 0, -1.528};
+    thick.angular_velocity = {0, -2.545, 0};
+    fft::Scene drop;
+    drop.solver_iterations = 10;
+    drop.bodies = {thick};
+    fft::RigidBodySolver thickSolver;
+    double sideways = 0;
+    for (int i = 0; i < 3 * 240; ++i) {
+      thickSolver.step(drop, 1. / 240);
+      sideways = std::max(sideways, std::abs(drop.bodies[0].position.y()));
+    }
+    require(sideways < 1e-3, "A plank landing on two edges at once must not drift sideways");
   }
 }
