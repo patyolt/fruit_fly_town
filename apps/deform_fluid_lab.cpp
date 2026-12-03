@@ -11,6 +11,7 @@
 #include "step_settings.hpp"
 #include "fft/io/FluidSceneIO.hpp"
 #include <polyscope/point_cloud.h>
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <iostream>
@@ -21,6 +22,7 @@ using fft::Vec3;
 
 namespace {
 const fs::path root = FFT_SOURCE_DIR;
+const double kSmallestH = .04, kLargestH = .15;  // particle size slider, m (as in fft_fluid)
 
 struct Fruit {
   double radius = .15;
@@ -63,6 +65,7 @@ struct DeformFluidLab {
   bool useGpu = fft::FluidSolver::gpuAvailable();
   bool showBodyParticles = false, showForces = false;
   double startEnergy = 0, msPerStep = 0, restDiameter = 0;
+  double particleSize = 0;       // smoothing radius h in m chosen with the slider; 0 = the scene's
   fft_view::StepSettings steps;  // timestep, PBF iterations, viscosity (overrides of the file's)
   double fileTimestep = 0;       // the scene file's values, for the panel
   fft::FluidMaterial fileMaterial;
@@ -74,6 +77,13 @@ struct DeformFluidLab {
     scene = fft::loadFluidScene(scenePath.string());
     fileTimestep = scene.timestep, fileMaterial = scene.material;
     steps.apply(scene);
+    // Particle size as in fft_fluid: the basin and the water block stay the same, so the
+    // particle count grows as 1/h^3 (spacing h/2); epsilon scales as 1/h^2 (the lambda
+    // denominator shrinks as h^2). The fruit's own water particles follow the new spacing.
+    double sceneH = scene.material.smoothing_radius;
+    if (particleSize <= 0) particleSize = sceneH;
+    scene.material.smoothing_radius = particleSize;
+    scene.tuning.relaxation *= (sceneH / particleSize) * (sceneH / particleSize);
     fft::DeformableBody body(fft::TetMesh::sphere(fruit.radius, fruit.refinement, fruit.shells), fruit.material);
     body.translate(fruit.position);
     body.setVelocity({0, 0, -fruit.speed});
@@ -146,14 +156,18 @@ struct DeformFluidLab {
     return s;
   }
 
-  // Free surface away from the fruit: highest water particle plus half a spacing.
+  // Free surface away from the fruit: the height below which 98% of that water lies, plus half a
+  // spacing. (The highest particle alone read up to ~1 cm high: single particles sit on top.)
   double surfaceHeight() const {
     const fft::FluidSolver& w = *sim->water;
     Vec3 c = sim->body.centreOfMass();
-    double top = -1e9;
+    std::vector<double> heights;
     for (size_t i = 0; i < w.size(); ++i)
-      if (w.isActive(i) && (w.positions()[i] - c).head<2>().norm() > fruit.radius * 2) top = std::max(top, w.positions()[i].z());
-    return top + w.particleSpacing() / 2;
+      if (w.isActive(i) && (w.positions()[i] - c).head<2>().norm() > fruit.radius * 2) heights.push_back(w.positions()[i].z());
+    if (heights.empty()) return -1e9;
+    auto k = heights.begin() + long(.98 * double(heights.size() - 1));
+    std::nth_element(heights.begin(), k, heights.end());
+    return *k + w.particleSpacing() / 2;
   }
 
   void statistics() {
@@ -210,6 +224,10 @@ struct DeformFluidLab {
         ImGui::BeginDisabled(!fft::FluidSolver::gpuAvailable());
         if (ImGui::Checkbox("Water on the GPU (restarts)", &useGpu)) reset();
         ImGui::EndDisabled();
+        ImGui::SliderScalar("particle size h (m)", ImGuiDataType_Double, &particleSize, &kSmallestH, &kLargestH, "%.3f");
+        if (ImGui::IsItemDeactivatedAfterEdit()) reset();
+        ImGui::TextDisabled("Restarts with the same water: smaller h, more particles (x8 per half);");
+        ImGui::TextDisabled("smaller h also wants a smaller timestep (particles move further per h).");
       }
       if (ImGui::CollapsingHeader("Timestep (restarts)")) {
         if (recording) ImGui::TextDisabled("(not while recording)");

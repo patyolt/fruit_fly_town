@@ -557,12 +557,33 @@ the linear tet with the averaged-pressure tet under the weight (the linear tet l
 **`fft_deform_fluid`**: the fountain basin of `fft_fluid` full of still water
 (`scenes/deform_basin.json`, drain plugged, fountain off, 6144 particles) and a fruit
 (default 700 kg/m³, E = 1e5 Pa) dropped from 0.9 m. Same material panel as above, plus the
-fruit's start position, speed and mesh, **Water on the GPU**, the **water → fruit share**
+fruit's start position, speed and mesh, **Water on the GPU**, **particle size h** (as in
+`fft_fluid`: 0.04–0.15 m, same water and basin, spacing h/2, epsilon scaled by
+(h_scene/h)²; restarts), the **water → fruit share**
 of the coupling, **Show the fruit's water particles** and **Show the water force on the
-vertices** (arrows). Statistics: water surface, fastest water particle (splash), how much
+vertices** (arrows). Statistics: water surface (the height below which 98 % of the water
+away from the fruit lies, plus half a spacing), fastest water particle (splash), how much
 of the fruit is under water against Archimedes, the water's force against the weight and
 ρgV, deformation and energies. Lighter than water floats, heavier sinks to the floor. The
 solver panel is the same as in `fft_deform`; the water coupling works with both solvers.
+
+Particle size, measured (fruit 700 kg/m³, Archimedes: 70 % under water; 6 s):
+
+| h (m) | water / fruit particles | 240/s × 4 (default) | accurate water (240/s × 8 or 480/s) |
+|---|---|---|---|
+| 0.15 | 1.8 k / 160 | 61 %* | |
+| 0.10 (scene) | 6.1 k / 160 | 67 %, water +0.9 % | 65–67 % |
+| 0.07 | 19 k / 640 | 65 %, water +1.7 % | |
+| 0.05 | 49 k / 640 | 70 %, water +3.5 % | 75–79 %, water −0.1…+1.5 % |
+| 0.04 | 96 k / 1440 | 69 %, water +4.8 % | 78 %, water +0.5 % |
+
+\* old surface measure. Smaller h compresses the water more at the default timestep (raise
+the iterations or the steps per second, see [Timestep in the labs](#timestep-in-the-labs)).
+**Known limitation:** with accurate water at h ≤ 0.05 the fruit floats about 10 percentage
+points too deep (its buoyancy is ~12 % low); at the default 240/s × 4 the water's
+compression happens to make up for it. Rigid spheres in `fft_fluid` do not have this
+(`float.json` at h = 0.05: cork and half-density ball within 5 mm of Archimedes), so it is in
+the deformable body's water particles (`FluidSolver::addDeformable`), not yet investigated.
 
 ### How the deformable solver works
 
