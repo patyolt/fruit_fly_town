@@ -4,25 +4,27 @@
 #include <cmath>
 namespace fft {
 namespace {
-// The lake's fountains: a 10 m centre jet and a ring of eight jets on a 9 m circle aimed
-// 45 degrees up towards the centre, arcing in to land about 1.5 m from it. Nozzles sit just
-// above the still water surface (z = 0); like the river heads they are fed by the intake.
+// The lake's fountains: a ~15 m centre jet and a ring of eight jets on a 13 m circle aimed
+// 45 degrees up towards the centre, arcing in to land near it. The nozzles sit about 0.4 m
+// below the settled lake surface (about -0.45 m); like the river heads they are fed by the
+// lakebed intake.
 std::vector<Fountain> lakeFountains() {
+  constexpr double nozzleZ = -.85;
   std::vector<Fountain> out;
   Fountain centre;
-  centre.nozzle = Vec3(0, 0, .2);
+  centre.nozzle = Vec3(0, 0, nozzleZ);
   centre.direction = Vec3::UnitZ();
-  centre.speed = 14;  // v^2 / 2g = 10 m
-  centre.radius = .4;
+  centre.speed = 17;  // v^2 / 2g = 14.7 m
+  centre.radius = .5;
   out.push_back(centre);
   constexpr double pi = 3.14159265358979323846;
   for (int k = 0; k < 8; ++k) {
     double a = 2 * pi * k / 8;
     Fountain f;
-    f.nozzle = Vec3(9 * std::cos(a), 9 * std::sin(a), .2);
+    f.nozzle = Vec3(13 * std::cos(a), 13 * std::sin(a), nozzleZ);
     f.direction = Vec3(-std::cos(a), -std::sin(a), 1).normalized();
-    f.speed = 8.5;  // range v^2 / g = 7.4 m, apex 1.8 m
-    f.radius = .2;
+    f.speed = 11;  // range v^2 / g = 12.3 m, apex 3.1 m
+    f.radius = .3;
     out.push_back(f);
   }
   return out;
