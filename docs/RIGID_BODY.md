@@ -953,3 +953,62 @@ support, as it physically should); before, the jitter toppled it.
     simultaneous impacts, their dependence on contact compliance and on the order of arrival.
 31. M. Jean. *The non-smooth contact dynamics method*. Computer Methods in Applied Mechanics and
     Engineering 177(3–4):235–257, 1999 — Gauss–Seidel over contacts, each solved exactly in turn.
+
+## 10. Mortar bonds (`BondNetwork`)
+
+**Why.** A tall stack of loose bricks cannot stand in a sequential-impulse solver. Every step
+gravity adds a little velocity to each brick and the contacts must cancel it through the whole
+column, but each Gauss–Seidel pass carries the correction about one contact further down (3.4,
+section 7). With ~120 courses and 10 passes the lower contacts are never fully solved: the
+column sinks a little each step and the overlap removal pushes it back, so it behaves like a
+soft spring and bounces (measured on a clean 10 x 10 m brick shaft, 120 courses: the top moved
+14 cm down and back up, above its start, at 10 and still at 40 iterations). While it bounces the
+normal forces drop for moments, friction lets bricks slip sideways, and after ~2.5 s the 19 m
+tower collapses by itself.
+
+**What.** Boxes with the same `bond_group` that share a face (found once at the start with each
+box grown by 6 mm, so 1 cm mortar joints count, and at least 3 contact points: a face, not an
+edge) are bonded. Bonded parts form clusters (union–find over intact bonds). The solver steps one
+**proxy body** per cluster: total mass, centre of mass, inertia tensor of all parts (parallel-axis
+theorem), its principal axes as the proxy's rotation and the box with those principal moments as
+its shape. Every contact of a part acts on its cluster's proxy (offset from the cluster's centre
+of mass, the part's own material and id). Contacts between parts of one cluster are skipped. After
+the step the parts are placed from the proxy. An intact tower is thus one stiff body: it stands
+perfectly still (no part moves 2 mm in 3 s) and sleeps, and it is cheaper than loose bricks.
+
+**Breaking.** `bond_strength` (N) is the shear/tension one bond holds; compression never breaks a
+bond (the contact carries it).
+
+- *Impacts.* The impulse a part receives from outside its cluster in collisions (contacts that
+  approached faster than 1 cm/s), and any push of a loose body (debris, a thrown ball), is
+  compared with what its bonds hold, `bond_strength x intact bonds x dt`. If a bonded neighbour
+  lies ahead of the push (within 60 degrees), the push goes into it as compression and only the
+  sideways part counts. A part pushed harder breaks all its bonds; also anything over 20 x the
+  hold (crushing). The step is then solved again with the part free (up to 24 times), so the
+  blow goes into the parts it really hits instead of the whole cluster (otherwise a knocked-out
+  brick would carry the tower's whole momentum change, or the ball would bounce off the tower).
+- *Loads.* Every 12 steps and after each break, in every cluster that stands on something, the
+  carriers are the parts held up from outside (by the ground, fixed bodies or other clusters, or
+  within 2 cm of the ground: a rocking cluster keeps its base as a foundation) and fixed parts.
+  Loose debris is not a carrier. Each part hands its weight plus what it received to bonded
+  neighbours closer to a carrier (Dijkstra, cost 1 down, 2 sideways, 4 up), preferring those
+  below. Down a bond it is compression; if no neighbour below is closer, the load goes sideways
+  or up as shear/tension, shared by those bonds, and above `bond_strength` they break. A part over
+  a hole hands its load sideways until the bonds tear, so a tower whose base is knocked out
+  collapses progressively.
+
+Broken bonds split a cluster; its pieces keep the cluster's motion (momentum and angular momentum
+of the parts). A piece without bonds is an ordinary rigid body again.
+
+**Measured** (19 m tower of `TowerTown`, 6858 bricks and timbers, bond_strength 10 kN):
+standing 3 s: nothing moves; a 60 kg ball at 24 m/s knocks two bricks out of the wall, the tower
+stays; a 1.5 t ball at 24 m/s through the base breaks the wall open and the tower collapses
+progressively (top from 18.9 m to 7.3 m within 5 s). Tests: `tests/test_bonds.cpp` (a bonded
+60-course column stands still; a cantilever holds with strong and tears with weak mortar; a ball
+knocks bricks out of a wall and leaves most of it bonded).
+
+**Limits.** Loads are a heuristic, not a statics solve (no arching, no bending of a beam over
+its span, one path per part). The proxy's shape is only its inertia; contacts are always found
+per part. Debris piles still have the loose-stack limits above. A step with knocked-out parts is
+solved again, which makes impact steps expensive.
+

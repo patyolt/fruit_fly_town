@@ -1,5 +1,6 @@
 #pragma once
 #include "fft/model/Scene.hpp"
+#include "fft/solvers/BondNetwork.hpp"
 #include <map>
 #include <string>
 #include <utility>
@@ -13,12 +14,14 @@ namespace fft {
 //  restitution above 1 cm/s,
 //  4. split-impulse overlap removal, 5. symplectic Euler positions, 6. (Scene::sleeping)
 //  islands that stayed still fall asleep. Pairs come from a sweep-and-prune broad phase.
+// Bonded boxes (Scene::bond_strength, Body::bond_group) move as rigid clusters (BondNetwork).
 // The solver remembers last step's contacts, so keep one solver per simulation and step it
 // every time. Details and references: docs/RIGID_BODY.md.
 class RigidBodySolver {
  public:
   void step(Scene& scene, double dt);
-  void reset() { remembered.clear(), sleepStates.clear(); }  // forget contacts and sleep states
+  void reset() { remembered.clear(), sleepStates.clear(), bonds.reset(); }  // forget contacts, sleep states, bonds
+  const BondNetwork& bondNetwork() const { return bonds; }  // mortar bonds (Scene::bond_strength)
   bool isAsleep(const std::string& id) const;  // is this body sleeping (Scene::sleeping)?
 
   // What one contact passes on to the next step.
@@ -45,6 +48,7 @@ class RigidBodySolver {
   };
   std::map<std::string, SleepState> sleepStates;
   int nextIsland = 0;
+  BondNetwork bonds;
   void wakeIsland(int island);
   // links: body index pairs that touched this step
   void updateSleep(Scene& s, const std::vector<std::pair<int, int>>& links, const std::vector<int>& island, double dt);

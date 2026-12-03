@@ -26,6 +26,7 @@ struct Scene {
   std::string ground_material;   // RIGID material of the ground; empty: a body on the ground
                                  // uses its own friction and restitution
   bool sleeping = false;         // rigid islands at rest freeze until something touches them
+  double bond_strength = 0;      // N: shear/tension one mortar bond holds (Body::bond_group); 0 = no bonds
 
   // Flies and fruit
   bool enable_fly = true;

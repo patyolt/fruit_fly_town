@@ -18,7 +18,7 @@ add_library(fft_core STATIC
   src/materials/HyperelasticMaterial.cpp
   src/model/TetMesh.cpp src/model/DeformableBody.cpp src/model/DeformableSimulation.cpp
   src/interactions/DeformableContact.cpp
-  src/solvers/RigidBodySolver.cpp src/solvers/BoxContact.cpp src/solvers/FluidSolver.cpp src/solvers/DeformableSolver.cpp src/solvers/TledSolver.cpp
+  src/solvers/RigidBodySolver.cpp src/solvers/BondNetwork.cpp src/solvers/BoxContact.cpp src/solvers/FluidSolver.cpp src/solvers/DeformableSolver.cpp src/solvers/TledSolver.cpp
   src/agents/FlyController.cpp src/interactions/FruitInteraction.cpp
   src/io/SceneIO.cpp
   src/model/FluidSimulation.cpp src/model/FountainEmitter.cpp src/io/FluidSceneIO.cpp src/io/FluidRun.cpp src/io/WaterFrames.cpp
@@ -102,7 +102,7 @@ if(FFT_BUILD_VIEWER)
   target_compile_definitions(fft_deform_fluid PRIVATE FFT_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 endif()
 if(BUILD_TESTING)
-  foreach(module towers rigid fly fruit io materials fluid coupling surface deformable deformable_fluid tled)
+  foreach(module towers bonds rigid fly fruit io materials fluid coupling surface deformable deformable_fluid tled)
     add_executable(test_${module} tests/test_${module}.cpp)
     target_link_libraries(test_${module} PRIVATE fft_core)
     add_test(NAME ${module} COMMAND test_${module})

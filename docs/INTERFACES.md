@@ -6,7 +6,8 @@ live (debug), or Blender (`scripts/blender_import.py`) renders the recorded anim
 ## Scene JSON
 
 `schema_version: 1`; `settings`: fps, frames (frame 1 = initial state), max timestep,
-gravity, ground_z, solver_iterations, ground_material, sleeping (bool, default false), enable_fly,
+gravity, ground_z, solver_iterations, ground_material, sleeping (bool, default false), bond_strength
+(N per mortar bond, default 0 = no bonds; docs/RIGID_BODY.md 10), enable_fly,
 fly_vision_range, fly_clear_range, fly_vision_noise (see docs/FLIES.md), enable_biting, drifter_thrust, drifter_damping (PID damping ratio, lower = more drift),
 thruster_min_thrust, thruster_max_thrust (thrust as multiples of a
 fly's weight), thruster_flap_interval (s), bite_rate,
@@ -20,7 +21,8 @@ inline (with the basin inline: `"basin": {"solids": [...], "drain": {...}}`).
 iterations; not allowed as a body's material (the water is the `water` section); DEFORMABLE: density, youngs_modulus (Pa; the old name `stiffness` is still
 read), poisson_ratio, damping (β, s), mass_damping (α, 1/s), yield_strength (Pa, 0 =
 elastic), hardening (Pa), friction; only for bodies of kind fruit and shape sphere: they are soft
-fruit, FEM meshes, see README). `bodies`: unique id, optional
+fruit, FEM meshes, see README). `bodies`: unique id, optional bond_group (boxes of one group that share a
+face are bonded with mortar when bond_strength > 0), optional
 material, kind (rigid/fruit/fly), shape (box/sphere), position, rotation, size (full
 box dimensions), radius, mass, fixed, friction, static_friction, restitution,
 rolling_resistance (default 0 = off; spheres only), fly_type (flies: thruster | drifter, default

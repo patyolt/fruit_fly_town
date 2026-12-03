@@ -21,16 +21,24 @@ constexpr double kBoundsMargin = 1e-6; // m: bounding boxes are padded by this (
 constexpr double kSleepSpeed = .01;    // m/s: slower bodies count as still ...
 constexpr double kSleepSpin = .035;    // rad/s: ... (2 degrees/s) ...
 constexpr double kTimeToSleep = .5;    // s: ... and an island still for this long falls asleep
+constexpr int kRetries = 24;           // a step is solved at most this many extra times for parts knocked loose
+constexpr double kGroundReach = .02;   // m: a bonded part this close to the ground stands on it (bonds)
 
-// What the solver needs to know about one body during a step.
+// Split impulse: pseudo-velocities that only move positions, then are dropped.
+struct Push {
+  Vec3 velocity = Vec3::Zero(), angularVelocity = Vec3::Zero();
+};
+
+// What the solver needs to know about one body during a step. A bonded part moves with its
+// cluster: `body` is then the cluster's proxy (BondNetwork), `part` the part itself.
 struct Solid {
-  Body* body;
+  Body* body;           // what moves
+  const Body* part;     // shape, material and id of the contacts
   double inverseMass;
   Eigen::Matrix3d inverseInertia;                   // world space, fixed during the step
-  Vec3 pushVelocity = Vec3::Zero();                 // split impulse: pseudo-velocities that
-  Vec3 pushAngularVelocity = Vec3::Zero();          // only move positions, then are dropped
+  Push* push;           // shared by the parts of one cluster
 
-  explicit Solid(Body& b) : body(&b), inverseMass(b.inverseMass()), inverseInertia(b.inverseInertia()) {}
+  Solid(Body& b, const Body& p, Push* x) : body(&b), part(&p), inverseMass(b.inverseMass()), inverseInertia(b.inverseInertia()), push(x) {}
 
   // Inverse of the mass "felt" when pushing at offset r along unit direction d:
   // 1/m + (r x d)^T I^-1 (r x d). Rotation makes the body feel lighter off-centre.
@@ -39,15 +47,15 @@ struct Solid {
     return inverseMass + rd.dot(inverseInertia * rd);
   }
   Vec3 velocityAt(const Vec3& r) const { return body->velocity + body->angular_velocity.cross(r); }
-  Vec3 pushVelocityAt(const Vec3& r) const { return pushVelocity + pushAngularVelocity.cross(r); }
+  Vec3 pushVelocityAt(const Vec3& r) const { return push->velocity + push->angularVelocity.cross(r); }
   void applyImpulse(const Vec3& r, const Vec3& impulse) {
     body->velocity += inverseMass * impulse;
     body->angular_velocity += inverseInertia * r.cross(impulse);
   }
   void applyAngularImpulse(const Vec3& angularImpulse) { body->angular_velocity += inverseInertia * angularImpulse; }
   void applyPushImpulse(const Vec3& r, const Vec3& impulse) {
-    pushVelocity += inverseMass * impulse;
-    pushAngularVelocity += inverseInertia * r.cross(impulse);
+    push->velocity += inverseMass * impulse;
+    push->angularVelocity += inverseInertia * r.cross(impulse);
   }
 };
 
@@ -93,7 +101,7 @@ void addContact(std::vector<Contact>& contacts, const std::vector<Solid>& solids
   if (!(c.kn > 0)) return;  // two fixed bodies
 
   // Material of the pair: geometric means. A ground without a ground material takes b's values.
-  const Body &x = bodyValuesOnly ? *B.body : *A.body, &y = *B.body;
+  const Body &x = bodyValuesOnly ? *B.part : *A.part, &y = *B.part;
   double restitution = std::sqrt(x.restitution * y.restitution);
   double staticFriction = std::sqrt(x.static_friction * y.static_friction);
   double kineticFriction = std::sqrt(x.friction * y.friction);
@@ -116,7 +124,7 @@ void addContact(std::vector<Contact>& contacts, const std::vector<Solid>& solids
   // Rolling resistance (only where a sphere rolls): a torque against the relative rolling
   // speed of at most c_rr * R * normal impulse. R is the sphere's radius, or for two spheres
   // the effective radius Ra Rb / (Ra + Rb). Boxes and the ground count as flat (R = 0).
-  double Ra = A.body->shape == "sphere" ? A.body->radius : 0, Rb = B.body->shape == "sphere" ? B.body->radius : 0;
+  double Ra = A.part->shape == "sphere" ? A.part->radius : 0, Rb = B.part->shape == "sphere" ? B.part->radius : 0;
   double rollingRadius = Ra > 0 && Rb > 0 ? Ra * Rb / (Ra + Rb) : std::max(Ra, Rb);
   c.rollingArm = std::sqrt(x.rolling_resistance * y.rolling_resistance) * rollingRadius;
   Eigen::Matrix3d K = A.inverseInertia + B.inverseInertia;
@@ -200,7 +208,7 @@ std::vector<std::pair<int, int>> candidatePairs(const Scene& s) {
 // sleeping body: it gets no contacts, except that touching an awake body adds its island to
 // `wake` (the caller wakes it and searches again).
 std::vector<Contact> findContacts(const Scene& s, const std::vector<Solid>& solids, const std::vector<int>& island,
-                                  std::vector<int>& wake) {
+                                  std::vector<int>& wake, const BondNetwork& bonds) {
   std::vector<Contact> contacts;
   int ground = int(s.bodies.size());
   bool groundHasMaterial = !s.ground_material.empty();
@@ -220,6 +228,7 @@ std::vector<Contact> findContacts(const Scene& s, const std::vector<Solid>& soli
   auto reach = [](const Body& x) { return x.shape == "box" ? x.size.norm() / 2 : x.radius; };
   for (auto [i, k] : candidatePairs(s)) {
     const Body &a = s.bodies[i], &b = s.bodies[k];
+    if (bonds.clusterOf(i) >= 0 && bonds.clusterOf(i) == bonds.clusterOf(k)) continue;  // one rigid cluster
     if ((a.fixed && b.fixed) || (a.position - b.position).norm() >= reach(a) + reach(b)) continue;
     if (!mover(i) && !mover(k)) continue;  // nothing awake here: asleep and/or fixed
     size_t before = contacts.size();
@@ -472,7 +481,7 @@ void solveGroupVelocity(std::vector<Solid>& solids, std::vector<Contact>::iterat
 
 // Key of a contact's body pair in the memory ("" = ground, which is always body a).
 std::pair<std::string, std::string> pairKey(const std::vector<Solid>& solids, const Contact& c) {
-  return {solids[c.a].body->id, solids[c.b].body->id};
+  return {solids[c.a].part->id, solids[c.b].part->id};
 }
 
 // Torque-free rotation over dt (after the contacts, nothing turns the body): its angular
@@ -515,18 +524,18 @@ void rotateFree(Body& b, double dt) {
 // re-derived from L for the corrected orientation.
 void integratePosition(const Solid& x, double dt) {
   Body& b = *x.body;
-  b.position += (b.velocity + x.pushVelocity) * dt;
+  b.position += (b.velocity + x.push->velocity) * dt;
   const Vec3 I = b.localInertia();
   const bool isotropic = (I.maxCoeff() - I.minCoeff()) <= 1e-12 * I.maxCoeff();
   if (isotropic) {  // sphere or cube: one turn by w + push (bit-identical to the old update)
-    Vec3 w = b.angular_velocity + x.pushAngularVelocity;
+    Vec3 w = b.angular_velocity + x.push->angularVelocity;
     double spin = w.norm();
     if (spin > 1e-12) b.rotation = (Eigen::Quaterniond(Eigen::AngleAxisd(spin * dt, w / spin)) * b.rotation).normalized();
     return;
   }
   const Vec3 L = b.rotation * I.cwiseProduct(b.rotation.conjugate() * b.angular_velocity);
   rotateFree(b, dt);
-  const Vec3& p = x.pushAngularVelocity;
+  const Vec3& p = x.push->angularVelocity;
   double push = p.norm();
   if (push > 1e-12) {
     b.rotation = (Eigen::Quaterniond(Eigen::AngleAxisd(push * dt, p / push)) * b.rotation).normalized();
@@ -546,13 +555,33 @@ void RigidBodySolver::step(Scene& s, double dt) {
     ground.friction = m.friction, ground.static_friction = m.static_friction, ground.restitution = m.restitution;
     ground.rolling_resistance = m.rolling_resistance;
   }
-  std::vector<Solid> solids(s.bodies.begin(), s.bodies.end());
-  solids.emplace_back(ground);
   const int n = int(s.bodies.size());
+  // Velocities at the start: a step in which an impact knocks parts out of their cluster is
+  // solved again with those parts free; otherwise the cluster would take the whole blow.
+  std::vector<std::pair<Vec3, Vec3>> start(n);
+  for (int i = 0; i < n; ++i) start[i] = {s.bodies[i].velocity, s.bodies[i].angular_velocity};
+  int clusters = 0;
+  std::vector<Push> pushes;
+  std::vector<Solid> solids;
+  std::vector<int> island;
+  std::vector<Contact> contacts;
+  auto clusterAwake = [&](int c) { return !bonds.proxy(c).fixed && island[bonds.members(c).front()] < 0; };
+  for (int attempt = 0;; ++attempt) {
+  bonds.prepare(s, dt);  // clusters of bonded parts: one proxy body each
+  clusters = bonds.clusterCount();
+  pushes.assign(n + 1 + clusters, Push());
+  solids.clear();
+  solids.reserve(n + 1);
+  for (int i = 0; i < n; ++i) {
+    int c = bonds.clusterOf(i);
+    if (c >= 0) solids.emplace_back(bonds.proxy(c), s.bodies[i], &pushes[n + 1 + c]);
+    else solids.emplace_back(s.bodies[i], s.bodies[i], &pushes[i]);
+  }
+  solids.emplace_back(ground, ground, &pushes[n]);
 
   // Sleeping: which bodies are asleep (island >= 0)? Anything that changed a sleeping body
   // from outside (a fly's thrust, biting, the editor) wakes its island.
-  std::vector<int> island(n, -1);
+  island.assign(n, -1);
   if (!s.sleeping) sleepStates.clear();
   for (int i = 0; i < n && s.sleeping; ++i) {
     const Body& b = s.bodies[i];
@@ -564,10 +593,9 @@ void RigidBodySolver::step(Scene& s, double dt) {
     else wakeIsland(z.island);
   }
 
-  std::vector<Contact> contacts;  // 1. contacts (before gravity); repeated if a sleeper is hit
-  for (;;) {
+  for (;;) {  // 1. contacts (before gravity); repeated if a sleeper is hit
     std::vector<int> wake;
-    contacts = findContacts(s, solids, island, wake);
+    contacts = findContacts(s, solids, island, wake, bonds);
     if (wake.empty()) break;
     for (int w : wake) wakeIsland(w);
     for (int i = 0; i < n; ++i)
@@ -596,7 +624,10 @@ void RigidBodySolver::step(Scene& s, double dt) {
   }
 
   for (int i = 0; i < n; ++i)                                // 2. gravity
-    if (!s.bodies[i].fixed && !s.bodies[i].removed && !s.bodies[i].soft && island[i] < 0) s.bodies[i].velocity += s.gravity * dt;
+    if (!s.bodies[i].fixed && !s.bodies[i].removed && !s.bodies[i].soft && island[i] < 0 && bonds.clusterOf(i) < 0)
+      s.bodies[i].velocity += s.gravity * dt;
+  for (int c = 0; c < clusters; ++c)
+    if (clusterAwake(c)) bonds.proxy(c).velocity += s.gravity * dt;
   for (const Contact& c : contacts) {                        // 3. velocity impulses: apply the
     applyImpulse(solids, c, c.normalImpulse * c.n + c.tangentImpulse1 * c.t1 + c.tangentImpulse2 * c.t2);
     Vec3 rolling = c.rollingImpulse1 * c.t1 + c.rollingImpulse2 * c.t2;
@@ -607,6 +638,36 @@ void RigidBodySolver::step(Scene& s, double dt) {
     forEachGroup(contacts, [&](Contact& c1, Contact& c2) { solvePairVelocity(solids, c1, c2); },
                  [&](Contact& c) { solveVelocity(solids, c); },
                  [&](auto begin, auto end) { solveGroupVelocity(solids, begin, end); });
+  if (s.bond_strength > 0) {  // bonds: collisions and supports of each part from outside its cluster
+    std::vector<Vec3> impact(n, Vec3::Zero());
+    std::vector<char> supported(n, 0);
+    Vec3 up = s.gravity.norm() > 0 ? Vec3(-s.gravity.normalized()) : Vec3::UnitZ();
+    // Foundations: the ground, fixed bodies, clusters. Loose bodies (debris, a thrown ball) are not.
+    auto foundation = [&](int x) { return x == n || s.bodies[x].fixed || bonds.clusterOf(x) >= 0; };
+    for (const Contact& c : contacts) {
+      // Blows: collisions, and any push of a loose body (a knocked-out brick shoved on by the
+      // ball). A foundation's steady push (the weight on the ground) is the load check's job.
+      Vec3 P = c.normalImpulse * c.n + c.tangentImpulse1 * c.t1 + c.tangentImpulse2 * c.t2;
+      if (c.b < n && (c.impact || !foundation(c.a))) impact[c.b] += P;
+      if (c.a < n && (c.impact || !foundation(c.b))) impact[c.a] -= P;
+      // n points from a to b: a holds b up. Only foundations count, not loose debris wedged
+      // under a wall.
+      if (c.b < n && c.n.dot(up) > .5 && foundation(c.a)) supported[c.b] = 1;
+      if (c.a < n && c.n.dot(up) < -.5 && foundation(c.b)) supported[c.a] = 1;
+    }
+    // A cluster rocking on the ground lifts parts of its base off for a moment: parts within
+    // kGroundReach of the ground still count as standing on it (its base course stays a foundation).
+    for (int i = 0; i < n; ++i)
+      if (bonds.clusterOf(i) >= 0 && !supported[i])
+        for (const Vec3& r : contactOffsets(s.bodies[i]))
+          if (s.bodies[i].position.z() + r.z() < s.ground_z + kGroundReach) { supported[i] = 1; break; }
+    if (bonds.observe(s, impact, supported, dt) && attempt < kRetries) {  // knocked out: again
+      for (int i = 0; i < n; ++i) s.bodies[i].velocity = start[i].first, s.bodies[i].angular_velocity = start[i].second;
+      continue;
+    }
+  }
+  break;
+  }
   for (int i = 0; i < s.solver_iterations; ++i)              // 4. overlap removal
     forEachGroup(contacts, [&](Contact& c1, Contact& c2) { solvePairPush(solids, c1, c2, dt); },
                  [&](Contact& c) { solvePush(solids, c, dt); },
@@ -631,12 +692,20 @@ void RigidBodySolver::step(Scene& s, double dt) {
   }
 
   for (int i = 0; i < n; ++i)                                // 5. positions
-    if (!s.bodies[i].fixed && !s.bodies[i].removed && !s.bodies[i].soft && island[i] < 0) integratePosition(solids[i], dt);
+    if (!s.bodies[i].fixed && !s.bodies[i].removed && !s.bodies[i].soft && island[i] < 0 && bonds.clusterOf(i) < 0)
+      integratePosition(solids[i], dt);
+  for (int c = 0; c < clusters; ++c)
+    if (clusterAwake(c)) integratePosition(Solid(bonds.proxy(c), bonds.proxy(c), &pushes[n + 1 + c]), dt);
+  bonds.placeParts(s);
 
   if (s.sleeping) {  // 6. islands that stayed still fall asleep
     std::vector<std::pair<int, int>> links;
     for (const Contact& c : contacts) links.emplace_back(c.a, c.b);
+    for (int c = 0; c < clusters; ++c)  // a cluster sleeps and wakes as a whole
+      for (int i : bonds.members(c)) links.emplace_back(bonds.members(c).front(), i);
     updateSleep(s, links, island, dt);
+    for (int c = 0; c < clusters; ++c)
+      if (isAsleep(s.bodies[bonds.members(c).front()].id)) bonds.proxy(c).velocity.setZero(), bonds.proxy(c).angular_velocity.setZero();
   }
 }
 

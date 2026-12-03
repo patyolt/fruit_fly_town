@@ -60,6 +60,7 @@ void readSettings(const json& p, Scene& s) {
   s.solver_iterations = p.value("solver_iterations", s.solver_iterations);
   s.ground_material = p.value("ground_material", s.ground_material);
   s.sleeping = p.value("sleeping", s.sleeping);
+  s.bond_strength = p.value("bond_strength", s.bond_strength);
   s.enable_fly = p.value("enable_fly", s.enable_fly);
   s.enable_biting = p.value("enable_biting", s.enable_biting);
   s.drifter_thrust = p.value("drifter_thrust", s.drifter_thrust);
@@ -129,6 +130,7 @@ Body readBody(const json& o) {
   b.restitution = o.value("restitution", b.restitution);
   b.rolling_resistance = o.value("rolling_resistance", b.rolling_resistance);
   b.fixed = o.value("fixed", b.fixed);
+  b.bond_group = o.value("bond_group", b.bond_group);
   b.fly_type = o.value("fly_type", b.fly_type);
   return b;
 }
@@ -143,6 +145,7 @@ json settingsToJson(const Scene& s) {
           {"solver_iterations", s.solver_iterations},
           {"ground_material", s.ground_material},
           {"sleeping", s.sleeping},
+          {"bond_strength", s.bond_strength},
           {"enable_fly", s.enable_fly},
           {"enable_biting", s.enable_biting},
           {"drifter_thrust", s.drifter_thrust},
@@ -200,6 +203,7 @@ json bodyToJson(const Body& b) {
             {"angular_velocity", toJson(b.angular_velocity)}};
   if (!b.material.empty()) o["material"] = b.material;
   if (b.kind == "fly") o["fly_type"] = b.fly_type;
+  if (!b.bond_group.empty()) o["bond_group"] = b.bond_group;
   return o;
 }
 }  // namespace
