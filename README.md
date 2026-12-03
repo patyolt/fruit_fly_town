@@ -1109,7 +1109,9 @@ and southeast. At 0.2 m particle spacing the scene holds about 2 million PBF
 particles; rectangular river heads span each channel's cross-section, and the
 terrain applies the water's ground friction, so the rivers stay full. The
 lakebed intake is a steady sink (a per-step drain budget equal to the heads'
-mean discharge), so it does not send pressure rings to the lake surface. A run
+mean discharge), so it does not send pressure rings to the lake surface.
+In the middle of the lake a 10 m jet rises, ringed by eight jets on a 9 m
+circle that arc in at 45 degrees; they are fed by the same intake. A run
 writes about 0.9 GB of water frames per simulated second. The lakebed intake returns actual PBF particles to the river heads.
 Use **Simulate and open in Blender** to inspect the textured terrain and scrub
 the water animation. Headless simulation uses
