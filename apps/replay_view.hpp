@@ -5,6 +5,8 @@
 #include "camera_video.hpp"
 #include "fft/io/SceneIO.hpp"
 #include "scene_view.hpp"
+#include "world_view.hpp"
+#include <memory>
 #include <map>
 
 namespace fft_view {
@@ -21,12 +23,29 @@ struct Replay {
   double clock = 0;      // fractional frames carried over between drawn frames
   bool playing = false, loop = false;
   float speed = 1;
+  // Water (water.bin of the run, read frame by frame) and the soft fruits' surface triangles
+  // (their tet meshes follow from radius and the scene's mesh settings; the frames hold the
+  // vertex positions).
+  std::unique_ptr<fft::WaterFrameReader> water;
+  std::map<std::string, std::vector<Eigen::Vector3i>> softSurface;
+  WorldView world;
 
-  void open(const fft::Scene& s, json f, fs::path d, std::string l) {
+  // waterFile: the run's water.bin ("" or missing: no water).
+  void open(const fft::Scene& s, json f, fs::path d, std::string l, const fs::path& waterFile = {}) {
     scene = s, frames = std::move(f), dir = std::move(d), label = std::move(l);
     index.clear();
     for (int i = 0; i < int(scene.bodies.size()); ++i) index[scene.bodies[i].id] = i;
     active = true, playing = false, clock = 0;
+    water.reset();
+    if (scene.water && !waterFile.empty() && fs::exists(waterFile)) water = std::make_unique<fft::WaterFrameReader>(waterFile.string());
+    if (scene.water) world.spacing = scene.water->material.smoothing_radius / 2;
+    softSurface.clear();
+    for (auto& b : scene.bodies)
+      if (b.kind == "fruit" && !b.material.empty() && std::holds_alternative<fft::DeformableMaterial>(scene.materials.at(b.material))) {
+        softSurface[b.id] = fft::TetMesh::sphere(b.radius, scene.fruit_mesh_refinement, scene.fruit_mesh_layers).surface;
+        b.soft = true;  // drawn by its mesh
+      }
+    world.lastWater = {};
     rebuild(scene);
     show(0);
   }
@@ -47,7 +66,16 @@ struct Replay {
       body.radius = b.value("radius", body.radius);
       body.removed = body.shape == "sphere" && body.radius <= 0;
     }
+    for (const auto& entry : softSurface)  // hidden unless this frame has the mesh (eaten: not)
+      if (polyscope::hasSurfaceMesh(entry.first + " (soft)")) polyscope::getSurfaceMesh(entry.first + " (soft)")->setEnabled(false);
+    for (const auto& f : frames[frame].value("soft", json::array())) {
+      auto it = softSurface.find(f["id"].get<std::string>());
+      if (it == softSurface.end()) continue;
+      std::vector<float> v = f["vertices"].get<std::vector<float>>();
+      world.drawSoft(it->first, it->second, WorldView::matrix(v), true);
+    }
     update(scene);
+    if (water && size_t(frame) < water->frames()) world.drawWater(water->read(size_t(frame)));
   }
   // A body's velocity at the shown frame (difference to the previous frame).
   Vec3 velocity(const std::string& id) const {

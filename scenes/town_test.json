@@ -1,0 +1,792 @@
+{
+ "schema_version": 1,
+ "description": "Test of everything at once (scripts/make_test_town.py): fountain water with rigid bodies, squishy (FEM) fruit, a building hit by a thrown ball and a falling block, flies after the fruit.",
+ "settings": {
+  "frames": 361,
+  "fps": 30,
+  "timestep": 0.004166666666666667,
+  "gravity": [
+   0,
+   0,
+   -9.81
+  ],
+  "ground_z": 0.0,
+  "solver_iterations": 10,
+  "ground_material": "ground_mat",
+  "sleeping": true,
+  "enable_fly": true,
+  "enable_biting": true,
+  "bite_rate": 0.02,
+  "bite_distance": 0.15,
+  "fruit_mesh_refinement": 1,
+  "fruit_mesh_layers": 3,
+  "water_on_gpu": true
+ },
+ "physical_materials": {
+  "ground_mat": {
+   "type": "RIGID",
+   "density": 2000.0,
+   "friction": 0.5,
+   "static_friction": 0.7,
+   "restitution": 0.1,
+   "rolling_resistance": 0.05
+  },
+  "wood": {
+   "type": "RIGID",
+   "density": 600.0,
+   "friction": 0.4,
+   "static_friction": 0.6,
+   "restitution": 0.1
+  },
+  "stone": {
+   "type": "RIGID",
+   "density": 2500.0,
+   "friction": 0.5,
+   "static_friction": 0.7,
+   "restitution": 0.2,
+   "rolling_resistance": 0.02
+  },
+  "fruit_rigid": {
+   "type": "RIGID",
+   "density": 600.0,
+   "friction": 0.3,
+   "static_friction": 0.5,
+   "restitution": 0.3,
+   "rolling_resistance": 0.05
+  },
+  "plum_flesh": {
+   "type": "DEFORMABLE",
+   "density": 700.0,
+   "youngs_modulus": 100000.0,
+   "poisson_ratio": 0.3,
+   "damping": 0.005,
+   "friction": 0.5
+  },
+  "apple_flesh": {
+   "type": "DEFORMABLE",
+   "density": 800.0,
+   "youngs_modulus": 300000.0,
+   "poisson_ratio": 0.3,
+   "damping": 0.005,
+   "friction": 0.5
+  }
+ },
+ "water": "fountain.json",
+ "bodies": [
+  {
+   "id": "crate",
+   "kind": "rigid",
+   "shape": "box",
+   "material": "wood",
+   "position": [
+    0.45,
+    -0.35,
+    1.0
+   ],
+   "rotation": [
+    1,
+    0,
+    0,
+    0
+   ],
+   "size": [
+    0.3,
+    0.3,
+    0.16
+   ],
+   "mass": 7.2,
+   "velocity": [
+    0,
+    0,
+    0
+   ],
+   "angular_velocity": [
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "id": "plank",
+   "kind": "rigid",
+   "shape": "box",
+   "material": "wood",
+   "position": [
+    -0.4,
+    0.35,
+    2.5
+   ],
+   "rotation": [
+    0.976296,
+    0.21644,
+    0,
+    0
+   ],
+   "size": [
+    0.5,
+    0.12,
+    0.05
+   ],
+   "mass": 1.8,
+   "velocity": [
+    0,
+    0,
+    0
+   ],
+   "angular_velocity": [
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "id": "stone",
+   "kind": "rigid",
+   "shape": "sphere",
+   "material": "stone",
+   "position": [
+    0.35,
+    0.45,
+    4.0
+   ],
+   "radius": 0.1,
+   "mass": 10.472,
+   "velocity": [
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "id": "pear",
+   "kind": "fruit",
+   "shape": "sphere",
+   "material": "fruit_rigid",
+   "position": [
+    -0.45,
+    -0.4,
+    1.6
+   ],
+   "radius": 0.1,
+   "mass": 2.513,
+   "velocity": [
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "id": "plum",
+   "kind": "fruit",
+   "shape": "sphere",
+   "material": "plum_flesh",
+   "position": [
+    0.0,
+    -0.45,
+    1.3
+   ],
+   "radius": 0.12,
+   "mass": 5.067,
+   "velocity": [
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "id": "house-0-post-1",
+   "kind": "rigid",
+   "shape": "box",
+   "material": "wood",
+   "position": [
+    2.46,
+    -0.54,
+    0.2999
+   ],
+   "rotation": [
+    1,
+    0,
+    0,
+    0
+   ],
+   "size": [
+    0.12,
+    0.12,
+    0.6
+   ],
+   "mass": 6.048,
+   "velocity": [
+    0,
+    0,
+    0
+   ],
+   "angular_velocity": [
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "id": "house-0-post-2",
+   "kind": "rigid",
+   "shape": "box",
+   "material": "wood",
+   "position": [
+    3.54,
+    -0.54,
+    0.2999
+   ],
+   "rotation": [
+    1,
+    0,
+    0,
+    0
+   ],
+   "size": [
+    0.12,
+    0.12,
+    0.6
+   ],
+   "mass": 6.048,
+   "velocity": [
+    0,
+    0,
+    0
+   ],
+   "angular_velocity": [
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "id": "house-0-post-3",
+   "kind": "rigid",
+   "shape": "box",
+   "material": "wood",
+   "position": [
+    2.46,
+    0.54,
+    0.2999
+   ],
+   "rotation": [
+    1,
+    0,
+    0,
+    0
+   ],
+   "size": [
+    0.12,
+    0.12,
+    0.6
+   ],
+   "mass": 6.048,
+   "velocity": [
+    0,
+    0,
+    0
+   ],
+   "angular_velocity": [
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "id": "house-0-post-4",
+   "kind": "rigid",
+   "shape": "box",
+   "material": "wood",
+   "position": [
+    3.54,
+    0.54,
+    0.2999
+   ],
+   "rotation": [
+    1,
+    0,
+    0,
+    0
+   ],
+   "size": [
+    0.12,
+    0.12,
+    0.6
+   ],
+   "mass": 6.048,
+   "velocity": [
+    0,
+    0,
+    0
+   ],
+   "angular_velocity": [
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "id": "house-0-floor",
+   "kind": "rigid",
+   "shape": "box",
+   "material": "wood",
+   "position": [
+    3.0,
+    0.0,
+    0.6397
+   ],
+   "rotation": [
+    1,
+    0,
+    0,
+    0
+   ],
+   "size": [
+    1.2,
+    1.2,
+    0.08
+   ],
+   "mass": 80.64,
+   "velocity": [
+    0,
+    0,
+    0
+   ],
+   "angular_velocity": [
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "id": "house-1-post-1",
+   "kind": "rigid",
+   "shape": "box",
+   "material": "wood",
+   "position": [
+    2.46,
+    -0.54,
+    0.9795
+   ],
+   "rotation": [
+    1,
+    0,
+    0,
+    0
+   ],
+   "size": [
+    0.12,
+    0.12,
+    0.6
+   ],
+   "mass": 6.048,
+   "velocity": [
+    0,
+    0,
+    0
+   ],
+   "angular_velocity": [
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "id": "house-1-post-2",
+   "kind": "rigid",
+   "shape": "box",
+   "material": "wood",
+   "position": [
+    3.54,
+    -0.54,
+    0.9795
+   ],
+   "rotation": [
+    1,
+    0,
+    0,
+    0
+   ],
+   "size": [
+    0.12,
+    0.12,
+    0.6
+   ],
+   "mass": 6.048,
+   "velocity": [
+    0,
+    0,
+    0
+   ],
+   "angular_velocity": [
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "id": "house-1-post-3",
+   "kind": "rigid",
+   "shape": "box",
+   "material": "wood",
+   "position": [
+    2.46,
+    0.54,
+    0.9795
+   ],
+   "rotation": [
+    1,
+    0,
+    0,
+    0
+   ],
+   "size": [
+    0.12,
+    0.12,
+    0.6
+   ],
+   "mass": 6.048,
+   "velocity": [
+    0,
+    0,
+    0
+   ],
+   "angular_velocity": [
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "id": "house-1-post-4",
+   "kind": "rigid",
+   "shape": "box",
+   "material": "wood",
+   "position": [
+    3.54,
+    0.54,
+    0.9795
+   ],
+   "rotation": [
+    1,
+    0,
+    0,
+    0
+   ],
+   "size": [
+    0.12,
+    0.12,
+    0.6
+   ],
+   "mass": 6.048,
+   "velocity": [
+    0,
+    0,
+    0
+   ],
+   "angular_velocity": [
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "id": "house-1-floor",
+   "kind": "rigid",
+   "shape": "box",
+   "material": "wood",
+   "position": [
+    3.0,
+    0.0,
+    1.3193
+   ],
+   "rotation": [
+    1,
+    0,
+    0,
+    0
+   ],
+   "size": [
+    1.2,
+    1.2,
+    0.08
+   ],
+   "mass": 80.64,
+   "velocity": [
+    0,
+    0,
+    0
+   ],
+   "angular_velocity": [
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "id": "house-parapet-1",
+   "kind": "rigid",
+   "shape": "box",
+   "material": "stone",
+   "position": [
+    2.55,
+    -0.5,
+    1.4341
+   ],
+   "rotation": [
+    1,
+    0,
+    0,
+    0
+   ],
+   "size": [
+    0.3,
+    0.15,
+    0.15
+   ],
+   "mass": 12.15,
+   "velocity": [
+    0,
+    0,
+    0
+   ],
+   "angular_velocity": [
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "id": "house-parapet-2",
+   "kind": "rigid",
+   "shape": "box",
+   "material": "stone",
+   "position": [
+    2.85,
+    -0.5,
+    1.4341
+   ],
+   "rotation": [
+    1,
+    0,
+    0,
+    0
+   ],
+   "size": [
+    0.3,
+    0.15,
+    0.15
+   ],
+   "mass": 12.15,
+   "velocity": [
+    0,
+    0,
+    0
+   ],
+   "angular_velocity": [
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "id": "house-parapet-3",
+   "kind": "rigid",
+   "shape": "box",
+   "material": "stone",
+   "position": [
+    3.15,
+    -0.5,
+    1.4341
+   ],
+   "rotation": [
+    1,
+    0,
+    0,
+    0
+   ],
+   "size": [
+    0.3,
+    0.15,
+    0.15
+   ],
+   "mass": 12.15,
+   "velocity": [
+    0,
+    0,
+    0
+   ],
+   "angular_velocity": [
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "id": "house-parapet-4",
+   "kind": "rigid",
+   "shape": "box",
+   "material": "stone",
+   "position": [
+    3.45,
+    -0.5,
+    1.4341
+   ],
+   "rotation": [
+    1,
+    0,
+    0,
+    0
+   ],
+   "size": [
+    0.3,
+    0.15,
+    0.15
+   ],
+   "mass": 12.15,
+   "velocity": [
+    0,
+    0,
+    0
+   ],
+   "angular_velocity": [
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "id": "apple",
+   "kind": "fruit",
+   "shape": "sphere",
+   "material": "apple_flesh",
+   "position": [
+    2.0,
+    1.2,
+    0.1
+   ],
+   "radius": 0.1,
+   "mass": 3.351,
+   "velocity": [
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "id": "cannonball",
+   "kind": "rigid",
+   "shape": "sphere",
+   "material": "stone",
+   "position": [
+    23.0,
+    1.0,
+    1.0
+   ],
+   "radius": 0.15,
+   "mass": 35.343,
+   "velocity": [
+    -6.466667,
+    -0.333333,
+    14.515
+   ]
+  },
+  {
+   "id": "falling-block",
+   "kind": "rigid",
+   "shape": "box",
+   "material": "stone",
+   "position": [
+    2.8,
+    0.2,
+    7.3592
+   ],
+   "rotation": [
+    1,
+    0,
+    0,
+    0
+   ],
+   "size": [
+    0.4,
+    0.4,
+    0.2
+   ],
+   "mass": 64.0,
+   "velocity": [
+    0,
+    0,
+    7.0
+   ],
+   "angular_velocity": [
+    0.6,
+    0.3,
+    0
+   ]
+  },
+  {
+   "id": "drifter-north",
+   "kind": "fly",
+   "shape": "sphere",
+   "fly_type": "drifter",
+   "position": [
+    -2.0,
+    3.0,
+    0.8
+   ],
+   "radius": 0.05,
+   "mass": 0.05,
+   "friction": 0.3,
+   "static_friction": 0.4,
+   "restitution": 0.2
+  },
+  {
+   "id": "drifter-house",
+   "kind": "fly",
+   "shape": "sphere",
+   "fly_type": "drifter",
+   "position": [
+    4.5,
+    2.0,
+    1.2
+   ],
+   "radius": 0.05,
+   "mass": 0.05,
+   "friction": 0.3,
+   "static_friction": 0.4,
+   "restitution": 0.2
+  },
+  {
+   "id": "thruster-south",
+   "kind": "fly",
+   "shape": "sphere",
+   "fly_type": "thruster",
+   "position": [
+    0.5,
+    -3.5,
+    0.6
+   ],
+   "radius": 0.05,
+   "mass": 0.05,
+   "friction": 0.3,
+   "static_friction": 0.4,
+   "restitution": 0.2
+  },
+  {
+   "id": "thruster-west",
+   "kind": "fly",
+   "shape": "sphere",
+   "fly_type": "thruster",
+   "position": [
+    -3.5,
+    -1.0,
+    1.0
+   ],
+   "radius": 0.05,
+   "mass": 0.05,
+   "friction": 0.3,
+   "static_friction": 0.4,
+   "restitution": 0.2
+  }
+ ]
+}

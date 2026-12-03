@@ -19,6 +19,7 @@ cd ~/eth/fruit-fly-town
 | Edit a scene and render it in Blender | `build/dev/fft_app` → Renderer **Blender** → **Simulate and open in Blender** |
 | Open an earlier run in Blender | `build/dev/fft_app` → **Run** list → **Open run in Blender** |
 | Simulate without any window | `build/dev/fft_sim scenes/contact_lab.json [module]` |
+| **Everything together** (water + rigid bodies + squishy fruit + flies) | `build/dev/fft_app scenes/town_test.json` → **Play** ([details](#everything-together-water-soft-fruit-rigid-bodies-and-flies)) |
 | Watch boxes stack, topple and slide | `build/dev/fft_app scenes/box_tower.json` (also `box_drop`, `friction_ramp`, `impulse_lab`, `tumble_lab`) |
 | Compare the rigid solver with analytic answers | `python3 scripts/rigid_validation.py all` → `docs/validation/` |
 | Run the water fountain (PBF fluid) | `build/dev/fft_fluid` → **Play** |
@@ -133,8 +134,107 @@ Works in both modes and in `fft_sim`:
 | `rigid` | only rigid bodies: gravity, ground, sphere and box contacts, friction ([docs/RIGID_BODY.md](docs/RIGID_BODY.md)) |
 | `fly` | rigid + fly steering |
 | `fruit` | rigid + fruit biting |
-| `fluid` | stops: the fluid is not coupled to this scene yet; run it (with rigid spheres) in `fft_fluid` |
-| `deformable` | stops: deformables are not part of this scene yet; run them in `fft_deform` / `fft_deform_fluid` |
+| `fluid` | rigid + the scene's water (coupled with the rigid bodies near it) |
+| `deformable` | rigid + soft (FEM) fruit |
+
+### Everything together: water, soft fruit, rigid bodies and flies
+
+`fft_app` runs all engines in one scene. The labs (`fft_fluid`, `fft_deform`,
+`fft_deform_fluid`, `fft_fluid_render`) stay as test benches for one engine at a time.
+
+```bash
+python3 scripts/make_test_town.py                  # (re)generates both scenes below
+build/dev/fft_app scenes/town_test.json            # with squishy (FEM) fruit, then Play
+build/dev/fft_app scenes/town_test_rigid_fruit.json  # the same with rigid fruit only
+```
+
+The second one has the plum and the apple as rigid fruit of the same size and density; without
+the FEM it runs at about 0.75 ms per step instead of about 4.3 ms (h = 0.1 m, GPU).
+
+**The test scene** (`scenes/town_test.json`, 12 s) uses everything at once: the fountain basin
+of `fft_fluid` with its water and jet; a wooden crate and a plank that float, a stone that
+sinks, a rigid pear and a squishy plum (FEM) dropped into the water one after another; a
+two-storey building of posts and floor slabs beside the fountain, hit after about 3 s by a
+thrown stone ball and a block falling onto its roof; a squishy apple on the ground; four flies
+(two drifters, two thrusters) that go for the fruit in the water and outside it, biting them
+smaller until they are eaten.
+
+**What is in a scene file** (docs/INTERFACES.md):
+- **`water`**: the fluid-scene format of `fft_fluid` (basin, water block, fountain, material,
+  tuning), inline or as the path of a fluid scene file (`"water": "fountain.json"`). Its time
+  settings and gravity are the scene's. Saved scenes and runs write it inline.
+- **Soft fruit**: a body of kind `fruit` whose material is DEFORMABLE is a tet-mesh ball
+  (`fruit_mesh_refinement`, `fruit_mesh_layers`; default 127 vertices, 560 tets) stepped by the
+  corotational FEM of `fft_deform`. Its mass comes from the material's density.
+
+**One step** (`Simulation::step`, every part exactly one timestep long):
+1. flies choose their thrust;
+2. rigid bodies: gravity, contacts with each other, the ground and the basin's walls (the basin's
+   boxes join the rigid bodies as fixed boxes);
+3. soft fruit: one FEM step each, with contacts against the ground, the basin and the rigid
+   bodies near it (two-way: a crate landing on a fruit squashes it and is pushed back);
+4. water: the fountain pumps, then PBF with the soft fruit and the rigid bodies near the water,
+   two-way (buoyancy, splashes, drag);
+5. biting: fruit near a fly shrinks; a soft fruit scales its whole mesh down, mass following
+   (`DeformableBody::scale`); an eaten fruit leaves the simulation and the water;
+6. each soft fruit's stand-in body (what flies and the rigid parts see) follows its mesh.
+
+**Rigid bodies in the water** may be spheres or boxes (planks, crates). Which ones take part
+is decided every step like a broad phase: bodies whose bounding box overlaps the water region
+(the basin's box grown by one kernel radius, reaching 2 m above it for the jet), at most 64,
+nearest first; flies, eaten fruit and soft fruit never (soft fruit has its own coupling). In
+the water, a particle only tests the bodies whose surface particles are among its neighbours,
+so far-away bodies cost nothing. A box is represented like the basin's walls: a lattice of
+particles inside it, within two spacings of its surface. Floating depths (Archimedes in
+brackets): h = 0.05 m: box 47 % (50), 26 % (30), 67 % (70), sphere 48 % (50); h = 0.1 m: boxes
+float about 10 points too high, spheres 5 (a 0.16 m box is then only 1.6 kernel radii tall).
+A bitten fruit in the water keeps its coupling down to the smallest size (one particle at its
+centre below 0.75 spacings); a soft fruit's particles shrink with it (their keep-out distance
+too), so it does not get lifted out of the water when small.
+
+**Panels** (same places as for rigid scenes):
+- **Settings**: steps per second (typed, any multiple of the fps), soft-fruit mesh settings.
+- **Water**: water on/off (adds the fountain basin), water block, particle size h (epsilon
+  follows (h0/h)²), PBF iterations, viscosity, constraint iterations per second with the
+  warnings of the labs, fountain, PBF tuning and coupling (cohesion, ground friction, soft-fruit
+  particle density, removal of escaped water). Saved with the scene.
+- **Materials**: solid and deformable (soft fruit) materials, and the scene water's material
+  (rest density, viscosity, iterations).
+- **Bodies**: **+ Soft fruit** adds a fruit with the material `fruit_flesh` (700 kg/m³,
+  E = 1e5 Pa).
+- **Water and soft fruit (live)**, while playing or replaying: colour by speed or density error,
+  wall particles and body particles (how the coupling sees the bodies), the density error of the
+  water shown, the soft fruits (radius, mass, squash), the bodies coupled with the water now and
+  the water's force on each, and live tuning (fountain, epsilon, k, cohesion, ground friction,
+  removal; not saved).
+- The physics line shows ms per step.
+
+**Runs, replay and video** work as for rigid scenes: `animation.json` also holds each soft
+fruit's vertices per frame, and the water goes into `water.bin` beside it (positions, speed and
+density error per particle and frame, 14 bytes each: 28 MB for the 12 s test at h = 0.1 m). While
+playing it streams to `runs/.current/water.bin`; **Save run** copies it into the run.
+`fft_sim` writes it too. Replays show the water (both colourings) and the soft meshes, so the
+cameras and the video recording include them. Blender does not import the water and the soft
+meshes of these runs yet (soft fruit appear as spheres).
+
+**Cost per step** (RTX 2060 SUPER, h = 0.1 m, 6144 water particles, two soft fruits):
+
+| scene | rigid + flies | soft fruit | water |
+|---|---|---|---|
+| `town_test.json` (36 bodies) | 0.10 ms | 2.85 ms | 1.41 ms |
+| with the 1600-plank town added (1629 bodies) | 8.17 ms | 2.65 ms | 1.67 ms |
+
+The water and the soft fruit do not get slower with the town: both use a broad phase (water:
+the water region; each soft fruit: only bodies whose box overlaps the fruit's). The soft fruit's
+cost is its implicit FEM solve (~1.4 ms per fruit; its conjugate gradient runs to a tolerance of
+1e-20, which could be loosened). Checked by `tests/test_town.cpp`: crate and fruit float, stone
+on the floor, the plum squashes on impact, the building comes down, water within 3 % of rest
+density, flies bite, frames hold the soft meshes; CPU and GPU. Purely rigid scenes are
+byte-identical to before (`town_50`, `fly_lab_moving`).
+
+**Not (yet) included:** two soft fruits do not touch each other; flies do not touch water;
+Blender import of water and soft meshes; TLED for soft fruit in this scene (the corotational
+solver is used).
 
 ### Saving runs
 
@@ -274,7 +374,8 @@ answers and the differences to `docs/validation/<scene>/` (`analytic.md`,
 A separate app for the water: Position Based Fluids (Macklin & Müller 2013) in a basin
 with a fountain, shown live in Polyscope, on the GPU (CUDA) or the CPU. Rigid spheres in
 the water are coupled both ways (they float, sink and are pushed by the water, and push
-it back). The coupling lives in this app only; `fft_app`'s `fluid` module still stops.
+it back). The same water also runs in `fft_app` scenes, with boxes and soft fruit too
+([Everything together](#everything-together-water-soft-fruit-rigid-bodies-and-flies)); this lab is its test bench.
 
 ```bash
 build/dev/fft_fluid                       # opens scenes/fountain.json
@@ -579,8 +680,9 @@ finest resolution, and the runs are large (particles + meshes for 301 frames).
 
 ## 5. The deformable labs: `fft_deform` and `fft_deform_fluid`
 
-Two standalone apps for the deformable-fruit solvers, kept apart from `fft_app` while they
-are developed: a corotational linear tetrahedral FEM (implicit, with optional plasticity)
+Two standalone apps for the deformable-fruit solvers, the test benches of soft fruit (which
+`fft_app` scenes use too, with the corotational solver: [Everything
+together](#everything-together-water-soft-fruit-rigid-bodies-and-flies)): a corotational linear tetrahedral FEM (implicit, with optional plasticity)
 and TLED, the nonlinear explicit FEM of NiftySim (hyperelastic and visco-hyperelastic
 materials, CPU or CUDA; see [TLED](#tled-niftysim-total-lagrangian-explicit-dynamics)). The
 scenes are set up in C++; every parameter is in the panel.
@@ -965,7 +1067,10 @@ simulation loop; `src/io/` JSON; `apps/` executables (`fruit_fly_town.cpp` = edi
 `fft_deform`, `deform_fluid_lab.cpp` = `fft_deform_fluid`, `deform_view.hpp` their shared
 panel and drawing);
 `apps/camera_video.hpp` cameras and video recording (editor replay and labs), `apps/replay_view.hpp` the editor's replay,
-`apps/step_settings.hpp` the labs' timestep panel, `apps/scene_view.hpp` drawing the bodies in Polyscope;
+`apps/step_settings.hpp` the labs' timestep panel, `apps/scene_view.hpp` drawing the bodies and the basin in Polyscope,
+`apps/world_view.hpp` drawing water and soft fruit (live and replay);
+`src/model/SceneWater.cpp` the scene's water (coupled bodies, fountain), `src/model/SoftFruits.cpp` soft fruit in the scene,
+`src/io/WaterFrames.cpp` water.bin of runs; `scripts/make_test_town.py` the whole-scene test (`scenes/town_test.json`);
 `scripts/blender_import.py` Blender renderer; `scripts/assets/` models such as the basin;
 `src/solvers/FluidGpu.cu` + `include/fft/solvers/FluidKernels.hpp` the GPU/CPU fluid phases;
 `src/solvers/TledGpu.cu` + `include/fft/solvers/TledKernels.hpp` the GPU/CPU TLED loops;

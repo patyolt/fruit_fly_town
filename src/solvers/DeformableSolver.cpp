@@ -237,10 +237,4 @@ void DeformableSolver::step(DeformableBody& body, double dt, const Vec3& gravity
     body.x[i] += dt * vi;
   }
 }
-
-// Fail loudly instead of producing fake physics: deformables run in fft_deform and
-// fft_deform_fluid, not in the fft_app scene yet.
-void DeformableSolver::step(Scene&, double) const {
-  throw std::runtime_error("Deformable bodies are not part of the fft_app scene yet; use fft_deform / fft_deform_fluid");
-}
 }

@@ -17,8 +17,9 @@ bool insideBox(const SolidBox& box, const Vec3& p, Vec3& normal, double& depth) 
 }  // namespace
 
 DeformableContact::DeformableContact(double ground, const std::vector<SolidBox>& boxes, std::vector<Body>& bodies,
-                                     bool verticalGuide, const std::vector<ContactPlate>& contactPlates)
-    : groundZ(ground), solids(boxes), rigid(bodies), guided(verticalGuide), plates(contactPlates) {}
+                                     bool verticalGuide, const std::vector<ContactPlate>& contactPlates,
+                                     const std::vector<int>* onlyThese)
+    : groundZ(ground), solids(boxes), rigid(bodies), guided(verticalGuide), plates(contactPlates), candidates(onlyThese) {}
 
 bool DeformableContact::find(const Vec3& p, Hit& hit) const {
   bool found = false;
@@ -34,8 +35,11 @@ bool DeformableContact::find(const Vec3& p, Hit& hit) const {
     if (insideBox(box, p, normal, depth)) consider(normal, depth, Vec3::Zero(), -1, -1);
   for (size_t k = 0; k < plates.size(); ++k)
     if (plates[k].inside(p, depth)) consider(plates[k].normal(), depth, plates[k].velocity, -1, int(k));
-  for (size_t k = 0; k < rigid.size(); ++k) {
+  size_t count = candidates ? candidates->size() : rigid.size();
+  for (size_t c = 0; c < count; ++c) {
+    size_t k = candidates ? size_t((*candidates)[c]) : c;
     const Body& b = rigid[k];
+    if (b.removed || b.soft) continue;  // eaten fruit, soft-fruit stand-ins (their meshes are the fruit)
     if (!b.contains(p, normal, depth)) continue;
     Vec3 velocity = b.fixed ? Vec3::Zero() : Vec3(b.velocity + b.angular_velocity.cross(p - b.position));
     consider(normal, depth, velocity, int(k), -1);

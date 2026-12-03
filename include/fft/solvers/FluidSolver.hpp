@@ -1,9 +1,10 @@
 #pragma once
 #include "fft/materials/FluidMaterial.hpp"
 #include "fft/model/DeformableBody.hpp"
-#include "fft/model/Scene.hpp"
+#include "fft/model/Body.hpp"
 #include "fft/model/SolidBox.hpp"
 #include "fft/solvers/FluidKernels.hpp"
+#include <functional>
 #include <memory>
 #include <vector>
 namespace fft {
@@ -84,10 +85,19 @@ class FluidSolver {
   void addSolid(const SolidBox& box);  // collision box + wall particles inside it
   void setDrain(const SolidBox& region);
   void setGround(double z) { groundZ = z; }
-  // A rigid body coupled with the water (spheres only). Returns its index; step() then
-  // expects the bodies in this order. Fixed bodies (Body::fixed, e.g. kinematic ones moved
-  // by the caller) push the water and have the water's force measured, but never move.
+  // A rigid body coupled with the water (a sphere or a box, at most kMaxBodies at a time).
+  // Returns its index; step() then expects the bodies in this order. Fixed bodies
+  // (Body::fixed, e.g. kinematic ones moved by the caller) push the water and have the
+  // water's force measured, but never move.
   size_t addBody(const Body& body);
+  // Removes all rigid bodies (deformables stay), e.g. to couple a different set of bodies
+  // from the next step on. The grid and GPU buffers are rebuilt in the next step.
+  void clearRigidBodies();
+  // Deformable d was scaled by `factor` (DeformableBody::scale): its particles keep their
+  // embedding (they follow the mesh) and their weights scale with the surface area.
+  void scaleDeformable(size_t d, double factor);
+  // Deformable d leaves the water (e.g. an eaten fruit); later ones move down one index.
+  void removeDeformable(size_t d);
   // A deformable body coupled with the water. Returns its index; step() then expects the
   // deformables in this order (the mesh must stay the same, the state may change).
   size_t addDeformable(const DeformableBody& body);
@@ -103,8 +113,6 @@ class FluidSolver {
   // the water's reaction changes their vertex velocities and positions.
   void step(double dt, const Vec3& gravity, std::vector<Body>& bodies, const std::vector<DeformableBody*>& deformables);
 
-  // Coupling with the rigid-body Scene of fft_app is not implemented yet: throws.
-  void step(Scene& scene, double dt) const;
 
   // The factor on the density constraint where water is too thin (see Tuning::cohesion).
   double cohesionFactor(double dt) const;
@@ -156,6 +164,7 @@ class FluidSolver {
   void parkDrainedParticles();
   void applyDeformableReactions(double dt, const std::vector<DeformableBody*>& deformables);
   void markHostChanged() { hostCacheValid = false; }
+  void keepBodyParticles(const std::function<bool(size_t)>& keep);  // drops the others, remaps the embeddings
   void downloadIfNeeded() const;
   void syncFromGpu() const;  // GPU -> host arrays (positions, velocities, densities, states)
 
@@ -197,6 +206,7 @@ class FluidSolver {
   std::vector<pbf::F3> bodyLocal;
   std::vector<int> bodyOwner;
   std::vector<float> bodyWeight;
+  std::vector<float> bodyReach;  // keep-out distance factor (deformable particles; scaled with the body)
   mutable std::vector<pbf::F3> bodyX;
   mutable std::vector<uint32_t> bodyBucket;
   mutable std::vector<int> bodySorted, bodyBucketStart, bodyBucketEnd;

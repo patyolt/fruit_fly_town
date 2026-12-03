@@ -37,4 +37,9 @@ bool Body::contains(const Vec3& p, Vec3& normal, double& depth) const {
   normal = R.col(axis) * (local[axis] >= 0 ? 1.0 : -1.0);
   return true;
 }
+
+void Body::bounds(Vec3& lo, Vec3& hi) const {
+  Vec3 half = shape == "box" ? Vec3(rotation.toRotationMatrix().cwiseAbs() * (size / 2)) : Vec3::Constant(radius);
+  lo = position - half, hi = position + half;
+}
 }

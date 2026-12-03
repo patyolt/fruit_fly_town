@@ -50,6 +50,8 @@ RigidBody toRigidBody(const Body& body) {
   for (int row = 0; row < 3; ++row)
     for (int col = 0; col < 3; ++col) r.inverseInertia[3 * row + col] = float(inverseInertia(row, col));
   r.radius = float(body.radius);
+  r.box = body.shape == "box";
+  r.halfSize = toF3(body.size / 2);
   return r;
 }
 }  // namespace
@@ -112,22 +114,51 @@ void FluidSolver::setDrain(const SolidBox& region) {
 // half spacings inside its surface, each with about one particle per spacing^2 of area.
 // A body particle stands for (shell area / count) * spacing of volume, so its weight is the
 // water mass scaled by that volume over the rest volume spacing^3.
+// A box gets the same two layers under each of its six faces, one particle per spacing^2 of
+// face; a box thinner than a spacing along an axis gets one layer in its middle plane instead,
+// weighted by its thickness.
 size_t FluidSolver::addBody(const Body& body) {
-  if (body.shape != "sphere") throw std::runtime_error("Fluid coupling supports spheres only (body " + body.id + ")");
+  if (body.shape != "sphere" && body.shape != "box")
+    throw std::runtime_error("Fluid coupling supports spheres and boxes (body " + body.id + ")");
   if (int(rigid.size()) >= kMaxBodies) throw std::runtime_error("Too many rigid bodies for the fluid solver");
-  if (body.radius < spacing) throw std::runtime_error("Body " + body.id + " is smaller than one particle spacing");
   syncFromGpu();
   int owner = int(rigid.size());
+  auto add = [&](const Vec3& point, double weight) {
+    bodyLocal.push_back(toF3(point));
+    bodyOwner.push_back(owner);
+    bodyWeight.push_back(float(weight));
+    bodyReach.push_back(1);
+  };
+  if (body.shape == "box") {
+    // Like the basin's wall particles: a regular lattice inside the box (about one spacing
+    // apart, cells exactly tiling the box), kept where it is within two spacings of the
+    // surface; each particle stands for its cell's volume. No overlaps or gaps at the edges
+    // (face layers that overlapped there gave a held box +43% buoyancy, shrunk faces -21%), and
+    // a box thinner than a spacing gets one layer weighted by its thickness.
+    Vec3 half = body.size / 2;
+    int n[3];
+    double cell[3];
+    for (int a = 0; a < 3; ++a) n[a] = std::max(1, int(std::lround(2 * half[a] / spacing))), cell[a] = 2 * half[a] / n[a];
+    double weight = mass * cell[0] * cell[1] * cell[2] / (spacing * spacing * spacing);
+    for (int i = 0; i < n[0]; ++i)
+      for (int j = 0; j < n[1]; ++j)
+        for (int k = 0; k < n[2]; ++k) {
+          Vec3 point(-half.x() + (i + .5) * cell[0], -half.y() + (j + .5) * cell[1], -half.z() + (k + .5) * cell[2]);
+          double depth = (half - point.cwiseAbs()).minCoeff();  // distance to the nearest face
+          if (depth < 2 * spacing) add(point, weight);
+        }
+  } else if (body.radius < .75 * spacing) {
+    // Smaller than its outer shell would need (a bitten fruit): one particle at the centre,
+    // weighted by the sphere's volume. The keep-out test still uses the true radius.
+    add(Vec3::Zero(), mass * (4.0 / 3 * M_PI * std::pow(body.radius, 3)) / (spacing * spacing * spacing));
+  }
   for (double shell : {body.radius - spacing / 2, body.radius - 1.5 * spacing}) {
+    if (body.shape == "box") break;
     if (shell < spacing / 4) continue;
     double area = 4 * M_PI * shell * shell;
     int count = std::max(1, int(std::lround(area / (spacing * spacing))));
-    float weight = float(mass * (area / count) / (spacing * spacing));
-    for (const Vec3& point : fibonacciSphere(shell, count)) {
-      bodyLocal.push_back(toF3(point));
-      bodyOwner.push_back(owner);
-      bodyWeight.push_back(weight);
-    }
+    double weight = mass * (area / count) / (spacing * spacing);
+    for (const Vec3& point : fibonacciSphere(shell, count)) add(point, weight);
   }
   rigid.push_back(toRigidBody(body));
   force.push_back(Vec3::Zero());
@@ -135,6 +166,50 @@ size_t FluidSolver::addBody(const Body& body) {
   tableSize = 0;  // grid and GPU buffers must be rebuilt
   markHostChanged();
   return size_t(owner);
+}
+
+void FluidSolver::keepBodyParticles(const std::function<bool(size_t)>& keep) {
+  syncFromGpu();
+  std::vector<pbf::F3> local;
+  std::vector<int> owner;
+  std::vector<float> weight, reach;
+  std::vector<int> moved(bodyLocal.size(), -1);  // old index -> new index
+  for (size_t k = 0; k < bodyLocal.size(); ++k) {
+    if (!keep(k)) continue;
+    moved[k] = int(local.size());
+    local.push_back(bodyLocal[k]), owner.push_back(bodyOwner[k]), weight.push_back(bodyWeight[k]), reach.push_back(bodyReach[k]);
+  }
+  std::vector<Embedding> kept;
+  for (Embedding e : embedded)
+    if (moved[e.particle] >= 0) e.particle = moved[e.particle], kept.push_back(e);
+  embedded = std::move(kept);
+  bodyLocal = std::move(local), bodyOwner = std::move(owner), bodyWeight = std::move(weight), bodyReach = std::move(reach);
+  tableSize = 0;  // grid and GPU buffers must be rebuilt
+  markHostChanged();
+}
+
+void FluidSolver::clearRigidBodies() {
+  if (rigid.empty()) return;
+  keepBodyParticles([&](size_t k) { return bodyOwner[k] == kDeformable; });
+  rigid.clear(), force.clear(), torque.clear();
+}
+
+void FluidSolver::scaleDeformable(size_t d, double factor) {
+  for (const Embedding& e : embedded)
+    if (size_t(e.deformable) == d) bodyWeight[e.particle] *= float(factor * factor), bodyReach[e.particle] *= float(factor);
+  tableSize = 0;  // the weights live on the GPU too
+  markHostChanged();
+}
+
+void FluidSolver::removeDeformable(size_t d) {
+  std::vector<char> drop(bodyLocal.size(), 0);
+  for (const Embedding& e : embedded)
+    if (size_t(e.deformable) == d) drop[e.particle] = 1;
+  keepBodyParticles([&](size_t k) { return !drop[k]; });
+  for (Embedding& e : embedded)
+    if (size_t(e.deformable) > d) --e.deformable;
+  deformableVertexCount.erase(deformableVertexCount.begin() + long(d));
+  deformableForces.erase(deformableForces.begin() + long(d));
 }
 
 // Deformable body particles: each surface triangle of the rest mesh gets about
@@ -180,6 +255,7 @@ size_t FluidSolver::addDeformable(const DeformableBody& body) {
         bodyLocal.push_back({0, 0, 0});  // unused: the host places deformable particles
         bodyOwner.push_back(kDeformable);
         bodyWeight.push_back(weight);
+        bodyReach.push_back(1);
       }
   }
   if (embedded.size() == before) throw std::runtime_error("Deformable body is too small for the fluid particles");
@@ -262,7 +338,7 @@ Wall FluidSolver::hostWall() const {
 
 Bodies FluidSolver::hostBodies() const {
   return {int(rigid.size()),      rigid.data(),       int(bodyLocal.size()),  bodyLocal.data(),
-          bodyOwner.data(),       bodyWeight.data(),  bodyX.data(),           bodyReaction.data(),
+          bodyOwner.data(),       bodyWeight.data(),  bodyReach.data(),       bodyX.data(),           bodyReaction.data(),
           bodyBucket.data(),      bodySorted.data(),  bodyBucketStart.data(), bodyBucketEnd.data()};
 }
 
@@ -563,13 +639,5 @@ bool FluidSolver::nearOpenSpace(const Vec3& point) const {
       for (int dz = -2; dz <= 2; ++dz)
         if (!insideAnySolid(point + spacing * Vec3(dx, dy, dz))) return true;
   return false;
-}
-
-// ---------------------------------------------------------------- rigid-body scene
-
-// The fluid is coupled with rigid bodies in the fluid lab (fft_fluid, step with bodies), not
-// yet with the Scene of fft_app. Fail loudly instead of producing fake physics.
-void FluidSolver::step(Scene&, double) const {
-  throw std::runtime_error("FluidSolver is not coupled to the fft_app scene yet; use the fluid app fft_fluid");
 }
 }

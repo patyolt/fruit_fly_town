@@ -42,7 +42,14 @@ void fillPool(fft::FluidSolver& s, const std::vector<fft::Body>& bodies, double 
     for (double y = -0.4 + sp / 2; y < 0.4; y += sp)
       for (double z = kFloorTop + sp / 2; z < waterTop; z += sp) {
         bool free = true;
-        for (const auto& b : bodies) free &= (Vec3(x, y, z) - b.position).norm() > b.radius + sp / 2;
+        for (const auto& b : bodies) {
+          if (b.shape == "box") {
+            Vec3 q = b.rotation.conjugate() * (Vec3(x, y, z) - b.position);
+            free &= ((q.cwiseAbs() - b.size / 2).array() > sp / 2).any();
+          } else {
+            free &= (Vec3(x, y, z) - b.position).norm() > b.radius + sp / 2;
+          }
+        }
         if (free) s.addParticle({x, y, z});
       }
   for (const auto& b : bodies) s.addBody(b);
@@ -322,6 +329,81 @@ void floatAndSink(Device device) {
   require(h.velocity.norm() < 0.1, "The sunken sphere must come to rest");
 }
 
+fft::Body box(const Vec3& position, const Vec3& size, double density, bool fixed = false) {
+  fft::Body b;
+  b.id = "box";
+  b.shape = "box";
+  b.size = size;
+  b.mass = density * size.prod();
+  b.position = position;
+  b.fixed = fixed;
+  b.restitution = 0;
+  return b;
+}
+
+// Pitch of a box: angle between its local z axis and the world z axis (degrees).
+double tiltDegrees(const fft::Body& b) {
+  return std::acos(std::clamp((b.rotation * Vec3::UnitZ()).z(), -1.0, 1.0)) * 180 / M_PI;
+}
+
+void boxes(Device device) {
+  const char* name = device == Device::Gpu ? "GPU" : "CPU";
+  // 7. Boxes. A held box under water feels about rho g V; a box of half the water's density
+  //    floats half under water, level; a thin plank floats too. At h = 0.1 m a box is only a
+  //    few kernel radii big, so the held force depends on its size and clearance (0.24 x 0.24 x
+  //    0.12 m: +31%); floating depths (scratch probe, README): h 0.1: 39% for 50%, h 0.05: 47%.
+  {
+    fft::Body held = box({0, 0, 0.35}, {0.3, 0.3, 0.2}, 1000, true);
+    auto s = std::make_unique<fft::FluidSolver>(fft::FluidMaterial{}, device);
+    fillPool(*s, {held});
+    fft::Scene scene = sceneWith({held});
+    Vec3 sum = Vec3::Zero();
+    int samples = 0;
+    for (int n = 0; n < 360; ++n) {
+      coupledStep(*s, scene);
+      if (n >= 240) sum += s->bodyForce(0), ++samples;
+    }
+    Vec3 mean = sum / samples;
+    double expected = 1000 * 9.81 * held.size.prod();
+    std::printf("held box (%s): water force (%.1f, %.1f, %.1f) N, rho g V = %.1f N (%+.1f%%)\n", name, mean.x(), mean.y(),
+                mean.z(), expected, 100 * (mean.z() / expected - 1));
+    require(std::abs(mean.z() / expected - 1) < 0.15, "Buoyancy on a held box must be within 15% of rho g V");
+    require(mean.head<2>().norm() < 0.05 * expected, "No sideways force on a centred box");
+  }
+  {
+    fft::Body light = box({-0.15, 0, kWaterTop + 0.08}, {0.3, 0.3, 0.16}, 500);
+    fft::Body plank = box({0.22, 0.1, kWaterTop + 0.05}, {0.3, 0.1, 0.03}, 600);
+    auto s = std::make_unique<fft::FluidSolver>(fft::FluidMaterial{}, device);
+    fillPool(*s, {light, plank});
+    fft::Scene scene = sceneWith({light, plank});
+    for (int n = 0; n < 960; ++n) coupledStep(*s, scene);
+    const fft::Body &l = scene.bodies[0], &p = scene.bodies[1];
+    double surface = surfaceHeight(*s, Vec3::Zero());
+    std::printf("float box (%s): centre %.3f m, surface %.3f m (%+.3f m, Archimedes 0), tilt %.1f deg, speed %.3f m/s\n", name,
+                l.position.z(), surface, l.position.z() - surface, tiltDegrees(l), l.velocity.norm());
+    std::printf("plank     (%s): centre %.3f m (%+.3f m from the surface, Archimedes %+.3f), speed %.3f m/s\n", name,
+                p.position.z(), p.position.z() - surface, (0.5 - 0.6) * 0.03, p.velocity.norm());
+    require(std::abs(l.position.z() - surface) < 0.04, "A box of half the water's density must float half under water");
+    require(tiltDegrees(l) < 15, "A flat floating box must stay level");
+    require(l.velocity.norm() < 0.1, "The floating box must come to rest");
+    require(std::abs(p.position.z() - surface) < 0.04 && p.position.allFinite(), "A thin plank must float at the surface");
+  }
+  {
+    // The coupled set can change between steps (clearRigidBodies + addBody).
+    fft::Body ball = sphere({0, 0, kWaterTop + 0.05}, 500);
+    auto s = std::make_unique<fft::FluidSolver>(fft::FluidMaterial{}, device);
+    fillPool(*s, {ball});
+    fft::Scene scene = sceneWith({ball});
+    for (int n = 0; n < 24; ++n) coupledStep(*s, scene);
+    s->clearRigidBodies();
+    std::vector<fft::Body> none;
+    for (int n = 0; n < 12; ++n) s->step(kDt, scene.gravity, none);
+    s->addBody(scene.bodies[0]);
+    for (int n = 0; n < 24; ++n) coupledStep(*s, scene);
+    require(s->bodyCount() == 1 && scene.bodies[0].position.allFinite(), "Bodies can be removed and added between steps");
+  }
+}
+
 void gpuMatchesCpu() {
   // 6. The coupled step runs the same kernels on both devices.
   auto make = [](Device device) {
@@ -351,9 +433,11 @@ int main() {
   splash();
   momentum(Device::Cpu);
   floatAndSink(Device::Cpu);
+  boxes(Device::Cpu);
   if (fft::FluidSolver::gpuAvailable()) {
     momentum(Device::Gpu);
     floatAndSink(Device::Gpu);
+    boxes(Device::Gpu);
     gpuMatchesCpu();
   }
 }

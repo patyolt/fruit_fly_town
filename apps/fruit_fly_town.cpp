@@ -1,8 +1,13 @@
 // Fruit Fly Town: edit the scene in C++, then render it with Polyscope (live) or Blender.
+#include "fft/io/FluidSceneIO.hpp"
 #include "fft/io/SceneIO.hpp"
+#include "fft/io/WaterFrames.hpp"
 #include "fft/model/Simulation.hpp"
 #include "replay_view.hpp"
 #include "scene_view.hpp"
+#include "step_settings.hpp"
+#include "world_view.hpp"
+#include <chrono>
 #include <imgui.h>
 #include <algorithm>
 #include <cmath>
@@ -126,6 +131,15 @@ struct App {
   // Replay of a run (no simulation), cameras and video recording: replay_view.hpp
   fft_view::ReplayView replayView;
 
+  // Water and soft fruit of the live simulation (world_view.hpp); the water of the current run
+  // is streamed to runFile (runs/.current/water.bin for Play, the run folder for Blender).
+  fft_view::WorldView world;
+  std::unique_ptr<fft::WaterFrameWriter> waterOut;
+  fs::path runWater;                 // the current run's water.bin ("" = the run has no water)
+  fft_view::Cohesion liveCohesion;   // live tuning of the running water
+  fft_view::EscapedWater liveEscaped;
+  double msPerStep = 0;
+
   // ----- scene and playback
 
   void load() {
@@ -138,6 +152,8 @@ struct App {
   // Forget the running simulation and redraw the start state. The last run stays savable.
   void resetPlayback() {
     sim.reset();
+    waterOut.reset();
+    world.lastWater = {};
     playing = false;
     frame = 1;
     framesDue = 0;
@@ -154,7 +170,17 @@ struct App {
 
   void startSim() {
     sim.emplace(scene, module);
-    startRun(nlohmann::json::array({fft::snapshot(sim->world, 1, sim->time())}));
+    startRun(nlohmann::json::array({fft::snapshot(*sim, 1)}));
+    runWater.clear();
+    if (sim->water) {
+      liveCohesion.apply(*sim->water->solver);
+      liveEscaped.apply(*sim->water->solver);
+      runWater = runs / ".current" / "water.bin";
+      fs::create_directories(runWater.parent_path());
+      waterOut = std::make_unique<fft::WaterFrameWriter>(runWater.string());
+    }
+    world.drawLive(*sim);
+    if (waterOut) waterOut->append(world.lastWater);
   }
 
   // Show the next output frame: the physics takes whole steps of `timestep` up to the step
@@ -162,9 +188,15 @@ struct App {
   void stepPlayback() {
     if (!sim) startSim();
     ++frame;
+    long before = sim->steps;
+    auto start = std::chrono::steady_clock::now();
     sim->advanceTo((frame - 1.0) / scene.fps);
-    runFrames.push_back(fft::snapshot(sim->world, frame, sim->time()));
+    if (sim->steps > before)
+      msPerStep = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / double(sim->steps - before);
+    runFrames.push_back(fft::snapshot(*sim, frame));
     update(sim->world);
+    world.drawLive(*sim);
+    if (waterOut) waterOut->append(world.lastWater);
     if (frame == scene.frames && autoSave) saveCurrentRun();
   }
 
@@ -188,6 +220,11 @@ struct App {
 
   std::string saveCurrentRun() {
     std::string dir = fft::saveRun(runScene, fft::animationJson(runScene, runModule, runFrames), runs.string());
+    if (waterOut) waterOut->flush();
+    if (!runWater.empty() && fs::exists(runWater)) {
+      fs::copy_file(runWater, fs::path(dir) / "water.bin", fs::copy_options::overwrite_existing);
+      runWater = fs::path(dir) / "water.bin";
+    }
     runSaved = true;
     savedRunDir = dir;
     status = "Saved run to " + dir;
@@ -223,14 +260,15 @@ struct App {
   // Simulate the whole scene and open it in Blender. Without auto-save the files go to
   // runs/latest/, which the next Blender simulation overwrites; "Save run" keeps them.
   void simulateInBlender() {
-    startRun(fft::simulate(scene, module)["frames"]);
-    fs::path dir;
+    fs::path dir = autoSave ? fs::path(fft::newRunDir(runs.string())) : runs / "latest";
+    if (!autoSave) fs::remove_all(dir), fs::create_directories(dir);
+    startRun(fft::simulate(scene, module, (dir / "water.bin").string())["frames"]);
+    runWater = scene.water && fs::exists(dir / "water.bin") ? dir / "water.bin" : fs::path();
+    fft::writeRun(runScene, fft::animationJson(runScene, runModule, runFrames), dir.string());
     if (autoSave) {
-      dir = saveCurrentRun();
+      runSaved = true, savedRunDir = dir.string();
+      status = "Saved run to " + dir.string();
     } else {
-      dir = runs / "latest";
-      fs::remove_all(dir);
-      fft::writeRun(runScene, fft::animationJson(runScene, runModule, runFrames), dir.string());
       status = "Simulated into runs/latest (not saved)";
     }
     launchBlender(dir);
@@ -266,6 +304,13 @@ struct App {
     changed |= ImGui::InputInt("Frames", &s.frames);
     changed |= ImGui::InputInt("FPS", &s.fps);
     changed |= dragD("Timestep (s)", s.timestep, .0001f, 1e-6, .1);
+    int stepsPerSecond = int(std::lround(1 / s.timestep));
+    if (ImGui::InputInt("Steps per second", &stepsPerSecond, s.fps, 10 * s.fps, ImGuiInputTextFlags_EnterReturnsTrue)) {
+      stepsPerSecond = std::max(s.fps, int(std::lround(double(stepsPerSecond) / s.fps)) * s.fps);
+      s.timestep = 1.0 / stepsPerSecond;
+      changed = true;
+    }
+    ImGui::TextDisabled("Any multiple of the fps (Enter); water: see Water > Timestep notes.");
     changed |= drag3("Gravity", s.gravity);
     changed |= dragD("Ground z", s.ground_z);
     changed |= ImGui::SliderInt("Contact iterations", &s.solver_iterations, 1, 100);
@@ -284,6 +329,68 @@ struct App {
     changed |= ImGui::Checkbox("Fruit biting", &s.enable_biting);
     changed |= dragD("Bite rate (m/s)", s.bite_rate, .001f, 0, 10);
     changed |= dragD("Bite reach (m)", s.bite_distance, .001f, 0, 10);
+    ImGui::SeparatorText("Soft fruit (FEM)");
+    changed |= ImGui::SliderInt("Mesh refinement", &s.fruit_mesh_refinement, 0, 3);
+    changed |= ImGui::SliderInt("Mesh layers", &s.fruit_mesh_layers, 1, 6);
+    ImGui::TextDisabled("Fruit with a deformable material is a tet-mesh ball (1, 3: 127 vertices, 560 tets).");
+  }
+
+  // The scene's water: basin, water block, fountain and PBF settings (saved with the scene).
+  void waterUi(bool& changed) {
+    bool has = scene.water.has_value();
+    if (ImGui::Checkbox("Water (basin with a fountain)", &has)) {
+      if (has) scene.water = fft::loadFluidScene((root / "scenes" / "fountain.json").string());
+      else scene.water.reset();
+      changed = true;
+    }
+    if (!scene.water) {
+      ImGui::TextDisabled("Adds the fountain basin of fft_fluid at the origin (scenes/fountain.json).");
+      return;
+    }
+    auto& w = *scene.water;
+    w.fps = scene.fps, w.timestep = scene.timestep, w.gravity = scene.gravity, w.groundZ = scene.ground_z;
+    changed |= ImGui::Checkbox("Water on the GPU (if available)", &scene.water_on_gpu);
+    ImGui::SeparatorText("Water block and particles");
+    changed |= drag3("Water block min", w.waterMin);
+    changed |= drag3("Water block max", w.waterMax);
+    double h = w.material.smoothing_radius;
+    static constexpr double kSmallestH = .03, kLargestH = .15;
+    if (ImGui::SliderScalar("Particle size h (m)", ImGuiDataType_Double, &h, &kSmallestH, &kLargestH, "%.3f") && h > 0) {
+      w.tuning.relaxation *= std::pow(w.material.smoothing_radius / h, 2);  // epsilon ~ 1/h^2 (as fft_fluid)
+      w.material.smoothing_radius = h;
+      changed = true;
+    }
+    double spacing = h / 2, volume = (w.waterMax - w.waterMin).prod();
+    ImGui::TextDisabled("Spacing %.3f m, about %.0f k particles; epsilon follows (h0/h)^2.", spacing, volume / std::pow(spacing, 3) / 1000);
+    changed |= ImGui::SliderInt("PBF iterations per step", &w.material.iterations, 1, 16);
+    changed |= dragD("XSPH viscosity c (per step)", w.material.viscosity, .001f, 0, .5);
+    int steps = int(std::lround(1 / scene.timestep)), perSecond = steps * w.material.iterations;
+    ImGui::Text("%d steps/s x %d iterations = %d constraint iterations per second", steps, w.material.iterations, perSecond);
+    if (steps > 600)
+      ImGui::TextColored({1, .6f, .2f, 1}, "Above 600 steps/s the water is not well behaved (README, \"Sticky water and cohesion\").");
+    else if (perSecond < 480)
+      ImGui::TextColored({1, .6f, .2f, 1}, "Few iterations per second: the water compresses (~10%% at 240/s). Raise them.");
+    ImGui::SeparatorText("Fountain");
+    changed |= ImGui::Checkbox("Fountain on", &w.fountain.enabled);
+    changed |= drag3("Nozzle", w.fountain.nozzle);
+    changed |= dragD("Jet speed (m/s)", w.fountain.speed, .05f, 0, 20);
+    changed |= dragD("Jet radius (m)", w.fountain.radius, .005f, .01, 1);
+    ImGui::TextDisabled(w.hasDrain ? "Drain open: water through the grate is pumped back by the fountain." : "No drain: the fountain has no water to pump.");
+    if (ImGui::TreeNode("PBF tuning and coupling")) {
+      auto& t = w.tuning;
+      changed |= dragD("epsilon (relaxation)", t.relaxation, 10, 0, 1e7);
+      changed |= dragD("k (artificial pressure)", t.tensileStrength, 1e-5f, 0, 1);
+      changed |= dragD("delta q (x h)", t.tensileDistance, .01f, 0, 1);
+      changed |= ImGui::SliderInt("n", &t.tensileExponent, 1, 8);
+      changed |= dragD("water -> body share", t.bodyCoupling, .01f, 0, 1);
+      changed |= dragD("cohesion", t.cohesion, .01f, 0, 1);
+      changed |= dragD("cohesion: dt exponent p", t.cohesionExponent, .1f, 0, 4);
+      changed |= dragD("ground friction mu (water)", t.groundFriction, .01f, 0, 2);
+      changed |= dragD("soft fruit particle density", t.deformableSampling, .05f, 1, 3);
+      changed |= dragD("remove water beyond (m, -1 off)", w.removeWaterBeyond, .01f, -1, 100);
+      ImGui::TextDisabled("Details: README, sections on the fluid lab (the same water).");
+      ImGui::TreePop();
+    }
   }
 
   // The ground's material: a RIGID material, or none (a body on the ground then uses its own
@@ -354,12 +461,18 @@ struct App {
     else changed |= dragD("Radius", b.radius, .005f, 1e-4, 100);
     changed |= dragD("Mass (kg)", b.mass, .01f, 1e-6, 1e6);
     ImGui::TextDisabled("Mass is this body's own (volume %.4g m^3, i.e. %.0f kg/m^3).", volume(b), b.mass / volume(b));
-    if (!b.material.empty())
-      if (auto* r = std::get_if<fft::RigidMaterial>(&scene.materials.at(b.material)))
-        if (ImGui::Button("Mass = material density x volume")) {
-          b.mass = r->density * volume(b);
-          changed = true;
-        }
+    if (!b.material.empty()) {
+      const auto& m = scene.materials.at(b.material);
+      double density = std::holds_alternative<fft::RigidMaterial>(m) ? std::get<fft::RigidMaterial>(m).density
+                       : std::holds_alternative<fft::DeformableMaterial>(m) ? std::get<fft::DeformableMaterial>(m).density : 0;
+      if (std::holds_alternative<fft::DeformableMaterial>(m))
+        ImGui::TextDisabled(b.kind == "fruit" && b.shape == "sphere" ? "Soft fruit: simulated as an FEM mesh; its mass comes from the material's density."
+                                                                     : "A deformable material needs kind fruit and shape sphere.");
+      if (density > 0 && ImGui::Button("Mass = material density x volume")) {
+        b.mass = density * volume(b);
+        changed = true;
+      }
+    }
 
     // A solid material supplies friction and restitution, so only show them without one.
     bool hasSolidMaterial = !b.material.empty() && std::holds_alternative<fft::RigidMaterial>(scene.materials.at(b.material));
@@ -386,6 +499,18 @@ struct App {
     addButton("+ Sphere", "rigid", "sphere");
     ImGui::SameLine();
     addButton("+ Fruit", "fruit", "sphere");
+    ImGui::SameLine();
+    if (ImGui::Button("+ Soft fruit")) {
+      if (!scene.materials.contains("fruit_flesh")) {
+        fft::DeformableMaterial flesh;
+        flesh.density = 700, flesh.youngs_modulus = 1e5;
+        scene.materials["fruit_flesh"] = flesh;
+      }
+      addBody("fruit", "sphere");
+      auto& b = scene.bodies.back();
+      b.material = "fruit_flesh", b.radius = .12, b.mass = 700 * volume(b);
+      changed = true;
+    }
     ImGui::SameLine();
     addButton("+ Fly", "fly", "sphere");
 
@@ -476,15 +601,17 @@ struct App {
       changed |= dragD("Viscosity", f->viscosity, .001f, 0, 10);
       changed |= dragD("Kernel radius", f->smoothing_radius, .001f, 1e-6, 10);
       changed |= ImGui::SliderInt("Iterations", &f->iterations, 1, 50);
-      ImGui::TextDisabled("FluidSolver not implemented yet");
+      ImGui::TextDisabled("Not used by bodies: the scene's water is set under Water (and below).");
     } else if (auto* d = std::get_if<fft::DeformableMaterial>(&m)) {
       changed |= dragD("Density", d->density, 1, 1e-6, 1e5);
       changed |= dragD("Young's modulus (Pa)", d->youngs_modulus, 1000, 1, 1e10);
       changed |= dragD("Poisson ratio", d->poisson_ratio, .005f, 0, .49);
       changed |= dragD("Damping (s)", d->damping, .001f, 0, 10);
+      changed |= dragD("Mass damping (1/s)", d->mass_damping, .01f, 0, 100);
       changed |= dragD("Yield strength (Pa)", d->yield_strength, 100, 0, 1e9);
       changed |= dragD("Hardening (Pa)", d->hardening, 100, 0, 1e9);
-      ImGui::TextDisabled("Not in this scene yet: try fft_deform / fft_deform_fluid");
+      changed |= dragD("Friction", d->friction, .01f, 0, 10);
+      ImGui::TextDisabled("Soft fruit: a fruit body with this material is an FEM mesh (corotational).");
     }
   }
 
@@ -497,9 +624,15 @@ struct App {
     };
     addButton("+ Solid", "solid", fft::RigidMaterial{});
     ImGui::SameLine();
-    addButton("+ Fluid", "fluid", fft::FluidMaterial{});
-    ImGui::SameLine();
-    addButton("+ Deformable", "deformable", fft::DeformableMaterial{});
+    addButton("+ Deformable (soft fruit)", "deformable", fft::DeformableMaterial{});
+    if (scene.water && ImGui::TreeNode("scene water  (fluid, the Water section)")) {
+      auto& m = scene.water->material;
+      changed |= dragD("Rest density (kg/m^3)", m.rest_density, 1, 1, 1e5);
+      changed |= dragD("Viscosity (XSPH c)", m.viscosity, .001f, 0, .5);
+      changed |= ImGui::SliderInt("Iterations", &m.iterations, 1, 16);
+      ImGui::TextDisabled("Particle size, fountain and tuning: Water.");
+      ImGui::TreePop();
+    }
 
     for (auto it = scene.materials.begin(); it != scene.materials.end();) {
       auto& [name, m] = *it;
@@ -555,7 +688,7 @@ struct App {
 
     ImGui::Text("Frame %d / %d  (%.2f s of %.2f s)", frame, scene.frames, (frame - 1.0) / scene.fps,
                 (scene.frames - 1.0) / scene.fps);
-    if (sim) ImGui::Text("Physics: step %ld, t = %.4f s (dt = %.4g s)", sim->steps, sim->time(), scene.timestep);
+    if (sim) ImGui::Text("Physics: step %ld, t = %.4f s (dt = %.4g s), %.2f ms per step", sim->steps, sim->time(), scene.timestep, msPerStep);
     if (playing && behindRealTime) ImGui::TextColored({1, .6f, .2f, 1}, "Slower than real time: playing in slow motion");
   }
 
@@ -597,6 +730,41 @@ struct App {
     ImGui::Checkbox("Blender: render PNG frames in the background (no window)", &blenderBackground);
   }
 
+  // The running (or replayed) water: what is drawn, its density error, the coupled bodies and the
+  // live tuning (not saved: the Water section holds the scene's values).
+  void liveWaterUi() {
+    if (replayView.replay.active) {
+      replayView.replay.world.panel(nullptr);
+      return;
+    }
+    world.panel(&*sim);
+    if (sim->soft) {
+      ImGui::Text("Soft fruit: %zu", sim->soft->fruits.size());
+      for (const auto& f : sim->soft->fruits)
+        ImGui::TextDisabled("  %s: radius %.3f m, mass %.2f kg, height %.0f%% of its diameter", sim->world.bodies[f.body].id.c_str(),
+                            f.radius, f.mesh.totalMass(), 100 * f.mesh.extent(2) / (2 * f.radius));
+    }
+    if (!sim->water) return;
+    auto& water = *sim->water;
+    auto& solver = *water.solver;
+    ImGui::Text("Water: %zu particles (%zu in the drain), %s", solver.size(), solver.drainedCount(),
+                solver.device() == fft::FluidSolver::Device::Gpu ? "GPU" : "CPU");
+    ImGui::Text("Bodies coupled with the water now: %zu (of those near the basin, at most 64)", water.coupled.size());
+    for (size_t k = 0; k < water.coupled.size(); ++k)
+      ImGui::TextDisabled("  %s: water force up %.1f N (weight %.1f N)", sim->world.bodies[water.coupled[k]].id.c_str(),
+                          solver.bodyForce(k).z(), sim->world.bodies[water.coupled[k]].mass * -scene.gravity.z());
+    if (ImGui::TreeNode("Live tuning (not saved)")) {
+      ImGui::Checkbox("Fountain on", &water.fountain->enabled());
+      auto& t = solver.tuning;
+      dragD("epsilon (relaxation)", t.relaxation, 10, 0, 1e7);
+      dragD("k (artificial pressure)", t.tensileStrength, 1e-5f, 0, 1);
+      dragD("water -> body share", t.bodyCoupling, .01f, 0, 1);
+      liveCohesion.ui(solver, scene.timestep);
+      liveEscaped.ui(solver);
+      ImGui::TreePop();
+    }
+  }
+
   // Replay a run in Polyscope without simulating; cameras; video recording.
   void replayUi() {
     fft_view::Replay& r = replayView.replay;
@@ -604,7 +772,8 @@ struct App {
       ImGui::BeginDisabled(runFrames.size() < 2);
       if (ImGui::Button("Replay the current run")) {
         playing = false;
-        r.open(runScene, runFrames, runSaved ? fs::path(savedRunDir) : fs::path(), runSaved ? fs::path(savedRunDir).filename().string() : "the current run");
+        if (waterOut) waterOut->flush();
+        r.open(runScene, runFrames, runSaved ? fs::path(savedRunDir) : fs::path(), runSaved ? fs::path(savedRunDir).filename().string() : "the current run", runWater);
         replayView.loadCamera();
       }
       ImGui::EndDisabled();
@@ -616,7 +785,7 @@ struct App {
         std::ifstream in(dir / "animation.json");
         nlohmann::json animation = nlohmann::json::parse(in);
         playing = false;
-        r.open(s, animation["frames"], dir, selectedRun);
+        r.open(s, animation["frames"], dir, selectedRun, dir / "water.bin");
         replayView.loadCamera();
       }
       ImGui::EndDisabled();
@@ -652,6 +821,7 @@ struct App {
       bool changed = false;
       if (ImGui::CollapsingHeader("Settings")) settingsUi(changed);
       if (ImGui::CollapsingHeader("Materials")) materialsUi(changed);
+      if (ImGui::CollapsingHeader("Water")) waterUi(changed);
       if (ImGui::CollapsingHeader("Bodies", ImGuiTreeNodeFlags_DefaultOpen)) bodiesUi(changed);
       if (changed) {
         if (replayView.replay.active) replayView.close();  // editing the scene ends a replay
@@ -661,6 +831,8 @@ struct App {
 
       ImGui::SeparatorText("Renderer");
       renderUi();
+      if ((sim && (sim->water || sim->soft)) || (replayView.replay.active && replayView.replay.water))
+        if (ImGui::CollapsingHeader("Water and soft fruit (live)", ImGuiTreeNodeFlags_DefaultOpen)) liveWaterUi();
       ImGui::SeparatorText("Runs");
       runsUi();
       if (ImGui::CollapsingHeader("Replay, camera and video", ImGuiTreeNodeFlags_DefaultOpen)) replayUi();

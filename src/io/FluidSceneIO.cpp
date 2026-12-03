@@ -19,7 +19,11 @@ json readJson(const fs::path& path) {
 
 FluidScene loadFluidScene(const std::string& file) {
   fs::path path(file);
-  json j = readJson(path);
+  return parseFluidScene(readJson(path), path.parent_path(), path.string());
+}
+
+FluidScene parseFluidScene(const json& j, const fs::path& directory, const std::string& name) {
+  fs::path path = fs::path(name);  // only for error messages
   FluidScene s;
   s.source = j;
 
@@ -54,8 +58,9 @@ FluidScene loadFluidScene(const std::string& file) {
   if (!(s.tuning.deformableSampling > 0)) throw std::runtime_error("\"deformable_sampling\" must be > 0 in " + path.string());
   if (s.tuning.groundFriction < 0) throw std::runtime_error("\"ground_friction\" must be >= 0 in " + path.string());
 
-  // The basin model lives in its own asset file; its path is relative to the scene file.
-  json basin = readJson(path.parent_path() / j.at("basin").get<std::string>());
+  // The basin model lives in its own asset file (its path relative to the scene file), or is
+  // written inline as an object (saved runs and the fft_app scene).
+  json basin = j.at("basin").is_object() ? j.at("basin") : readJson(directory / j.at("basin").get<std::string>());
   s.basinSource = basin;
   for (const auto& box : basin.at("solids")) s.solids.push_back({readVec3(box.at("min")), readVec3(box.at("max"))});
   // "drain": "plugged" closes the hole with the basin's plug box, so the pool keeps its
@@ -104,5 +109,32 @@ FluidScene loadFluidScene(const std::string& file) {
     s.motion.push_back(k);
   }
   return s;
+}
+
+namespace {
+json vec(const Vec3& v) { return {v.x(), v.y(), v.z()}; }
+json box(const SolidBox& b) { return {{"min", vec(b.min)}, {"max", vec(b.max)}}; }
+}  // namespace
+
+json fluidSceneToJson(const FluidScene& s) {
+  json solids = json::array();
+  for (const SolidBox& b : s.solids) solids.push_back(box(b));
+  json basin = {{"solids", solids}};
+  if (s.hasDrain) basin["drain"] = box(s.drain);
+  const auto& t = s.tuning;
+  json j = {{"settings", {{"fps", s.fps}, {"timestep", s.timestep}, {"gravity", vec(s.gravity)}, {"ground_z", s.groundZ},
+                          {"remove_water_beyond", s.removeWaterBeyond}}},
+            {"material", {{"density", s.material.rest_density}, {"viscosity", s.material.viscosity},
+                          {"smoothing_radius", s.material.smoothing_radius}, {"iterations", s.material.iterations}}},
+            {"tuning", {{"epsilon", t.relaxation}, {"k", t.tensileStrength}, {"delta_q", t.tensileDistance},
+                        {"n", t.tensileExponent}, {"body_coupling", t.bodyCoupling}, {"ground_friction", t.groundFriction},
+                        {"deformable_sampling", t.deformableSampling}, {"cohesion", t.cohesion},
+                        {"cohesion_exponent", t.cohesionExponent}, {"cohesion_reference_timestep", t.cohesionReferenceTimestep}}},
+            {"basin", basin},  // inline, with the drain plug already among the solids if it was plugged
+            {"drain", "open"},
+            {"water_block", {{"min", vec(s.waterMin)}, {"max", vec(s.waterMax)}}},
+            {"fountain", {{"enabled", s.fountain.enabled}, {"nozzle", vec(s.fountain.nozzle)},
+                          {"direction", vec(s.fountain.direction)}, {"speed", s.fountain.speed}, {"radius", s.fountain.radius}}}};
+  return j;
 }
 }

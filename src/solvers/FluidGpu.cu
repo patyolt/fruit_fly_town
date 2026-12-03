@@ -74,7 +74,7 @@ void FluidGpu::release() {
                      water.bucketStart, water.bucketEnd, water.neighbourCount, water.neighbours, water.wallCount,
                      water.walls,     water.bodyCount,  water.bodyNeighbours, wallX,          wallStart,
                      wallEnd,         sortKeys,         bodies.body,      (void*)bodies.local, (void*)bodies.owner,
-                     (void*)bodies.weight, bodies.x,    bodies.bucket,    bodies.sorted,     bodies.bucketStart,
+                     (void*)bodies.weight, (void*)bodies.reach, bodies.x,    bodies.bucket,    bodies.sorted,     bodies.bucketStart,
                      bodies.bucketEnd, bodySortKeys,    respawnBuffer,    bodies.reaction};
   for (void* buffer : buffers) cudaFree(buffer);
   water = {};
@@ -132,12 +132,15 @@ void FluidGpu::upload(const Water& host, const Wall& hostWall, const Bodies& hos
   F3* local = allocate<F3>(nb);
   int* owner = allocate<int>(nb);
   float* weight = allocate<float>(nb);
+  float* reach = allocate<float>(nb);
   toGpu(local, hostBodies.local, nb);
   toGpu(owner, hostBodies.owner, nb);
   toGpu(weight, hostBodies.weight, nb);
+  toGpu(reach, hostBodies.reach, nb);
   bodies.local = local;
   bodies.owner = owner;
   bodies.weight = weight;
+  bodies.reach = reach;
   bodies.x = allocate<F3>(nb);
   bodies.reaction = allocate<long long>(3 * nb);
   bodies.bucket = allocate<uint32_t>(nb);

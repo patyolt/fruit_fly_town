@@ -46,6 +46,9 @@ class DeformableBody {
 
   // Moving the whole body
   void translate(const Vec3& offset);
+  // Shrinks or grows the body by `factor` (e.g. a fruit being eaten): the rest shape about its
+  // centroid and the current shape about the centre of mass; masses follow (same density).
+  void scale(double factor);
   void setVelocity(const Vec3& velocity);
 
   // Diagnostics

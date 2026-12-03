@@ -28,6 +28,8 @@ struct Body {
   std::string fly_type = "thruster";  // flies only: thruster | drifter (FlyController)
   bool removed = false;         // runtime only (not saved): an eaten fruit, out of the simulation:
                                 // no gravity, motion or contacts, invisible to flies and the viewer
+  bool soft = false;            // runtime only: the stand-in of a soft (FEM) fruit (SoftFruits):
+                                // moved by its mesh, skipped by the rigid solver, seen by flies
 
   double inverseMass() const { return fixed ? 0 : 1 / mass; }
   Vec3 localInertia() const;               // principal moments about the body's own axes (kg m^2)
@@ -37,5 +39,7 @@ struct Body {
   // normal where p leaves the body fastest (a box: its nearest face) and `depth` how far
   // inside p is along it (m).
   bool contains(const Vec3& p, Vec3& normal, double& depth) const;
+  // Axis-aligned bounding box of the sphere or the rotated box.
+  void bounds(Vec3& lo, Vec3& hi) const;
 };
 }

@@ -49,6 +49,7 @@ FFT_HD inline F3 rotate(Quat q, F3 v) {
   F3 t = 2.0f * cross(u, v);
   return v + q.w * t + cross(u, t);
 }
+FFT_HD inline F3 unrotate(Quat q, F3 v) { return rotate({q.w, -q.x, -q.y, -q.z}, v); }  // world -> body frame
 // Turns q by the small rotation vector theta: q + 1/2 (0, theta) q, normalised.
 FFT_HD inline Quat turn(Quat q, F3 theta) {
   F3 u = {q.x, q.y, q.z};
@@ -96,7 +97,7 @@ FFT_HD inline F3 fromFixed(const long long* sum) {
 
 // ---------------------------------------------------------------- settings and data
 constexpr int kMaxSolids = 32;
-constexpr int kMaxBodies = 16;
+constexpr int kMaxBodies = 64;   // rigid bodies coupled at the same time (the caller picks the ones near the water)
 constexpr int kMaxNeighbours = 64;       // per particle and per kind (water / wall / body)
 constexpr uint32_t kNoBucket = 0xffffffffu;
 constexpr int kDeformable = -1;          // owner of body particles that belong to a deformable body
@@ -154,7 +155,7 @@ struct Wall {
   const int *bucketStart, *bucketEnd;
 };
 
-// One rigid body as the fluid sees it (a sphere for now). The pose is the body's predicted
+// One rigid body as the fluid sees it (a sphere or a box). The pose is the body's predicted
 // pose for this step; the fluid moves it by `moved` and turns it by `turned`, which the host
 // turns into velocity changes (moved / dt, turned / dt) after the step.
 struct RigidBody {
@@ -162,7 +163,9 @@ struct RigidBody {
   Quat rotation;
   float inverseMass;         // 0 = fixed or kinematic: pushes water, measures the force, never moves
   float inverseInertia[9];   // world space, row major
-  float radius;
+  float radius;              // spheres
+  int box;                   // 1: a box with half edges halfSize (body frame), 0: a sphere
+  F3 halfSize;
   F3 moved, turned;          // total correction of this step
   long long push[6];         // water reaction of the current iteration: linear, angular (kg m)
   long long reaction[6];     // water reaction summed over the step
@@ -178,6 +181,7 @@ struct Bodies {
   const F3* local;      // offset from the centre, body frame
   const int* owner;     // body index, or kDeformable (position set by the host)
   const float* weight;  // mass-equivalent volume weight psi (= water mass for one rest volume)
+  const float* reach;   // deformable particles: keep-out distance as a multiple of one spacing (shrinks with a bitten fruit)
   F3* x;                // world position
   long long* reaction;  // deformable particles: water reaction summed over the step (3 per particle, kg m)
   uint32_t* bucket;
@@ -247,17 +251,28 @@ FFT_HD inline F3 keepOutOfSolids(const Params& c, F3 p) {
   return p;
 }
 
-// Keeps a water particle `radius` outside every sphere; the push -m delta goes to the body.
-// It acts along the normal through the centre, so it has no torque on a sphere. Deformable
-// body particles lie half a spacing inside the body surface, so water particle i keeps one
-// spacing (2 radius) away from each of its deformable neighbours; the push goes to that
-// particle.
+// Keeps a water particle `radius` outside every rigid body near it; the push -m delta goes to
+// the body. Only bodies with a surface particle among i's neighbours are tested (they are the
+// only ones within reach), so the cost does not grow with the number of bodies. A sphere is
+// pushed along the normal through its centre (no torque); a box through the nearest face of
+// its grown box, with the torque about its centre. Deformable body particles lie half a
+// spacing inside the body surface, so water particle i keeps one spacing (2 radius) away from
+// each of its deformable neighbours; the push goes to that particle.
 FFT_HD inline F3 keepOutOfBodies(int i, Water w, const Params& c, Bodies b, F3 p) {
+  int near[8], nearCount = 0;  // the rigid bodies among the neighbours (a few at most)
+  for (int n = 0; n < w.bodyCount[i]; ++n) {
+    int k = w.bodyNeighbours[i * kMaxNeighbours + n];
+    int owner = b.owner[k];
+    if (owner == kDeformable) continue;
+    bool seen = false;
+    for (int m = 0; m < nearCount; ++m) seen |= near[m] == owner;
+    if (!seen && nearCount < 8) near[nearCount++] = owner;
+  }
   for (int n = 0; n < w.bodyCount[i]; ++n) {
     int k = w.bodyNeighbours[i * kMaxNeighbours + n];
     if (b.owner[k] != kDeformable) continue;
     F3 d = p - b.x[k];
-    float minimum = 2 * c.radius, distance2 = dot(d, d);
+    float minimum = 2 * c.radius * b.reach[k], distance2 = dot(d, d);
     if (distance2 >= minimum * minimum) continue;
     float distance = sqrtf(distance2);
     F3 normal = distance > 1e-6f ? (1.0f / distance) * d : F3{0, 0, 1};
@@ -265,9 +280,26 @@ FFT_HD inline F3 keepOutOfBodies(int i, Water w, const Params& c, Bodies b, F3 p
     p += delta;
     atomicAddFixed(b.reaction + 3 * k, -c.mass * delta);
   }
-  for (int k = 0; k < b.count; ++k) {
-    RigidBody* body = &b.body[k];
+  for (int m = 0; m < nearCount; ++m) {
+    RigidBody* body = &b.body[near[m]];
     F3 d = p - body->centre;
+    if (body->box) {
+      F3 q = unrotate(body->rotation, d);  // body frame
+      float e[3] = {body->halfSize.x + c.radius, body->halfSize.y + c.radius, body->halfSize.z + c.radius};
+      float v[3] = {q.x, q.y, q.z};
+      if (fabsf(v[0]) >= e[0] || fabsf(v[1]) >= e[1] || fabsf(v[2]) >= e[2]) continue;
+      int axis = 0;
+      for (int a = 1; a < 3; ++a)
+        if (e[a] - fabsf(v[a]) < e[axis] - fabsf(v[axis])) axis = a;
+      float out[3] = {0, 0, 0};
+      out[axis] = (v[axis] >= 0 ? 1.0f : -1.0f) * (e[axis] - fabsf(v[axis]));
+      F3 delta = rotate(body->rotation, F3{out[0], out[1], out[2]});
+      p += delta;
+      F3 reaction = -c.mass * delta;
+      atomicAddFixed(body->push, reaction);
+      atomicAddFixed(body->push + 3, cross(d, reaction));
+      continue;
+    }
     float minimum = body->radius + c.radius, distance2 = dot(d, d);
     if (distance2 >= minimum * minimum) continue;
     float distance = sqrtf(distance2);

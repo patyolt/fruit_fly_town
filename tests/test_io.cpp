@@ -95,8 +95,41 @@ int main() {
   sim.advanceTo(1.0);
   require(sim.steps == std::lround(1.0 / scene.timestep) && near(sim.time(), 1.0), "advanceTo must take whole steps");
 
-  // 7. Unfinished solvers refuse to run instead of faking results.
-  require(throws([&] { fft::Simulation sim(scene, "fluid"); }), "Unimplemented fluid solver must not run");
+  // 7. Water is the scene's "water" section, not a body material; module "fluid" without water
+  //    just runs the rigid bodies.
+  require(!fft::Simulation(scene, "fluid").water, "No water section: no water");
   scene.bodies[0].material = "water";
   require(throws([&] { fft::Simulation sim(scene); }), "Body with fluid material must not run silently");
+
+  // 8. Water and soft fruit: an inline water section and a DEFORMABLE fruit survive a save/load
+  //    round trip, and the simulation builds the water, the soft fruit and the basin's walls.
+  {
+    fft::Scene w;
+    w.timestep = 1.0 / 240;
+    w.materials["flesh"] = fft::DeformableMaterial{};
+    fft::Body fruit;
+    fruit.id = "plum", fruit.kind = "fruit", fruit.shape = "sphere", fruit.radius = .12, fruit.material = "flesh";
+    fruit.position = {0, 0, .8};
+    w.bodies = {fruit};
+    fft::FluidScene water;
+    water.solids = {{{-.5, -.5, 0}, {.5, .5, .15}}, {{-.5, -.5, .15}, {-.4, .5, .6}}, {{.4, -.5, .15}, {.5, .5, .6}},
+                    {{-.4, -.5, .15}, {.4, -.4, .6}}, {{-.4, .4, .15}, {.4, .5, .6}}};
+    water.waterMin = {-.4, -.4, .15}, water.waterMax = {.4, .4, .4};
+    water.fountain.enabled = false;
+    water.tuning.cohesionExponent = 2;
+    w.water = water;
+    w.water_on_gpu = false;
+    fft::Scene back = fft::parseScene(fft::sceneToJson(w));
+    require(back.water && back.water->solids.size() == 5 && near(back.water->tuning.cohesionExponent, 2) &&
+                !back.water->fountain.enabled && near(back.water->waterMax.z(), .4),
+            "Water section must survive a round trip");
+    require(std::holds_alternative<fft::DeformableMaterial>(back.materials.at("flesh")), "Deformable material must survive");
+    fft::Simulation sim(back);
+    require(sim.water && sim.soft && sim.soft->fruits.size() == 1, "Simulation must build the water and the soft fruit");
+    int basinBoxes = 0;
+    for (const auto& b : sim.world.bodies) basinBoxes += b.kind == "basin" && b.fixed;
+    require(basinBoxes == 5, "The basin's boxes must be fixed rigid bodies");
+    for (int n = 0; n < 48; ++n) sim.step();
+    require(sim.world.bodies[0].position.allFinite() && sim.world.bodies[0].position.z() < .8, "The soft fruit must fall");
+  }
 }

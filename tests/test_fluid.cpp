@@ -175,18 +175,6 @@ int main() {
     require(settle(3) == settle(0), "Cohesion: at 240 steps/s the automatic scaling must change nothing");
   }
 
-  // 5. The fluid is not coupled to the rigid-body scene yet and must say so.
-  {
-    fft::Scene scene;
-    bool threw = false;
-    try {
-      fft::FluidSolver{}.step(scene, 0.01);
-    } catch (...) {
-      threw = true;
-    }
-    require(threw, "Rigid-scene coupling must fail loudly until implemented");
-  }
-
   // 6. GPU and CPU run the same per-particle code, so they must agree. Summation order can
   //    differ slightly, so compare after a few steps and the settled state statistically.
   //    Skipped on machines without CUDA or an NVIDIA GPU.

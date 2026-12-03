@@ -37,6 +37,23 @@ DeformableBody::DeformableBody(const TetMesh& mesh, const DeformableMaterial& ma
   computeMasses();
 }
 
+// Under a uniform scale f of the rest shape, D_m scales by f, so D_m^-1 and the strain matrix
+// B (shape function gradients) scale by 1/f and the rest volumes by f^3.
+void DeformableBody::scale(double factor) {
+  if (!(factor > 0)) throw std::runtime_error("DeformableBody::scale: the factor must be positive");
+  Vec3 restCentre = Vec3::Zero();
+  for (const Vec3& p : restMesh.vertices) restCentre += p / double(restMesh.vertices.size());
+  for (Vec3& p : restMesh.vertices) p = restCentre + factor * (p - restCentre);
+  Vec3 centre = centreOfMass();
+  for (Vec3& p : x) p = centre + factor * (p - centre);
+  for (size_t t = 0; t < restMesh.tets.size(); ++t) {
+    dmInverse[t] /= factor;
+    strainB[t] /= factor;
+    restVolumes[t] *= factor * factor * factor;
+  }
+  computeMasses();
+}
+
 void DeformableBody::setMaterial(const DeformableMaterial& material) {
   if (!material.valid()) throw std::runtime_error("Invalid deformable material");
   mat = material;

@@ -1,7 +1,6 @@
 #pragma once
 #include "fft/interactions/DeformableContact.hpp"
 #include "fft/model/DeformableBody.hpp"
-#include "fft/model/Scene.hpp"
 #include <vector>
 namespace fft {
 
@@ -47,7 +46,5 @@ class DeformableSolver {
   // Return mapping of every tet at the current positions; returns how many tets yielded.
   static int updatePlasticity(DeformableBody& body);
 
-  // Deformable bodies are not part of the fft_app scene yet (use fft_deform): throws.
-  void step(Scene& scene, double dt) const;
 };
 }

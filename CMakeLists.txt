@@ -13,7 +13,7 @@ if(CCACHE_PROGRAM)
 endif()
 # One class per file: each solver, material, agent and interaction is its own .hpp/.cpp.
 add_library(fft_core STATIC
-  src/model/Body.cpp src/model/Scene.cpp src/model/Simulation.cpp
+  src/model/Body.cpp src/model/Scene.cpp src/model/Simulation.cpp src/model/SoftFruits.cpp src/model/SceneWater.cpp
   src/materials/RigidMaterial.cpp src/materials/FluidMaterial.cpp src/materials/DeformableMaterial.cpp
   src/materials/HyperelasticMaterial.cpp
   src/model/TetMesh.cpp src/model/DeformableBody.cpp src/model/DeformableSimulation.cpp
@@ -21,7 +21,7 @@ add_library(fft_core STATIC
   src/solvers/RigidBodySolver.cpp src/solvers/BoxContact.cpp src/solvers/FluidSolver.cpp src/solvers/DeformableSolver.cpp src/solvers/TledSolver.cpp
   src/agents/FlyController.cpp src/interactions/FruitInteraction.cpp
   src/io/SceneIO.cpp
-  src/model/FluidSimulation.cpp src/model/FountainEmitter.cpp src/io/FluidSceneIO.cpp src/io/FluidRun.cpp
+  src/model/FluidSimulation.cpp src/model/FountainEmitter.cpp src/io/FluidSceneIO.cpp src/io/FluidRun.cpp src/io/WaterFrames.cpp
   src/render/FluidSurface.cpp)
 target_include_directories(fft_core PUBLIC include)
 # Water surface for Blender: the header-only, public-domain marching cubes (and the glm
@@ -107,4 +107,8 @@ if(BUILD_TESTING)
     target_link_libraries(test_${module} PRIVATE fft_core)
     add_test(NAME ${module} COMMAND test_${module})
   endforeach()
+  add_executable(test_town tests/test_town.cpp)  # the whole scene (scenes/town_test.json)
+  target_link_libraries(test_town PRIVATE fft_core)
+  target_compile_definitions(test_town PRIVATE FFT_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+  add_test(NAME town COMMAND test_town)
 endif()

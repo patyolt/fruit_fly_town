@@ -2,12 +2,15 @@
 // saved runs (replay_view.hpp). Only drawing, no physics.
 #pragma once
 #include "fft/model/Scene.hpp"
+#include "fft/model/SolidBox.hpp"
 #include <polyscope/group.h>
 #include <polyscope/point_cloud.h>
 #include <polyscope/polyscope.h>
 #include <polyscope/surface_mesh.h>
 #include <algorithm>
 #include <cmath>
+#include <string>
+#include <vector>
 
 namespace fft_view {
 using fft::Vec3;
@@ -41,15 +44,37 @@ inline double volume(const fft::Body& b) {
 }
 
 inline glm::vec3 color(const fft::Body& b) {
+  if (b.kind == "fruit" && b.soft) return {.75f, .2f, .45f};
   if (b.kind == "fruit") return {.85f, .15f, .08f};
   if (b.kind == "fly") return {.1f, .1f, .15f};
   return {.55f, .35f, .18f};
 }
 
-// Register every body as a Polyscope structure (boxes as meshes, spheres as point clouds).
+// Boxes as one transparent mesh (the basin of the scene's water).
+inline void drawBoxes(const std::string& name, const std::vector<fft::SolidBox>& boxes, glm::vec3 colour, float transparency) {
+  Eigen::MatrixXd v(8 * boxes.size(), 3);
+  Eigen::MatrixXi f(12 * boxes.size(), 3);
+  Eigen::MatrixXi faces = boxFaces();
+  for (size_t k = 0; k < boxes.size(); ++k) {
+    fft::Body b;
+    b.shape = "box", b.position = (boxes[k].min + boxes[k].max) / 2, b.size = boxes[k].max - boxes[k].min;
+    v.middleRows(8 * long(k), 8) = boxVertices(b);
+    f.middleRows(12 * long(k), 12) = faces.array() + int(8 * k);
+  }
+  auto* mesh = polyscope::registerSurfaceMesh(name, v, f);
+  mesh->setSurfaceColor(colour);
+  mesh->setTransparency(transparency);
+}
+
+// Register every body as a Polyscope structure (boxes as meshes, spheres as point clouds), and
+// the scene's water: the basin, and (until a simulation runs) the water block it starts with.
 inline void rebuild(const fft::Scene& s) {
   polyscope::removeAllStructures();
   polyscope::removeAllGroups();
+  if (s.water) {
+    drawBoxes("basin", s.water->solids, {.62f, .6f, .56f}, .35f);
+    drawBoxes("water (start)", {{s.water->waterMin, s.water->waterMax}}, {.25f, .5f, .9f}, .25f);
+  }
   polyscope::options::groundPlaneHeightMode = polyscope::GroundPlaneHeightMode::Manual;
   polyscope::options::groundPlaneHeight = float(s.ground_z);
   // All bodies in one group: Polyscope's "Structures" panel then shows one "bodies" entry
@@ -79,8 +104,11 @@ inline void rebuild(const fft::Scene& s) {
 }
 
 // Move the registered structures to the bodies' current poses (and sizes, for shrinking fruit).
+// The basin's boxes are drawn once (rebuild); a soft fruit is drawn by its mesh (world_view.hpp)
+// once that exists, so its sphere is hidden then.
 inline void update(const fft::Scene& s) {
   for (const auto& b : s.bodies) {
+    if (b.kind == "basin") continue;
     if (b.shape == "box") {
       polyscope::getSurfaceMesh(b.id)->updateVertexPositions(boxVertices(b));
     } else {
@@ -88,7 +116,7 @@ inline void update(const fft::Scene& s) {
       auto* cloud = polyscope::getPointCloud(b.id);
       cloud->updatePointPositions(p);
       cloud->setPointRadius(b.radius, false);  // fruit shrinks while bitten
-      cloud->setEnabled(!b.removed);           // and disappears once eaten
+      cloud->setEnabled(!b.removed && !(b.soft && polyscope::hasSurfaceMesh(b.id + " (soft)")));  // eaten: gone
     }
   }
 }

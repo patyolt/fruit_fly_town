@@ -1,4 +1,6 @@
 #include "fft/io/SceneIO.hpp"
+#include "fft/io/FluidSceneIO.hpp"
+#include "fft/io/WaterFrames.hpp"
 #include "fft/model/Simulation.hpp"
 #include <fcntl.h>
 #include <unistd.h>
@@ -6,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <memory>
 #include <sstream>
 #include <stdexcept>
 namespace fft {
@@ -67,6 +70,9 @@ void readSettings(const json& p, Scene& s) {
   s.fly_vision_noise = p.value("fly_vision_noise", s.fly_vision_noise);
   s.bite_rate = p.value("bite_rate", s.bite_rate);
   s.bite_distance = p.value("bite_distance", s.bite_distance);
+  s.fruit_mesh_refinement = p.value("fruit_mesh_refinement", s.fruit_mesh_refinement);
+  s.fruit_mesh_layers = p.value("fruit_mesh_layers", s.fruit_mesh_layers);
+  s.water_on_gpu = p.value("water_on_gpu", s.water_on_gpu);
 }
 
 Material readMaterial(const json& m) {
@@ -146,7 +152,10 @@ json settingsToJson(const Scene& s) {
           {"fly_clear_range", s.fly_clear_range},
           {"fly_vision_noise", s.fly_vision_noise},
           {"bite_rate", s.bite_rate},
-          {"bite_distance", s.bite_distance}};
+          {"bite_distance", s.bite_distance},
+          {"fruit_mesh_refinement", s.fruit_mesh_refinement},
+          {"fruit_mesh_layers", s.fruit_mesh_layers},
+          {"water_on_gpu", s.water_on_gpu}};
 }
 
 json materialToJson(const Material& m) {
@@ -194,9 +203,17 @@ json bodyToJson(const Body& b) {
 }  // namespace
 
 // ---------------------------------------------------------------- scene files
-Scene parseScene(const json& j) {
+Scene parseScene(const json& j, const std::string& directory) {
   Scene s;
   readSettings(j.value("settings", json::object()), s);
+  // Water: the fluid-scene format inline, or the path of a fluid scene file (relative to the
+  // scene file). Its time settings and gravity are replaced by the scene's.
+  if (j.contains("water") && !j["water"].is_null()) {
+    const json& w = j["water"];
+    s.water = w.is_string() ? loadFluidScene((fs::path(directory) / w.get<std::string>()).string())
+                            : parseFluidScene(w, fs::path(directory));
+    s.water->fps = s.fps, s.water->timestep = s.timestep, s.water->gravity = s.gravity, s.water->groundZ = s.ground_z;
+  }
   json materials = j.value("physical_materials", json::object());
   for (const auto& [name, m] : materials.items()) s.materials[name] = readMaterial(m);
   for (const auto& o : j.at("bodies")) s.bodies.push_back(readBody(o));
@@ -210,13 +227,15 @@ json sceneToJson(const Scene& s) {
   for (const auto& [name, m] : s.materials) materials[name] = materialToJson(m);
   json bodies = json::array();
   for (const auto& b : s.bodies) bodies.push_back(bodyToJson(b));
-  return {{"schema_version", 1}, {"settings", settingsToJson(s)}, {"physical_materials", materials}, {"bodies", bodies}};
+  json j = {{"schema_version", 1}, {"settings", settingsToJson(s)}, {"physical_materials", materials}, {"bodies", bodies}};
+  if (s.water) j["water"] = fluidSceneToJson(*s.water);  // inline, so the file is self-contained
+  return j;
 }
 
 Scene loadScene(const std::string& path) {
   std::ifstream file(path);
   if (!file) throw std::runtime_error("Cannot read scene: " + path);
-  return parseScene(json::parse(file));
+  return parseScene(json::parse(file), fs::path(path).parent_path().string());
 }
 
 void saveScene(const Scene& s, const std::string& path) {
@@ -228,12 +247,26 @@ void saveScene(const Scene& s, const std::string& path) {
 json snapshot(const Scene& s, int frame, double time) {
   json bodies = json::array();
   for (const auto& b : s.bodies)
-    bodies.push_back({{"id", b.id},
+    if (b.kind != "basin") bodies.push_back({{"id", b.id},
                       {"position", toJson(b.position)},
                       {"rotation", toJson(b.rotation)},
                       {"radius", b.removed ? 0. : b.radius},  // eaten fruit: drawn with radius 0
                       {"mass", b.mass}});
   return {{"frame", frame}, {"time", time}, {"bodies", bodies}};
+}
+
+json snapshot(const Simulation& sim, int frame) {
+  json j = snapshot(sim.world, frame, sim.time());
+  if (sim.soft) {
+    json soft = json::array();
+    for (const auto& f : sim.soft->fruits) {
+      json vertices = json::array();
+      for (const Vec3& p : f.mesh.x) vertices.insert(vertices.end(), {float(p.x()), float(p.y()), float(p.z())});
+      soft.push_back({{"id", sim.world.bodies[f.body].id}, {"vertices", vertices}});
+    }
+    j["soft"] = soft;
+  }
+  return j;
 }
 
 json animationJson(const Scene& s, const std::string& module, json frames) {
@@ -244,12 +277,16 @@ json animationJson(const Scene& s, const std::string& module, json frames) {
           {"frames", std::move(frames)}};
 }
 
-json simulate(const Scene& scene, const std::string& module) {
+json simulate(const Scene& scene, const std::string& module, const std::string& waterFile) {
   Simulation sim(scene, module);
-  json frames = json::array({snapshot(sim.world, 1, sim.time())});  // frame 1 is the start state
+  std::unique_ptr<WaterFrameWriter> water;
+  if (sim.water && !waterFile.empty()) water = std::make_unique<WaterFrameWriter>(waterFile);
+  json frames = json::array({snapshot(sim, 1)});  // frame 1 is the start state
+  if (water) water->append(captureWater(*sim.water->solver));
   for (int frame = 2; frame <= sim.world.frames; ++frame) {
     sim.advanceTo((frame - 1.0) / sim.world.fps);  // nearest whole step to the frame's time
-    frames.push_back(snapshot(sim.world, frame, sim.time()));
+    frames.push_back(snapshot(sim, frame));
+    if (water) water->append(captureWater(*sim.water->solver));
   }
   return animationJson(scene, module, frames);
 }
@@ -259,16 +296,20 @@ void writeRun(const Scene& initial, const json& animation, const std::string& di
   writeText((fs::path(dir) / "animation.json").string(), animation.dump());
 }
 
-std::string saveRun(const Scene& initial, const json& animation, const std::string& runsDir) {
+std::string newRunDir(const std::string& runsDir) {
   std::time_t now = std::time(nullptr);
   std::ostringstream stamp;
   stamp << std::put_time(std::localtime(&now), "%Y-%m-%d_%H-%M-%S");
-
   // Two runs in the same second get _2, _3, ... so nothing is overwritten.
   fs::path dir = fs::path(runsDir) / stamp.str();
   for (int n = 2; fs::exists(dir); ++n) dir = fs::path(runsDir) / (stamp.str() + "_" + std::to_string(n));
-
-  writeRun(initial, animation, dir.string());
+  fs::create_directories(dir);
   return dir.string();
+}
+
+std::string saveRun(const Scene& initial, const json& animation, const std::string& runsDir) {
+  std::string dir = newRunDir(runsDir);
+  writeRun(initial, animation, dir);
+  return dir;
 }
 }

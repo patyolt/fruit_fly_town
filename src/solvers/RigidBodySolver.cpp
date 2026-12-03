@@ -178,9 +178,9 @@ Bounds bounds(const Body& b) {
 std::vector<std::pair<int, int>> candidatePairs(const Scene& s) {
   int n = int(s.bodies.size());
   std::vector<Bounds> box(n);
-  std::vector<int> order;  // removed bodies (eaten fruit) take no part
+  std::vector<int> order;  // removed bodies (eaten fruit) and soft-fruit stand-ins take no part
   for (int i = 0; i < n; ++i)
-    if (!s.bodies[i].removed) box[i] = bounds(s.bodies[i]), order.push_back(i);
+    if (!s.bodies[i].removed && !s.bodies[i].soft) box[i] = bounds(s.bodies[i]), order.push_back(i);
   std::sort(order.begin(), order.end(), [&](int i, int k) { return box[i].lo.x() < box[k].lo.x(); });
   std::vector<std::pair<int, int>> pairs;
   int m = int(order.size());
@@ -206,7 +206,7 @@ std::vector<Contact> findContacts(const Scene& s, const std::vector<Solid>& soli
   bool groundHasMaterial = !s.ground_material.empty();
   for (int i = 0; i < ground; ++i) {
     const Body& b = s.bodies[i];
-    if (b.fixed || b.removed || island[i] >= 0) continue;
+    if (b.fixed || b.removed || b.soft || island[i] >= 0) continue;
     for (const Vec3& r : contactOffsets(b)) {
       double depth = s.ground_z - (b.position.z() + r.z());
       if (depth > 0) addContact(contacts, solids, ground, i, b.position + r, Vec3::UnitZ(), depth, !groundHasMaterial);
@@ -596,7 +596,7 @@ void RigidBodySolver::step(Scene& s, double dt) {
   }
 
   for (int i = 0; i < n; ++i)                                // 2. gravity
-    if (!s.bodies[i].fixed && !s.bodies[i].removed && island[i] < 0) s.bodies[i].velocity += s.gravity * dt;
+    if (!s.bodies[i].fixed && !s.bodies[i].removed && !s.bodies[i].soft && island[i] < 0) s.bodies[i].velocity += s.gravity * dt;
   for (const Contact& c : contacts) {                        // 3. velocity impulses: apply the
     applyImpulse(solids, c, c.normalImpulse * c.n + c.tangentImpulse1 * c.t1 + c.tangentImpulse2 * c.t2);
     Vec3 rolling = c.rollingImpulse1 * c.t1 + c.rollingImpulse2 * c.t2;
@@ -631,7 +631,7 @@ void RigidBodySolver::step(Scene& s, double dt) {
   }
 
   for (int i = 0; i < n; ++i)                                // 5. positions
-    if (!s.bodies[i].fixed && !s.bodies[i].removed && island[i] < 0) integratePosition(solids[i], dt);
+    if (!s.bodies[i].fixed && !s.bodies[i].removed && !s.bodies[i].soft && island[i] < 0) integratePosition(solids[i], dt);
 
   if (s.sleeping) {  // 6. islands that stayed still fall asleep
     std::vector<std::pair<int, int>> links;
@@ -664,7 +664,7 @@ void RigidBodySolver::updateSleep(Scene& s, const std::vector<std::pair<int, int
   std::vector<double> islandStill(n, 1e300);
   for (int i = 0; i < n; ++i) {
     Body& b = s.bodies[i];
-    if (b.fixed || b.removed || island[i] >= 0) continue;
+    if (b.fixed || b.removed || b.soft || island[i] >= 0) continue;
     SleepState& z = sleepStates[b.id];
     bool still = b.velocity.norm() < kSleepSpeed && b.angular_velocity.norm() < kSleepSpin;
     z.stillTime = still ? z.stillTime + dt : 0;
@@ -673,7 +673,7 @@ void RigidBodySolver::updateSleep(Scene& s, const std::vector<std::pair<int, int
   std::vector<int> label(n, -1);
   for (int i = 0; i < n; ++i) {
     Body& b = s.bodies[i];
-    if (b.fixed || b.removed || island[i] >= 0 || islandStill[root(i)] < kTimeToSleep) continue;
+    if (b.fixed || b.removed || b.soft || island[i] >= 0 || islandStill[root(i)] < kTimeToSleep) continue;
     if (label[root(i)] < 0) label[root(i)] = nextIsland++;
     b.velocity.setZero();
     b.angular_velocity.setZero();

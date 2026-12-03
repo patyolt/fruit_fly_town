@@ -3,7 +3,9 @@
 #include "fft/materials/FluidMaterial.hpp"
 #include "fft/materials/RigidMaterial.hpp"
 #include "fft/model/Body.hpp"
+#include "fft/model/FluidScene.hpp"
 #include <map>
+#include <optional>
 #include <variant>
 #include <vector>
 namespace fft {
@@ -39,6 +41,17 @@ struct Scene {
   bool enable_biting = true;
   double bite_rate = .06;        // m/s, fruit radius lost while bitten
   double bite_distance = .15;    // m, extra reach beyond fruit + fly radius
+
+  // Soft fruit: a body of kind "fruit" whose material is DEFORMABLE is a tet-mesh ball
+  // (TetMesh::sphere(radius, refinement, layers)) stepped by FEM (SoftFruits).
+  int fruit_mesh_refinement = 1;
+  int fruit_mesh_layers = 3;
+
+  // Water: a basin with water and a fountain (the fluid-scene format of fft_fluid, see
+  // docs/INTERFACES.md), coupled with the rigid bodies near it and the soft fruit. Its time
+  // settings and gravity are the scene's. Empty: no water.
+  std::optional<FluidScene> water;
+  bool water_on_gpu = true;  // when CUDA and an NVIDIA GPU are available
 
   std::map<std::string, Material> materials;  // by name, referenced from Body::material
   std::vector<Body> bodies;

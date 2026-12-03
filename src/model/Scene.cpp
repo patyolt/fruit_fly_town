@@ -28,6 +28,10 @@ void validateBody(const Body& b, const Scene& s) {
   require(b.restitution >= 0 && b.restitution <= 1, id + ": restitution must be in [0, 1]");
   require(nonNegative(b.rolling_resistance), id + ": rolling_resistance must be >= 0");
   require(b.kind != "fly" || b.fly_type == "thruster" || b.fly_type == "drifter", id + ": fly_type must be thruster or drifter");
+  if (!b.material.empty() && std::holds_alternative<DeformableMaterial>(s.materials.at(b.material)))
+    require(b.kind == "fruit" && b.shape == "sphere", id + ": a DEFORMABLE material is for soft fruit: kind fruit, shape sphere");
+  require(b.material.empty() || !std::holds_alternative<FluidMaterial>(s.materials.at(b.material)),
+          id + ": a FLUID material cannot be a body's material (water is the scene's \"water\" section)");
 }
 }  // namespace
 
@@ -54,6 +58,14 @@ void Scene::validate() const {
     auto it = materials.find(ground_material);
     require(it != materials.end() && std::holds_alternative<RigidMaterial>(it->second),
             "Ground material must be a RIGID material: " + ground_material);
+  }
+
+  require(fruit_mesh_refinement >= 0 && fruit_mesh_refinement <= 3 && fruit_mesh_layers >= 1 && fruit_mesh_layers <= 6,
+          "Fruit mesh: refinement 0..3, layers 1..6");
+  if (water) {
+    require(water->material.valid(), "Invalid water material");
+    require(!water->solids.empty(), "Water needs a basin (solids)");
+    require((water->waterMax - water->waterMin).minCoeff() > 0, "Water block: max must exceed min");
   }
 
   std::set<std::string> ids;

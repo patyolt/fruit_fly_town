@@ -3,15 +3,23 @@
 #include <nlohmann/json.hpp>
 #include <string>
 namespace fft {
-Scene parseScene(const nlohmann::json&);
+// `directory`: where relative paths in the scene (a "water" scene file) are resolved.
+Scene parseScene(const nlohmann::json&, const std::string& directory = ".");
 nlohmann::json sceneToJson(const Scene&);
 Scene loadScene(const std::string& path);
 void saveScene(const Scene&, const std::string& path);
 
-// One animation frame; `time` is the simulated time (steps * timestep) the frame shows.
+class Simulation;
+
+// One animation frame; `time` is the simulated time (steps * timestep) the frame shows. The
+// basin's boxes (kind "basin", generated from the water section) are left out.
 nlohmann::json snapshot(const Scene&, int frame, double time = 0);
+// The same for a running simulation, plus the soft fruits' mesh vertices ("soft").
+nlohmann::json snapshot(const Simulation&, int frame);
 nlohmann::json animationJson(const Scene&, const std::string& module, nlohmann::json frames);
-nlohmann::json simulate(const Scene&, const std::string& module = "all");  // whole animation, frames 1..N
+// Whole animation, frames 1..N. With water and a non-empty waterFile, the water of every frame
+// is written there (WaterFrames: water.bin of a run).
+nlohmann::json simulate(const Scene&, const std::string& module = "all", const std::string& waterFile = "");
 
 // Writes a run into dir: the exact input (scene.json) and its outcome (animation.json).
 void writeRun(const Scene& initial, const nlohmann::json& animation, const std::string& dir);
@@ -19,4 +27,6 @@ void writeRun(const Scene& initial, const nlohmann::json& animation, const std::
 // Saves a run into a new folder <runsDir>/<YYYY-MM-DD_HH-MM-SS>/ and returns its path.
 // Never overwrites an earlier run.
 std::string saveRun(const Scene& initial, const nlohmann::json& animation, const std::string& runsDir);
+// Creates and returns that new, unused run folder (for runs that stream water.bin into it).
+std::string newRunDir(const std::string& runsDir);
 }

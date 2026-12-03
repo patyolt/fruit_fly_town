@@ -10,11 +10,17 @@ gravity, ground_z, solver_iterations, ground_material, sleeping (bool, default f
 fly_vision_range, fly_clear_range, fly_vision_noise (see docs/FLIES.md), enable_biting, drifter_thrust, drifter_damping (PID damping ratio, lower = more drift),
 thruster_min_thrust, thruster_max_thrust (thrust as multiples of a
 fly's weight), thruster_flap_interval (s), bite_rate,
-bite_distance. `physical_materials`: name → `{type: RIGID|FLUID|DEFORMABLE, ...}`
+bite_distance, fruit_mesh_refinement (0–3, default 1) and fruit_mesh_layers (1–6, default 3)
+(the tet mesh of soft fruit), water_on_gpu (default true). `water` (optional): the scene's
+water, in the fluid-scene format below, inline or as the path of a fluid scene file relative to
+the scene file; its fps, timestep, gravity and ground_z are replaced by the scene's. Written
+inline (with the basin inline: `"basin": {"solids": [...], "drain": {...}}`).
+`physical_materials`: name → `{type: RIGID|FLUID|DEFORMABLE, ...}`
 (RIGID: density, friction, static_friction, restitution, rolling_resistance; FLUID: density, viscosity, smoothing_radius,
-iterations; DEFORMABLE: density, youngs_modulus (Pa; the old name `stiffness` is still
+iterations; not allowed as a body's material (the water is the `water` section); DEFORMABLE: density, youngs_modulus (Pa; the old name `stiffness` is still
 read), poisson_ratio, damping (β, s), mass_damping (α, 1/s), yield_strength (Pa, 0 =
-elastic), hardening (Pa), friction). `bodies`: unique id, optional
+elastic), hardening (Pa), friction; only for bodies of kind fruit and shape sphere: they are soft
+fruit, FEM meshes, see README). `bodies`: unique id, optional
 material, kind (rigid/fruit/fly), shape (box/sphere), position, rotation, size (full
 box dimensions), radius, mass, fixed, friction, static_friction, restitution,
 rolling_resistance (default 0 = off; spheres only), fly_type (flies: thruster | drifter, default
@@ -35,7 +41,18 @@ material references are rejected by `Scene::validate()`.
 ## Animation JSON
 
 `schema_version`, `fps`, `timestep`, `module`, `frames`. Each frame has `frame`, `time`
-(the simulated time it shows) and `bodies` with id, position, rotation, radius and mass.
+(the simulated time it shows) and `bodies` with id, position, rotation, radius and mass (a soft
+fruit: its stand-in, the centre of mass and the bitten radius; radius 0 once eaten). With soft
+fruit, `soft`: per fruit `id` and `vertices` (x, y, z of every mesh vertex, flat; the mesh is
+`TetMesh::sphere(radius, fruit_mesh_refinement, fruit_mesh_layers)` of the scene). The basin's
+boxes (runtime bodies of kind `basin`) are not in the frames.
+
+## Water of a run (`water.bin`)
+
+Beside `animation.json` when the scene has water (`fft::WaterFrames`): 8 bytes `FFTWATR1`, then
+per output frame: uint32 n, n × 3 float32 positions, n uint8 speeds (0–8 m/s, step 8/255), n int8
+density errors ρ/ρ₀ − 1 (−0.127…0.127, step 0.001). Only particles in the pool and the jet
+(not those waiting in the drain); particle order may change between frames.
 
 ## Time stepping
 
@@ -59,9 +76,9 @@ scene** writes the scene file itself.
 
 Each engine is a class with `step(Scene&, double dt)` in its own header/source pair;
 `Simulation(scene, module)` runs `all` or a single module (`rigid`, `fly`, `fruit`,
-`fluid`, `deformable`). Rigid motion always runs; fly/fruit add their engine on top.
-Unimplemented engines (fluid, deformable) throw, also when a body uses such a material;
-the fluid and deformable solvers run in their standalone apps (below).
+`fluid`, `deformable`). Rigid motion always runs; fly/fruit/fluid/deformable add their engine
+on top (`SoftFruits`, `SceneWater`; step order in `Simulation.hpp`). The standalone labs
+(below) run the fluid and deformable solvers on their own.
 Physics must not depend on Polyscope or Blender.
 
 ## Fluid scene (`fft_fluid`)
@@ -146,8 +163,12 @@ followed by `FluidSolver::step(dt, gravity, scene.bodies)`, which takes the bodi
 pose, lets the water and the bodies correct each other in every PBF iteration and writes the
 position, rotation and velocity changes back into the `Body` objects. Fixed bodies
 (`Body::fixed`, also kinematic ones) never move. `bodyForce(i)` / `bodyTorque(i)` give the
-water's force (N) and torque (N m) on body i during the last step. `step(Scene&, dt)`, used
-by `fft_app`, still throws.
+water's force (N) and torque (N m) on body i during the last step. Boxes are supported too
+(a lattice of particles inside the box within two spacings of its surface, each weighted by its
+cell volume; keep-out against the grown oriented box, with torque). `clearRigidBodies()`
+lets the coupled set change between steps (`SceneWater` couples the bodies near the water, at
+most `kMaxBodies` = 64). Deformables: `addDeformable`, `scaleDeformable` (a bitten fruit: weights
+× f², keep-out distance × f), `removeDeformable`.
 
 ## Fluid solver code (CPU and GPU)
 
