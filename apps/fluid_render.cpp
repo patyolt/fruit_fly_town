@@ -9,6 +9,7 @@
 // simulation is written to runs/fluid/latest/ until "Save run" (or auto-save) keeps it.
 #include "camera_video.hpp"
 #include "fft/io/FluidRun.hpp"
+#include "step_settings.hpp"
 #include "fft/io/FluidSceneIO.hpp"
 #include "fft/model/FluidSimulation.hpp"
 #include <polyscope/point_cloud.h>
@@ -243,6 +244,8 @@ struct App {
   std::vector<fs::path> scenes;  // scenes/*.json that are fluid scenes (have a "basin")
   int sceneIndex = 0;
   float seconds = 10;
+  fft_view::StepSettings steps;  // timestep, PBF iterations, viscosity (overrides of the scene file's)
+  std::pair<fs::path, fft::FluidScene> fileScene;  // the selected scene file's values, for the panel
   bool useGpu = fft::FluidSolver::gpuAvailable();
   bool previewSurface = false;  // reconstruct the surface of the frame shown while simulating
   std::unique_ptr<Recorder> recorder;
@@ -291,6 +294,7 @@ struct App {
 
   void startSimulation() {
     fft::FluidScene scene = fft::loadFluidScene(scenes.at(sceneIndex).string());
+    steps.apply(scene);  // also written into the run's scene.json
     replay.reset();
     polyscope::removeAllStructures();
     recorder = std::make_unique<Recorder>(scene, pickDevice(useGpu), seconds);
@@ -440,6 +444,11 @@ struct App {
       ImGui::BeginDisabled(!fft::FluidSolver::gpuAvailable());
       ImGui::Checkbox("Run on the GPU", &useGpu);
       ImGui::EndDisabled();
+      if (!scenes.empty() && ImGui::CollapsingHeader("Timestep (overrides the scene file)")) {
+        if (fileScene.first != scenes[sceneIndex]) fileScene = {scenes[sceneIndex], fft::loadFluidScene(scenes[sceneIndex].string())};
+        const fft::FluidScene& file = fileScene.second;
+        steps.ui(file.timestep, &file.material, file.fps);
+      }
       ImGui::Checkbox("Auto-save runs", &autoSave);
       ImGui::SameLine();
       ImGui::TextDisabled("(otherwise runs/fluid/latest)");

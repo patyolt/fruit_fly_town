@@ -53,6 +53,12 @@ class FluidSolver {
     int tensileExponent = 4;        // [n]
     double bodyCoupling = 1;        // share of the water's reaction applied to rigid bodies (1 = all)
     double groundFriction = .5;     // mu of water on the ground (only water outside the basin touches it)
+    // Deformable body particles per spacing along each side of a surface triangle (read by
+    // addDeformable). At 1 they are ~1 spacing apart and water sits in the dips between them:
+    // at h <= 0.05 m drops stick to a floating fruit and it floats ~10 points too deep (79% vs
+    // 70%); 1.5 fixes both (floats like a rigid sphere). At h = 0.1 m, 1.5 gives a held,
+    // submerged sphere ~13% more buoyancy than rho g V (1: -1%), so 1 stays the default.
+    double deformableSampling = 1;
   };
   enum class Device { Cpu, Gpu };
 

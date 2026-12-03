@@ -137,8 +137,8 @@ size_t FluidSolver::addBody(const Body& body) {
   return size_t(owner);
 }
 
-// Deformable body particles: each surface triangle of the rest mesh gets about one particle
-// per spacing^2 in two layers, half and one and a half spacings inside the surface (like the
+// Deformable body particles: each surface triangle of the rest mesh gets about
+// tuning.deformableSampling^2 particles per spacing^2 in two layers, half and one and a half spacings inside the surface (like the
 // rigid spheres' two shells). Each particle is embedded in the tet that contains it (rest
 // configuration) with barycentric weights; it then follows the deformed mesh. Its weight is
 // the water mass for its share of the layer volume (area per particle * spacing).
@@ -163,8 +163,8 @@ size_t FluidSolver::addDeformable(const DeformableBody& body) {
     Vec3 normal = (b - a).cross(c - a);
     double area = normal.norm() / 2;
     normal.normalize();
-    // m x m sub-triangles, one particle at each one's centroid (m^2 ~ area / spacing^2).
-    int m = std::max(1, int(std::lround(std::sqrt(area) / spacing)));
+    // m x m sub-triangles, one particle at each one's centroid (m^2 ~ k^2 area / spacing^2).
+    int m = std::max(1, int(std::lround(tuning.deformableSampling * std::sqrt(area) / spacing)));
     std::vector<Vec3> points;
     for (int i = 0; i < m; ++i)
       for (int j = 0; j < m - i; ++j) {

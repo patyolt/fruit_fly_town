@@ -335,9 +335,11 @@ the ground.
 
 ### Timestep in the labs
 
-All three labs step with one fixed timestep dt; each display frame is the whole number of
-steps nearest to it, so dt is set as **steps per second** (a multiple of the fps). Changing it
-restarts the scene. The defaults are the scene file's values (fluid scenes: 240 steps/s,
+All three labs and `fft_fluid_render` step with one fixed timestep dt; each display frame is
+a whole number of steps, so dt is set as **steps per second**, any multiple of the fps (30-fps
+scenes: 30, 60, …, 240, 270, 300, 330, 360, …; `fft_deform`: multiples of 60). Type a value and
+press Enter, or step by one fps with −/+; the panel shows dt and the steps per frame. Changing
+it restarts the scene. The defaults are the scene file's values (fluid scenes: 240 steps/s,
 4 iterations, c = 0.01) or, in `fft_deform`, 240 steps/s; left at the defaults, the labs give
 bit-identical results to before. With water, two more parameters depend on dt:
 
@@ -480,7 +482,9 @@ build/dev/fft_fluid_render scenes/fountain_ball_h05.json --seconds 10   # no win
 ```
 
 - **Window:** pick a fluid scene (`scenes/*.json` with a basin), the seconds to simulate and
-  GPU/CPU, then **Simulate**. It runs as fast as it can, showing the particles (or, slower,
+  GPU/CPU, optionally **Timestep (overrides the scene file)** (steps per second, PBF
+  iterations, viscosity; [Timestep in the labs](#timestep-in-the-labs); the run's saved
+  `scene.json` gets the values it was simulated with), then **Simulate**. It runs as fast as it can, showing the particles (or, slower,
   the reconstructed surface) while it goes. The finished run is written to
   `runs/fluid/latest/` (overwritten next time) unless **Auto-save runs** is on;
   **Save run** keeps it as `runs/fluid/<date_time>/`.
@@ -557,7 +561,7 @@ the ground.
   plastic state (the current shape stays).
 - **Ball and mesh (restart)**: radius, drop height, icosphere refinement and tet layers
   (refinement 2 / 4 layers: 649 vertices, 3200 tets).
-- **Timestep (restarts)**: steps per second (60–1920, default 240); it moved here from "Ball
+- **Timestep (restarts)**: steps per second (any multiple of 60, default 240); it moved here from "Ball
   and mesh". See [Timestep in the labs](#timestep-in-the-labs).
 - **Heavy weight**: mass, size; **Drop weight on the ball** drops a rigid box onto it
   (default 40 kg, 3× the ball), **Lift weight off** removes it. With **weight on a vertical
@@ -608,11 +612,24 @@ Particle size, measured (fruit 700 kg/m³, Archimedes: 70 % under water; 6 s):
 
 \* old surface measure. Smaller h compresses the water more at the default timestep (raise
 the iterations or the steps per second, see [Timestep in the labs](#timestep-in-the-labs)).
-**Known limitation:** with accurate water at h ≤ 0.05 the fruit floats about 10 percentage
-points too deep (its buoyancy is ~12 % low); at the default 240/s × 4 the water's
-compression happens to make up for it. Rigid spheres in `fft_fluid` do not have this
-(`float.json` at h = 0.05: cork and half-density ball within 5 mm of Archimedes), so it is in
-the deformable body's water particles (`FluidSolver::addDeformable`), not yet investigated.
+
+**Fruit particle density (set it to 1.5 for h ≤ 0.07).** The fruit takes part in the water
+through two layers of particles on its surface triangles, `fruit particle density` per spacing
+along each triangle side (panel, under Coupling; scene file `tuning.deformable_sampling`).
+At the default 1 they are about one spacing apart, and water is kept one spacing from each,
+so water settles in the dips between them. At small h that shows: drops stick to the fruit
+above the waterline and pull it down. Measured at h = 0.05, 240/s × 8 (accurate water):
+
+| fruit particle density | under water (Archimedes 70 %) | drops stuck on the fruit | fruit particles | 6 s simulated |
+|---|---|---|---|---|
+| 1 (default) | 79 % | 29 | 640 | 4.0 s |
+| 1.5 | 70 % | 0 | 1720 | 4.3 s |
+
+A rigid sphere of the same size and density (analytic surface, `fft_fluid`) floats at
+69–70 % there. At h = 0.045 and 240 × 4 the fruit with 1.5 floats at 68 %, nothing stuck.
+1 stays the default because at the scene's h = 0.1 (the fruit is then only 3 spacings in
+radius) 1.5 gives a held, fully submerged sphere ~13 % more force than ρgV, where 1 gives −1 %
+(`tests/test_deformable_fluid.cpp`). Details: guide note 12.
 
 ### How the deformable solver works
 

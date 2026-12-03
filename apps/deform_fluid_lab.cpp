@@ -67,6 +67,7 @@ struct DeformFluidLab {
   int colorBy = 0;  // 0 = speed, 1 = density error (as in fft_fluid)
   double startEnergy = 0, msPerStep = 0, restDiameter = 0;
   double particleSize = 0;       // smoothing radius h in m chosen with the slider; 0 = the scene's
+  double sampling = 0;           // fruit particles per spacing along a triangle side; 0 = the scene's
   fft_view::StepSettings steps;  // timestep, PBF iterations, viscosity (overrides of the file's)
   double fileTimestep = 0;       // the scene file's values, for the panel
   fft::FluidMaterial fileMaterial;
@@ -86,6 +87,8 @@ struct DeformFluidLab {
     if (particleSize <= 0) particleSize = sceneH;
     scene.material.smoothing_radius = particleSize;
     scene.tuning.relaxation *= (sceneH / particleSize) * (sceneH / particleSize);
+    if (sampling <= 0) sampling = scene.tuning.deformableSampling;
+    scene.tuning.deformableSampling = sampling;
     fft::DeformableBody body(fft::TetMesh::sphere(fruit.radius, fruit.refinement, fruit.shells), fruit.material);
     body.translate(fruit.position);
     body.setVelocity({0, 0, -fruit.speed});
@@ -257,6 +260,12 @@ struct DeformFluidLab {
       }
       ImGui::SeparatorText("Coupling");
       ImGui::SliderScalar("water -> fruit share", ImGuiDataType_Double, &sim->water->tuning.bodyCoupling, &kZero, &kOne, "%.2f");
+      static constexpr double kSparsest = 1, kDensest = 3;
+      ImGui::SliderScalar("fruit particle density (restarts)", ImGuiDataType_Double, &sampling, &kSparsest, &kDensest, "%.2f");
+      if (ImGui::IsItemDeactivatedAfterEdit()) reset();
+      ImGui::TextDisabled("Fruit particles per spacing along each triangle side (now %zu). Use 1.5 for", sim->water->deformableParticles().size());
+      ImGui::TextDisabled("h <= 0.07: at 1 water sits in the dips between them, drops stick and the fruit");
+      ImGui::TextDisabled("floats too deep. At h = 0.1, 1 (the default) is closer to rho g V.");
       ImGui::SeparatorText("Water outside the basin");
       escaped.ui(*sim->water);
       ImGui::SeparatorText("View");

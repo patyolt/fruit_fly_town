@@ -45,6 +45,8 @@ FluidScene loadFluidScene(const std::string& file) {
   s.tuning.tensileExponent = t.value("n", s.tuning.tensileExponent);
   s.tuning.bodyCoupling = t.value("body_coupling", s.tuning.bodyCoupling);
   s.tuning.groundFriction = t.value("ground_friction", s.tuning.groundFriction);
+  s.tuning.deformableSampling = t.value("deformable_sampling", s.tuning.deformableSampling);
+  if (!(s.tuning.deformableSampling > 0)) throw std::runtime_error("\"deformable_sampling\" must be > 0 in " + path.string());
   if (s.tuning.groundFriction < 0) throw std::runtime_error("\"ground_friction\" must be >= 0 in " + path.string());
 
   // The basin model lives in its own asset file; its path is relative to the scene file.

@@ -15,11 +15,12 @@ struct StepSettings {
   int iterations = 0;      // PBF constraint iterations per step
   double viscosity = -1;   // XSPH c, applied once per step
 
-  // The scene file's values with the overrides.
+  // The scene file's values with the overrides, also in the scene's JSON copy (`source`), so a
+  // run saved from it (fft_fluid_render) stores the values it was simulated with.
   void apply(fft::FluidScene& s) const {
-    if (stepsPerSecond > 0) s.timestep = 1.0 / stepsPerSecond;
-    if (iterations > 0) s.material.iterations = iterations;
-    if (viscosity >= 0) s.material.viscosity = viscosity;
+    if (stepsPerSecond > 0) s.timestep = 1.0 / stepsPerSecond, s.source["settings"]["timestep"] = s.timestep;
+    if (iterations > 0) s.material.iterations = iterations, s.source["material"]["iterations"] = iterations;
+    if (viscosity >= 0) s.material.viscosity = viscosity, s.source["material"]["viscosity"] = viscosity;
   }
   double timestep(double sceneTimestep) const { return stepsPerSecond > 0 ? 1.0 / stepsPerSecond : sceneTimestep; }
 
@@ -30,13 +31,16 @@ struct StepSettings {
     bool changed = false;
     int fileSteps = int(std::lround(1 / fileTimestep));
     int shown = stepsPerSecond > 0 ? stepsPerSecond : fileSteps;
-    auto label = [&](int n) { return std::to_string(n) + (n == fileSteps ? " (default)" : "") + "  dt " + std::to_string(1e3 / n).substr(0, 5) + " ms"; };
-    if (ImGui::BeginCombo("steps per second", label(shown).c_str())) {
-      for (int n : {30, 60, 120, 240, 480, 960, 1920})
-        if (n >= fps && n % fps == 0 && ImGui::Selectable(label(n).c_str(), n == shown))
-          stepsPerSecond = n == fileSteps ? 0 : n, changed = true;
-      ImGui::EndCombo();
+    // Any multiple of the fps (so every display frame is a whole number of steps): type a value
+    // and press Enter, or step by one fps with -/+.
+    int n = shown;
+    bool entered = ImGui::InputInt("steps per second", &n, fps, 10 * fps, ImGuiInputTextFlags_EnterReturnsTrue);
+    if (entered || ImGui::IsItemDeactivatedAfterEdit()) {
+      n = std::clamp(int(std::lround(double(n) / fps)) * fps, fps, 4000 / fps * fps);
+      if (n != shown) stepsPerSecond = n == fileSteps ? 0 : n, changed = true;
     }
+    ImGui::TextDisabled("dt %.3f ms, %d steps per frame (%d fps)%s", 1e3 / shown, shown / fps, fps,
+                        shown == fileSteps ? ", the default" : "");
     if (file) {
       int it = iterations > 0 ? iterations : file->iterations;
       if (ImGui::SliderInt("PBF iterations per step", &it, 1, 16)) iterations = it == file->iterations ? 0 : it;
