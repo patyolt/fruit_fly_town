@@ -1,0 +1,189 @@
+#include "check.hpp"
+#include "fft/model/TowerTown.hpp"
+#include "fft/io/SceneIO.hpp"
+#include <Eigen/Geometry>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <tuple>
+#include <unordered_set>
+
+using namespace fft;
+using Box=TowerTown::Box;
+using Mat=Eigen::Matrix3d;
+Mat rotation(const Box& b) {
+  return (Eigen::AngleAxisd(b.rotation.z(),Vec3::UnitZ())*
+          Eigen::AngleAxisd(b.rotation.y(),Vec3::UnitY())*
+          Eigen::AngleAxisd(b.rotation.x(),Vec3::UnitX())).toRotationMatrix();
+}
+bool overlap(const Box& a, const Box& b) {
+  Mat ra=rotation(a), rb=rotation(b);
+  Vec3 delta=b.centre-a.centre;
+  auto separated=[&](Vec3 axis) {
+    if (axis.squaredNorm()<1e-12) return false;
+    axis.normalize();
+    double extent=(ra.transpose()*axis).cwiseAbs().dot(a.size/2)+
+                  (rb.transpose()*axis).cwiseAbs().dot(b.size/2);
+    return std::abs(delta.dot(axis))>=extent-1e-7;
+  };
+  for (int i=0;i<3;++i) {
+    if (separated(ra.col(i)) || separated(rb.col(i))) return false;
+    for (int j=0;j<3;++j) if (separated(ra.col(i).cross(rb.col(j)))) return false;
+  }
+  return true;
+}
+
+int main(int argc, char** argv) {
+  TowerTown town;
+  require(town.towers.size()==7,"Seven towers required");
+  require(town.bricks.size()>40000 && town.bricks.size()<100000,"Unexpected brick count");
+  for (const auto& b : town.bricks) {
+    require(b.centre.allFinite() && b.rotation.allFinite(),"Invalid brick transform");
+    require(b.size.x()>=.15-1e-9 && b.size.x()<=.45+1e-9 &&
+            near(b.size.y(),.22) && near(b.size.z(),.16),"Invalid brick dimensions");
+  }
+  // Interlocking corners already shift the wall start by half a module.
+  // Check the actual joints so a second offset cannot accidentally cancel it.
+  std::vector<double> joints[2][4];
+  const auto& first=town.towers.front();
+  Mat inverse=Eigen::AngleAxisd(-first.yaw,Vec3::UnitZ()).toRotationMatrix();
+  for (const auto& b : town.bricks) {
+    Vec3 local=inverse*(b.centre-Vec3(first.x,first.y,first.z));
+    for (int course=0;course<2;++course) {
+      if (!near(local.z(),.08-1e-4+course*(.16-1e-4))) continue;
+      for (int face=0;face<4;++face) {
+        bool alongX=face<2;
+        double lateral=alongX ? local.y() : local.x();
+        if (!near(lateral,face%2 ? 4.89 : -4.89)) continue;
+        double joint=(alongX ? local.x() : local.y())+b.size.x()/2;
+        if (std::abs(joint)<3) joints[course][face].push_back(joint);
+      }
+    }
+  }
+  for (int face=0;face<4;++face) {
+    require(joints[0][face].size()>10 && joints[1][face].size()>10,"Missing wall courses");
+    for (double a : joints[0][face]) for (double b : joints[1][face])
+      require(std::abs(a-b)>.20,"Running-bond joints align across courses");
+  }
+  for (size_t n=0;n<town.towers.size();++n) {
+    const auto& t=town.towers[n];
+    require(t.height==19 || t.height==23 || t.height==27,"Invalid tower height");
+    require(t.height==t.sections*4+3,"Incorrect section count");
+    double c=std::cos(t.yaw), s=std::sin(t.yaw), low=1e9, high=-1e9;
+    // Sample the footprint and its four-metre Euclidean buffer every 25 cm.
+    // Sampling through 4.5 m gives headroom for the water sampling lattice.
+    for (int j=-38;j<=38;++j) for (int i=-38;i<=38;++i) {
+      double x=i*.25,y=j*.25;
+      double distance=std::hypot(std::max(0.,std::abs(x)-5),std::max(0.,std::abs(y)-5));
+      if (distance>4.5) continue;
+      auto terrain=LakeTerrain::sample(t.x+c*x-s*y,t.y+s*x+c*y);
+      require(terrain.surface==terrain.bed,"Tower too close to water");
+      if (std::abs(x)<=5 && std::abs(y)<=5) {
+        low=std::min(low,terrain.bed); high=std::max(high,terrain.bed);
+        require(terrain.cover==LakeTerrain::Grass,"Footprint must be grass");
+      }
+    }
+    require(high-low<.05 && near(t.z,low,.05),"Footprint is not level");
+    if (n<5) require(near(low,1) && near(high,1),"Meadow plateau changed");
+    Box footprint{{t.x,t.y,t.z+.5},{10,10,1},{0,0,t.yaw}};
+    for (size_t k=0;k<n;++k) {
+      const auto& other=town.towers[k];
+      require(!overlap(footprint,{{other.x,other.y,t.z+.5},{10,10,1},{0,0,other.yaw}}),
+              "Tower footprints overlap");
+    }
+  }
+  // Check every box, including timber/timber contacts, in tower coordinates.
+  // All bearing faces are horizontal; yaw is removed before testing plan overlap.
+  constexpr double slop=1e-4, eps=1e-8;
+  size_t brickCount=0, timberCount=0, supportedCount=0, lintelCount=0;
+  for (size_t tower=0;tower<town.towers.size();++tower) {
+    auto parts=town.partsForTower(tower);
+    brickCount+=parts.bricks.size(); timberCount+=parts.timber.size();
+    std::vector<Box> all=parts.bricks;
+    all.insert(all.end(),parts.timber.begin(),parts.timber.end());
+    const auto& t=town.towers[tower];
+    Mat inverse=Eigen::AngleAxisd(-t.yaw,Vec3::UnitZ()).toRotationMatrix();
+    std::vector<Vec3> lo,hi;
+    std::vector<bool> supported;
+    for (const auto& part : all) {
+      require(near(part.rotation.x(),0) && near(part.rotation.y(),0),
+              "Bearing faces must be horizontal");
+      Vec3 centre=inverse*(part.centre-Vec3(t.x,t.y,t.z));
+      Vec3 half=(inverse*rotation(part)).cwiseAbs()*part.size/2;
+      lo.push_back(centre-half); hi.push_back(centre+half);
+      require(lo.back().z()>=-slop-eps,"Part penetrates ground");
+      supported.push_back(std::abs(lo.back().z()+slop)<eps);
+    }
+    std::map<std::tuple<int,int,int>,std::vector<size_t>> cells;
+    for (size_t i=0;i<all.size();++i) {
+      Eigen::Vector3i first=(lo[i].array()-eps).floor().cast<int>();
+      Eigen::Vector3i last=(hi[i].array()+eps).floor().cast<int>();
+      std::unordered_set<size_t> checked;
+      for (int z=first.z();z<=last.z();++z) for (int y=first.y();y<=last.y();++y)
+        for (int x=first.x();x<=last.x();++x) {
+          auto& bucket=cells[{x,y,z}];
+          for (size_t j : bucket) if (checked.insert(j).second) {
+            Vec3 intersection=hi[i].cwiseMin(hi[j])-lo[i].cwiseMax(lo[j]);
+            require(intersection.minCoeff()<=slop+eps,"Parts overlap beyond SLOP");
+            if (intersection.x()>eps && intersection.y()>eps) {
+              // A supporting top may overlap the bottom by SLOP, with no gap.
+              double gapI=lo[i].z()-hi[j].z(), gapJ=lo[j].z()-hi[i].z();
+              if (gapI>=-slop-eps && gapI<=eps) supported[i]=true;
+              if (gapJ>=-slop-eps && gapJ<=eps) supported[j]=true;
+            }
+          }
+          bucket.push_back(i);
+        }
+    }
+    for (bool rests : supported) {
+      require(rests,"Part has no ground/brick/timber support within 2e-4 m");
+      ++supportedCount;
+    }
+    // Measure actual brick contact under each lintel end, excluding head joints.
+    for (size_t i=parts.bricks.size();i<all.size();++i) {
+      Vec3 size=hi[i]-lo[i];
+      if (!near(size.z(),.16) || !near(std::max(size.x(),size.y()),4.0)) continue;
+      int axis=size.x()>size.y() ? 0 : 1, cross=1-axis;
+      double bearing[2]={0,0};
+      for (size_t j=0;j<parts.bricks.size();++j) {
+        if (std::abs(lo[i].z()-hi[j].z()+slop)>eps ||
+            std::min(hi[i][cross],hi[j][cross])-std::max(lo[i][cross],lo[j][cross])<=eps)
+          continue;
+        bearing[0]+=std::max(0.,std::min(-1.66,hi[j][axis])-std::max(lo[i][axis],lo[j][axis]));
+        bearing[1]+=std::max(0.,std::min(hi[i][axis],hi[j][axis])-std::max(1.66,lo[j][axis]));
+      }
+      require(bearing[0]>=.3-eps && bearing[1]>=.3-eps,"Lintel lacks 0.3 m bearing at both ends");
+      ++lintelCount;
+    }
+  }
+  require(brickCount==town.bricks.size() && timberCount==town.timber.size(),"Tower filter lost parts");
+  size_t sections=0;
+  for (const auto& t : town.towers) sections+=t.sections;
+  require(lintelCount==4*sections,"Missing lintels");
+  bool rejected=false;
+  try { town.partsForTower(town.towers.size()); } catch (const std::out_of_range&) { rejected=true; }
+  require(rejected,"Invalid tower index must be rejected");
+  std::cout << "Support: " << supportedCount << " parts; overlaps <= SLOP; lintel bearing: "
+            << lintelCount << " passed\n";
+  auto file=std::filesystem::temp_directory_path()/"fft_test_towers.json";
+  town.write(file.string());
+  nlohmann::json data;
+  { std::ifstream in(file); in>>data; }
+  require(data["towers"].size()==7 && data["bricks"].size()==7*town.bricks.size() &&
+          data["timber"].size()==9*town.timber.size(),"Incorrect JSON layout");
+  for (size_t i=0;i<town.bricks.size();++i)
+    require(near(data["bricks"][7*i].get<double>(),town.bricks[i].centre.x(),.000051),"Export precision");
+  std::cout << "Bricks: " << town.bricks.size() << ", timber: " << town.timber.size()
+            << ", JSON bytes: " << std::filesystem::file_size(file) << '\n';
+  std::filesystem::remove(file);
+  // Optional static showcase export: never constructs or steps a simulation.
+  if (argc==3) {
+    auto scene=loadScene(argv[1]);
+    std::filesystem::create_directories(argv[2]);
+    writeRun(scene,animationJson(scene,"all",nlohmann::json::array({snapshot(scene,1)})),argv[2]);
+    require(std::filesystem::exists(std::filesystem::path(argv[2])/"towers.json"),"Run omitted towers");
+  }
+  for (const auto& t : town.towers)
+    std::cout << t.x << ", " << t.y << ", base " << t.z << ", height " << t.height << '\n';
+}

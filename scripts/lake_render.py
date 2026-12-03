@@ -61,7 +61,16 @@ def rock_shader(tree, rock, coords):
     tint = tree.nodes.new("ShaderNodeMix")
     tint.data_type, tint.blend_type = 'RGBA', 'MULTIPLY'
     tint.inputs["Factor"].default_value = 1
-    tint.inputs["B"].default_value = (.55, .5, .43, 1)
+    # Large-scale tint variation (weathered grey-brown to darker bands) over 5-20 m.
+    patches = tree.nodes.new("ShaderNodeTexNoise")
+    patches.inputs["Scale"].default_value = .12
+    patches.inputs["Detail"].default_value = 4
+    tree.links.new(coords.outputs["Object"], patches.inputs["Vector"])
+    shade = tree.nodes.new("ShaderNodeValToRGB")
+    shade.color_ramp.elements[0].color = (.17, .155, .135, 1)
+    shade.color_ramp.elements[1].color = (.34, .31, .26, 1)
+    tree.links.new(patches.outputs["Fac"], shade.inputs["Fac"])
+    tree.links.new(shade.outputs["Color"], tint.inputs["B"])
     tree.links.new(texture("_diffuse.jpg"), tint.inputs["A"])
     tree.links.new(tint.outputs["Result"], bsdf.inputs["Base Color"])
     tree.links.new(texture("_smooth.jpg", False), bsdf.inputs["Roughness"])
@@ -165,6 +174,13 @@ def build_terrain(run, scene, add_object, material):
         if i+1 == n or j+1 == n or (x+cell/2)**2 + (y+cell/2)**2 > (radius-cell)**2:
             continue
         triangles.extend(((k, k+1, k+n+1), (k, k+n+1, k+n)))
+    # Cells are kept by their centre, so the outline is a staircase: pull the outermost
+    # vertices radially onto one circle for a clean disc edge (elevations unchanged).
+    edge = radius - cell
+    for k, (x, y, z) in enumerate(vertices):
+        r = (x*x + y*y) ** .5
+        if r > edge:
+            vertices[k] = (x*edge/r, y*edge/r, z)
     data = bpy.data.meshes.new("Catchment")
     data.from_pydata(vertices, [], triangles)
     data.materials.append(terrain_material(assets))
@@ -251,3 +267,105 @@ def animate_water(path, scene, spacing, add_object, material, frame_count):
     scene.render.use_lock_interface = True
     bpy.app.handlers.frame_change_pre.append(update)
     update(scene)
+
+
+def box_mesh(name, centres, sizes, rotations):
+    """One mesh of oriented boxes (N centres, full sizes, 3x3 rotations), with UVs in
+    metres along each face (u along the face's longer side, e.g. the wood grain) and a
+    per-face random 'tone' that is constant over each box."""
+    n = len(centres)
+    corner = np.array([[x, y, z] for z in (0, 1) for y in (0, 1) for x in (0, 1)], np.float32) - .5
+    local = corner[None] * sizes[:, None]                     # (n, 8, 3)
+    vertices = centres[:, None] + np.einsum('nij,nkj->nki', rotations, local)
+    faces = np.array([[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]])
+    axes = ((0, 1), (0, 1), (0, 2), (0, 2), (1, 2), (1, 2))
+    polygons = (faces[None] + 8 * np.arange(n)[:, None, None]).reshape(-1, 4)
+    uv = np.empty((n, 6, 4, 2), np.float32)
+    for f, (a, b) in enumerate(axes):
+        u, v = local[:, faces[f], a], local[:, faces[f], b]   # (n, 4)
+        swap = (sizes[:, b] > sizes[:, a])[:, None]
+        uv[:, f, :, 0], uv[:, f, :, 1] = np.where(swap, v, u), np.where(swap, u, v)
+    data = bpy.data.meshes.new(name)
+    data.vertices.add(8 * n)
+    data.vertices.foreach_set('co', vertices.astype(np.float32).ravel())
+    data.loops.add(4 * len(polygons))
+    data.loops.foreach_set('vertex_index', polygons.astype(np.int32).ravel())
+    data.polygons.add(len(polygons))
+    data.polygons.foreach_set('loop_start', np.arange(0, 4 * len(polygons), 4, dtype=np.int32))
+    data.update(calc_edges=True)
+    data.uv_layers.new(name='Metres').data.foreach_set('uv', uv.ravel())
+    tone = data.attributes.new('tone', 'FLOAT', 'FACE')
+    tone.data.foreach_set('value', np.repeat(np.random.default_rng(7).random(n, dtype=np.float32), 6))
+    data.validate()
+    return data
+
+
+def brick_material():
+    """Fired clay bricks: each brick its own shade of red-brown, mottled, slightly rough."""
+    mat = bpy.data.materials.new('Tower brick')
+    mat.use_nodes = True
+    tree = mat.node_tree
+    bsdf = tree.nodes['Principled BSDF']
+    tone = tree.nodes.new('ShaderNodeAttribute')
+    tone.attribute_type, tone.attribute_name = 'GEOMETRY', 'tone'
+    ramp = tree.nodes.new('ShaderNodeValToRGB')
+    ramp.color_ramp.elements[0].color = (.16, .05, .03, 1)
+    ramp.color_ramp.elements[1].color = (.36, .14, .07, 1)
+    ramp.color_ramp.elements.new(.8).color = (.28, .17, .11, 1)
+    tree.links.new(tone.outputs['Fac'], ramp.inputs['Fac'])
+    uv = tree.nodes.new('ShaderNodeUVMap')
+    noise = tree.nodes.new('ShaderNodeTexNoise')
+    noise.inputs['Scale'].default_value = 40
+    noise.inputs['Detail'].default_value = 8
+    tree.links.new(uv.outputs['UV'], noise.inputs['Vector'])
+    mottle = tree.nodes.new('ShaderNodeMix')
+    mottle.data_type, mottle.blend_type = 'RGBA', 'MULTIPLY'
+    mottle.inputs['Factor'].default_value = .45
+    tree.links.new(ramp.outputs['Color'], mottle.inputs['A'])
+    tree.links.new(noise.outputs['Color'], mottle.inputs['B'])
+    tree.links.new(mottle.outputs['Result'], bsdf.inputs['Base Color'])
+    bsdf.inputs['Roughness'].default_value = .85
+    bump = tree.nodes.new('ShaderNodeBump')
+    bump.inputs['Strength'].default_value = .25
+    bump.inputs['Distance'].default_value = .003
+    tree.links.new(noise.outputs['Fac'], bump.inputs['Height'])
+    tree.links.new(bump.outputs['Normal'], bsdf.inputs['Normal'])
+    return mat
+
+
+def wood_material(assets):
+    """The BlenderKit wood, its textures repeating along the metre UVs of each timber."""
+    wood = assets['wood']
+    for node in wood.node_tree.nodes:
+        if node.type == 'TEX_COORD':
+            for name in ('Generated', 'Object'):
+                for link in list(node.outputs[name].links):
+                    wood.node_tree.links.new(node.outputs['UV'], link.to_socket)
+    return wood
+
+
+def build_towers(run, add_object):
+    """The C++ tower houses of a showcase run (towers.json): bricks and timber as boxes."""
+    path = run / 'towers.json'
+    if not path.exists():
+        return
+    with path.open() as file:
+        towers = json.load(file)
+    bricks = np.asarray(towers['bricks'], np.float32).reshape(-1, 7)
+    yaw = bricks[:, 6]
+    c, s = np.cos(yaw), np.sin(yaw)
+    z, o = np.zeros_like(yaw), np.ones_like(yaw)
+    rz = np.stack([c, -s, z, s, c, z, z, z, o], 1).reshape(-1, 3, 3)
+    data = box_mesh('Tower bricks', bricks[:, :3], bricks[:, 3:6], rz)
+    data.materials.append(brick_material())
+    add_object('Tower bricks', data)
+    timber = np.asarray(towers['timber'], np.float32).reshape(-1, 9)
+    def axis(angle, i, j):
+        c, s = np.cos(angle), np.sin(angle)
+        m = np.tile(np.eye(3, dtype=np.float32), (len(angle), 1, 1))
+        m[:, i, i], m[:, i, j], m[:, j, i], m[:, j, j] = c, -s, s, c
+        return m
+    rotation = axis(timber[:, 8], 0, 1) @ axis(timber[:, 7], 2, 0) @ axis(timber[:, 6], 1, 2)  # XYZ Euler
+    data = box_mesh('Tower timber', timber[:, :3], timber[:, 3:6], rotation)
+    data.materials.append(wood_material(load_assets(('wood',))))
+    add_object('Tower timber', data)

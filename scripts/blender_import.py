@@ -99,6 +99,7 @@ if showcase:
     import lake_render
     run = Path(args[1]).resolve().parent
     lake_render.build_terrain(run, scene, add_object, material)
+    lake_render.build_towers(run, add_object)
     if scene_data.get('water') and cache.get('module', 'all') in ('fluid', 'all'):
         spacing = scene_data['water']['material']['smoothing_radius'] / 2
         lake_render.animate_water(run / 'water.bin', scene, spacing, add_object, material, len(cache['frames']))

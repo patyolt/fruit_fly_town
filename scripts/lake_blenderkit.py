@@ -58,7 +58,7 @@ def enable():
     return bpy.context.preferences.addons.get(module)
 
 
-def load_assets():
+def load_assets(roles=("grass", "mud", "rock", "hdri")):
     addon = enable()
     key = getattr(addon.preferences, "api_key", "") if addon else ""
     headers = {"Authorization": "Bearer " + key} if key else {}
@@ -66,7 +66,7 @@ def load_assets():
         with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30) as f:
             return json.load(f)
     result = {}
-    for role in ("grass", "mud", "rock", "hdri"):
+    for role in roles:
         asset_id = ASSETS[role]
         path = CACHE / (asset_id + (".exr" if role == "hdri" else ".blend"))
         if not path.exists():

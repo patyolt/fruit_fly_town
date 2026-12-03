@@ -25,8 +25,11 @@ Vec3 downstream(const River& a, double t) {
   return Vec3(-a.ux+slope*a.uy,-a.uy-slope*a.ux,0).normalized();
 }
 double riverLevel(const River& a, double t) {
+  // Anchor the west valley, banks and buried source to the unchanged lip.
+  // The 35 m near-level approach spans the full 33 m wet upper reach;
+  // only the dry source continuation beyond it uses the upstream grade.
   if (a.ux == -1) return t < lipT ? .03*std::clamp(t-a.mouth,0.,14.)
-      : lipLevel+.004*std::min(t-lipT,25.)+.012*std::max(0.,t-lipT-25.);
+      : lipLevel+.001*std::min(t-lipT,35.)+.0045*std::max(0.,t-lipT-35.);
   // Preserve the small rivers' gentle grades and lake junctions.
   return .033*std::max(0.,t-a.mouth);
 }
@@ -393,6 +396,21 @@ LakeTerrain::Sample terrainSample(double x, double y) {
       bool damp=waterClearance < 3.8 && s.bed < 1.3 &&
                 noise(x*.27-3,y*.27+11) > .55;
       s.cover=waterClearance < bankWidth || damp ? Moss : Grass;
+    }
+  }
+  // Two dry east-bank clearings, between the northeast and southeast rivers.
+  // A rotated 10 m footprint plus 3 m margin fits inside each 17.6 m core;
+  // the five-metre smooth apron is wholly outside the river banks and lake.
+  if (s.bed == s.surface && waterClearance > 5 && bankClearance > 8) {
+    constexpr double pads[][3]={{59,-12,2.5},{70,16,3.5}};
+    for (const auto& pad : pads) {
+      double distance=std::hypot(std::max(0.,std::abs(x-pad[0])-8.8),
+                                 std::max(0.,std::abs(y-pad[1])-8.8));
+      double weight=1-smooth(distance/5);
+      if (weight <= 0) continue;
+      s.bed+=(pad[2]-s.bed)*weight;
+      s.surface=s.bed;
+      s.cover=Grass;
     }
   }
   return s;

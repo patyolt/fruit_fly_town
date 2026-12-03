@@ -1,5 +1,6 @@
 #include "fft/io/SceneIO.hpp"
 #include "fft/model/LakeTerrain.hpp"
+#include "fft/model/TowerTown.hpp"
 #include "fft/io/FluidSceneIO.hpp"
 #include "fft/io/WaterFrames.hpp"
 #include "fft/model/Simulation.hpp"
@@ -298,7 +299,10 @@ json simulate(const Scene& scene, const std::string& module, const std::string& 
 }
 
 void writeRun(const Scene& initial, const json& animation, const std::string& dir) {
-  if (initial.lakeTerrain) LakeTerrain::writeMesh((fs::path(dir) / "terrain.json").string());
+  if (initial.lakeTerrain) {
+    LakeTerrain::writeMesh((fs::path(dir) / "terrain.json").string());
+    TowerTown{}.write((fs::path(dir) / "towers.json").string());
+  }
   writeText((fs::path(dir) / "scene.json").string(), sceneToJson(initial).dump(2) + "\n");
   writeText((fs::path(dir) / "animation.json").string(), animation.dump());
 }

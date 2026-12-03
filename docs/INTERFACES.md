@@ -233,3 +233,11 @@ row-major vertex elevations `z` (x fastest, origin at -radius on both axes),
 and one `cover` per cell (0 grass, 1 mud, 2 moss, 3 rock). Each cell uses the
 southwest-to-northeast diagonal. Blender reconstructs the visible water surface
 from the existing `FFTWATR1` samples in `water.bin` on each timeline frame.
+
+A showcase run also includes `towers.json` from `TowerTown` (seven tower houses,
+five on the southwest meadow, two on the east bank): `towers` (centre `x`, `y`,
+base `z`, `yaw` in radians, `sections`, `height` in metres), `bricks` (flat, 7
+floats per brick: centre x, y, z, full size x, y, z, yaw about +Z) and `timber`
+(flat, 9 floats per piece: centre, full size, XYZ Euler angles applied as
+Rz*Ry*Rx). Parts are boxes that rest on each other (0.1 mm overlap), ready to become
+rigid bodies; for now they are render geometry only and do not collide with water.
