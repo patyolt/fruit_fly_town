@@ -16,6 +16,7 @@ void DeformableSimulation::addWater(const FluidScene& scene, FluidSolver::Device
   water = std::make_unique<FluidSolver>(scene.material, device);
   water->tuning = scene.tuning;
   water->setGround(scene.groundZ);
+  water->removeWaterBeyond(scene.removeWaterBeyond);
   for (const auto& box : scene.solids) {
     water->addSolid(box);
     solids.push_back(box);

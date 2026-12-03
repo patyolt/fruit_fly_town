@@ -227,6 +227,15 @@ Params FluidSolver::params(double dt, const Vec3& gravity) const {
   for (size_t s = 0; s < solidBoxes.size(); ++s) c.solids[s] = toBox(solidBoxes[s]);
   c.hasDrain = hasDrain;
   c.drain = toBox(drain);
+  c.groundFriction = float(tuning.groundFriction);
+  c.hasKeepRegion = removeBeyond >= 0 && !solidBoxes.empty();
+  c.keepRegion = {};
+  if (c.hasKeepRegion) {
+    SolidBox region = solidBoxes.front();
+    for (const SolidBox& s : solidBoxes) region.min = region.min.cwiseMin(s.min), region.max = region.max.cwiseMax(s.max);
+    region.min -= Vec3::Constant(removeBeyond), region.max += Vec3::Constant(removeBeyond);
+    c.keepRegion = toBox(region);  // only its x-y extent is used
+  }
   c.tableSize = tableSize;
   return c;
 }

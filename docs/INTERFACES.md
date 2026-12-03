@@ -75,9 +75,13 @@ drain, so the number of particles never changes.
 
 Optional:
 
-- `tuning`: PBF parameters `epsilon`, `k`, `delta_q` (× h), `n`, `body_coupling`; defaults
-  are `FluidSolver::Tuning` (found for h = 0.1 m). Finer resolutions need a larger epsilon
+- `tuning`: PBF parameters `epsilon`, `k`, `delta_q` (× h), `n`, `body_coupling`,
+  `ground_friction` (μ of water on the ground, default 0.5; only water that left the basin
+  touches it); defaults are `FluidSolver::Tuning` (found for h = 0.1 m). Finer resolutions need a larger epsilon
   (about 1500 × (0.1 m / h)², see `scenes/fountain_ball_h07.json`, `_h05.json`).
+- `settings.remove_water_beyond`: metres; water farther than this sideways outside the
+  basin's outline (x-y extent of its solids) leaves the simulation like drained water (a
+  running fountain pumps it back). Default -1: off.
 - `drain`: `"open"` (default) or `"plugged"`. Plugged adds the basin's `drain_plug` box as a
   solid, so the pool keeps its water while the fountain is off (the fountain then has no
   water to pump).

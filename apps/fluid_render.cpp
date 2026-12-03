@@ -7,6 +7,7 @@
 //
 // Runs go to runs/fluid/<date_time>/ (format: docs/INTERFACES.md). In the window, a finished
 // simulation is written to runs/fluid/latest/ until "Save run" (or auto-save) keeps it.
+#include "camera_video.hpp"
 #include "fft/io/FluidRun.hpp"
 #include "fft/io/FluidSceneIO.hpp"
 #include "fft/model/FluidSimulation.hpp"
@@ -298,6 +299,7 @@ struct App {
     for (const auto& box : scene.solids)
       solids.push_back({{"min", {box.min.x(), box.min.y(), box.min.z()}}, {"max", {box.max.x(), box.max.y(), box.max.z()}}});
     drawBasin(solids);
+    fft_view::fixSceneExtents();  // from the basin: far-flung particles must not resize the view
     status = "Simulating " + scenes[sceneIndex].filename().string();
   }
 
@@ -380,6 +382,7 @@ struct App {
     polyscope::removeAllStructures();
     drawBasin(replay->info.at("solids"));
     showReplayFrame();
+    fft_view::fixSceneExtents();  // from the basin and the first frame
   }
 
   void showReplayFrame() {

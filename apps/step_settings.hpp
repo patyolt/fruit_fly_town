@@ -5,6 +5,7 @@
 #pragma once
 #include "fft/model/FluidScene.hpp"
 #include <imgui.h>
+#include <algorithm>
 #include <cmath>
 #include <string>
 
@@ -64,6 +65,32 @@ struct StepSettings {
       changed = true;
     }
     return changed;
+  }
+};
+
+// Water outside the basin (fft_fluid, fft_deform_fluid): the ground's friction for water (live)
+// and the optional removal of water that got too far from the basin. `removal`: the lab's choice
+// that survives restarts (< -1: the scene's setting, -1: off, >= 0: metres outside the basin).
+struct EscapedWater {
+  double removal = -2;
+  double distance = .5;  // m, shown while removal is on
+
+  void apply(fft::FluidSolver& solver) const {
+    if (removal > -2) solver.removeWaterBeyond(removal);
+  }
+  void ui(fft::FluidSolver& solver) {
+    static constexpr double kNone = 0, kMost = 2;
+    ImGui::SliderScalar("ground friction mu (water)", ImGuiDataType_Double, &solver.tuning.groundFriction, &kNone, &kMost, "%.2f");
+    ImGui::TextDisabled("Only water that left the basin touches the ground; mu 0: it slides forever.");
+    bool on = solver.removalDistance() >= 0;
+    if (on) distance = solver.removalDistance();
+    if (ImGui::Checkbox("Remove water that gets far from the basin", &on)) removal = on ? distance : -1, apply(solver);
+    if (on) {
+      if (ImGui::DragScalar("farther than (m, sideways)", ImGuiDataType_Double, &distance, .01f, &kNone, nullptr, "%.2f"))
+        removal = std::max(distance, 0.0), apply(solver);
+      ImGui::TextDisabled("Measured from the basin's outline; removed water is parked like drained");
+      ImGui::TextDisabled("water (a running fountain pumps it back). Off by default.");
+    }
   }
 };
 }  // namespace fft_view

@@ -64,12 +64,14 @@ struct DeformFluidLab {
   deform::History heightHistory, forceHistory;
   bool useGpu = fft::FluidSolver::gpuAvailable();
   bool showBodyParticles = false, showForces = false;
+  int colorBy = 0;  // 0 = speed, 1 = density error (as in fft_fluid)
   double startEnergy = 0, msPerStep = 0, restDiameter = 0;
   double particleSize = 0;       // smoothing radius h in m chosen with the slider; 0 = the scene's
   fft_view::StepSettings steps;  // timestep, PBF iterations, viscosity (overrides of the file's)
   double fileTimestep = 0;       // the scene file's values, for the panel
   fft::FluidMaterial fileMaterial;
   fft_view::CameraVideo video;
+  fft_view::EscapedWater escaped;  // ground friction (live) and the optional removal of far water
   fft::Body fruitForCamera;
   std::string status;
 
@@ -91,6 +93,7 @@ struct DeformFluidLab {
     sim->gravity = scene.gravity;
     sim->groundZ = scene.groundZ;
     sim->addWater(scene, useGpu ? fft::FluidSolver::Device::Gpu : fft::FluidSolver::Device::Cpu);
+    escaped.apply(*sim->water);
     solver.apply(*sim, fruit.material);
     restDiameter = sim->body.extent(2);
     startEnergy = deform::totalEnergy(*sim);
@@ -104,22 +107,24 @@ struct DeformFluidLab {
     drawBasin(scene.solids);
     view.reset(*sim);
     drawWater();
+    fft_view::fixSceneExtents();  // far-flung particles must not resize the view
     status.clear();
   }
 
   void drawWater() {
     const fft::FluidSolver& water = *sim->water;
     std::vector<Vec3> points;
-    std::vector<double> speed;
+    std::vector<double> value;
     for (size_t i = 0; i < water.size(); ++i) {
       if (!water.isActive(i)) continue;
       points.push_back(water.positions()[i]);
-      speed.push_back(water.velocities()[i].norm());
+      value.push_back(colorBy == 0 ? water.velocities()[i].norm() : water.densities()[i] / scene.material.rest_density - 1);
     }
     auto* cloud = polyscope::registerPointCloud("water", deform::toMatrix(points));
     cloud->setPointRadius(water.particleSpacing() / 2, false);
-    auto* q = cloud->addScalarQuantity("speed (m/s)", speed);
-    q->setColorMap("blues");
+    auto* q = cloud->addScalarQuantity(colorBy == 0 ? "speed (m/s)" : "density error", value);
+    q->setColorMap(colorBy == 0 ? "blues" : "coolwarm");
+    if (colorBy == 1) q->setMapRange({-.05, .05});  // blue: 5% too thin, red: 5% too dense
     q->setEnabled(true);
     auto* body = polyscope::registerPointCloud("fruit particles", deform::toMatrix(water.deformableParticles()));
     body->setPointRadius(water.particleSpacing() / 4, false);
@@ -252,7 +257,13 @@ struct DeformFluidLab {
       }
       ImGui::SeparatorText("Coupling");
       ImGui::SliderScalar("water -> fruit share", ImGuiDataType_Double, &sim->water->tuning.bodyCoupling, &kZero, &kOne, "%.2f");
+      ImGui::SeparatorText("Water outside the basin");
+      escaped.ui(*sim->water);
       ImGui::SeparatorText("View");
+      if (ImGui::RadioButton("Water colour by speed", colorBy == 0)) colorBy = 0, drawWater();
+      ImGui::SameLine();
+      if (ImGui::RadioButton("by density error", colorBy == 1)) colorBy = 1, drawWater();
+      if (colorBy == 1) ImGui::TextDisabled("rho / rho0 - 1: blue -5%% (too thin), white 0, red +5%% (squeezed)");
       view.ui(*sim);
       if (ImGui::Checkbox("Show the fruit's water particles", &showBodyParticles))
         polyscope::getPointCloud("fruit particles")->setEnabled(showBodyParticles);

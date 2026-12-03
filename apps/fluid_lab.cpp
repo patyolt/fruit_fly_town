@@ -93,6 +93,7 @@ struct FluidApp {
   double fileTimestep = 0;       // the scene file's values, for the panel
   fft::FluidMaterial fileMaterial;
   fft_view::CameraVideo video;
+  fft_view::EscapedWater escaped;  // ground friction (live) and the optional removal of far water
   std::string status;
 
   void reset() {
@@ -109,6 +110,7 @@ struct FluidApp {
     auto device = useGpu ? fft::FluidSolver::Device::Gpu : fft::FluidSolver::Device::Cpu;
     sim = std::make_unique<fft::FluidSimulation>(scene, device);
     solver = sim->solver.get();
+    escaped.apply(*solver);
     frame = 0;
     playing = false;
     framesDue = 0;
@@ -123,6 +125,7 @@ struct FluidApp {
     walls->setEnabled(showWalls);
     drawWater();
     drawRigid();
+    fft_view::fixSceneExtents();  // far-flung particles must not resize the view
   }
 
   // Bodies and (optionally) their particles at the current state.
@@ -285,6 +288,8 @@ struct FluidApp {
       ImGui::SliderInt("n", &t.tensileExponent, 1, 8);
       if (solver->bodyCount() > 0)
         ImGui::SliderScalar("body coupling", ImGuiDataType_Double, &t.bodyCoupling, &kZero, &kOne, "%.2f");
+      ImGui::SeparatorText("Water outside the basin");
+      escaped.ui(*solver);
 
       ImGui::SeparatorText("Statistics");
       statistics();

@@ -123,6 +123,9 @@ struct Params {
   Box solids[kMaxSolids];
   int hasDrain;
   Box drain;
+  float groundFriction;  // mu of water on the ground (0 = frictionless)
+  int hasKeepRegion;     // water leaving keepRegion's x-y extent leaves the simulation (like drained)
+  Box keepRegion;
   // spatial grid: cells of size h hashed into tableSize buckets (a power of two)
   uint32_t tableSize;
 };
@@ -454,10 +457,24 @@ FFT_HD inline void computeCorrection(int i, Water w, Wall wall, Bodies b, const 
   w.dp[i] = (c.mass / c.restDensity) * sum + fromBodies;
 }
 
-// 8. Apply the correction, then basin and body collisions.
+// Friction of water with the ground, position based (Macklin et al. 2014, "Unified particle
+// physics", eqs. 24-25, one mu for static and kinetic): where the corrected position p is
+// `depth` below the ground's contact height, the step's sideways move p - x (x: position at the
+// start of the step) shrinks by at most mu * depth, i.e. stops if it is shorter. Sliding on its
+// own a particle sinks g dt^2 per step, which gives the Coulomb deceleration mu g. Water in the
+// basin never touches the ground (z = groundZ), only water that left it.
+FFT_HD inline F3 groundFriction(const Params& c, F3 x, F3 p) {
+  float depth = c.groundZ + c.radius - p.z;
+  if (c.groundFriction <= 0 || depth <= 0) return p;
+  F3 slide = {p.x - x.x, p.y - x.y, 0};
+  float length = sqrtf(dot(slide, slide)), limit = c.groundFriction * depth;
+  return p - (length <= limit ? slide : (limit / length) * slide);
+}
+
+// 8. Apply the correction, then ground friction, basin and body collisions.
 FFT_HD inline void applyCorrection(int i, Water w, Bodies b, const Params& c) {
   if (w.state[i] != kActive) return;
-  F3 p = keepOutOfSolids(c, w.p[i] + w.dp[i]);
+  F3 p = keepOutOfSolids(c, groundFriction(c, w.x[i], w.p[i] + w.dp[i]));
   w.p[i] = b.particleCount > 0 ? keepOutOfBodies(i, w, c, b, p) : p;
 }
 
@@ -479,11 +496,15 @@ FFT_HD inline void applyViscosity(int i, Water w, const Params& c) {
   w.vNew[i] = w.v[i] + c.viscosity * blend;
 }
 
-// 11. Commit the new state; a particle that has entered the drain leaves the simulation.
+// 11. Commit the new state; a particle that has entered the drain, or (optional) has gone too far
+//     sideways from the basin, leaves the simulation.
 FFT_HD inline void commit(int i, Water w, const Params& c) {
   if (w.state[i] != kActive) return;
   w.v[i] = w.vNew[i];
   w.x[i] = w.p[i];
   if (c.hasDrain && inside(c.drain, w.x[i])) w.state[i] = kJustDrained;
+  const Box& k = c.keepRegion;
+  if (c.hasKeepRegion && (w.x[i].x < k.min.x || w.x[i].x > k.max.x || w.x[i].y < k.min.y || w.x[i].y > k.max.y))
+    w.state[i] = kJustDrained;
 }
 }  // namespace fft::pbf

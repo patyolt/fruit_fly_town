@@ -52,6 +52,7 @@ class FluidSolver {
     double tensileDistance = .2;    // [delta q] as a fraction of h
     int tensileExponent = 4;        // [n]
     double bodyCoupling = 1;        // share of the water's reaction applied to rigid bodies (1 = all)
+    double groundFriction = .5;     // mu of water on the ground (only water outside the basin touches it)
   };
   enum class Device { Cpu, Gpu };
 
@@ -89,6 +90,12 @@ class FluidSolver {
 
   // Coupling with the rigid-body Scene of fft_app is not implemented yet: throws.
   void step(Scene& scene, double dt) const;
+
+  // Optional: water farther than `metres` sideways outside the basin (the x-y extent of the
+  // solids) leaves the simulation like drained water, so a fountain pumps it back. Negative: off
+  // (the default). Measured from the basin, not from where the water started.
+  void removeWaterBeyond(double metres) { removeBeyond = metres; }
+  double removalDistance() const { return removeBeyond; }
 
   // Drain: parked particles can be put back, e.g. at a fountain nozzle.
   size_t drainedCount() const { return parked.size(); }
@@ -146,6 +153,7 @@ class FluidSolver {
   std::vector<SolidBox> solidBoxes;
   bool hasDrain = false;
   SolidBox drain;
+  double removeBeyond = -1;  // m outside the basin, < 0: off
 
   // Water, one entry per particle. With the GPU these are host copies, refreshed from the
   // GPU when read (hence mutable).

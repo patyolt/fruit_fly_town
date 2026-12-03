@@ -28,6 +28,7 @@ FluidScene loadFluidScene(const std::string& file) {
   s.timestep = settings.value("timestep", s.timestep);
   if (settings.contains("gravity")) s.gravity = readVec3(settings["gravity"]);
   s.groundZ = settings.value("ground_z", s.groundZ);
+  s.removeWaterBeyond = settings.value("remove_water_beyond", s.removeWaterBeyond);
 
   json m = j.value("material", json::object());
   s.material.rest_density = m.value("density", s.material.rest_density);
@@ -43,6 +44,8 @@ FluidScene loadFluidScene(const std::string& file) {
   s.tuning.tensileDistance = t.value("delta_q", s.tuning.tensileDistance);
   s.tuning.tensileExponent = t.value("n", s.tuning.tensileExponent);
   s.tuning.bodyCoupling = t.value("body_coupling", s.tuning.bodyCoupling);
+  s.tuning.groundFriction = t.value("ground_friction", s.tuning.groundFriction);
+  if (s.tuning.groundFriction < 0) throw std::runtime_error("\"ground_friction\" must be >= 0 in " + path.string());
 
   // The basin model lives in its own asset file; its path is relative to the scene file.
   json basin = readJson(path.parent_path() / j.at("basin").get<std::string>());

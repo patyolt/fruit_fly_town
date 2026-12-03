@@ -301,8 +301,35 @@ build/dev/fft_fluid path/to/fluid.json    # another fluid scene
   step and device, mean/worst density error, fastest particle; per body its height, speed
   and the water's force compared with its weight and with ρ g V; total momentum of the
   water and the free bodies.
+- **Water outside the basin** (in the PBF tuning panel, live): **ground friction μ** (default
+  0.5) and **Remove water that gets far from the basin** (off by default), see
+  [Water that leaves the basin](#water-that-leaves-the-basin).
 - **Timestep (restarts the scene)**: steps per second, PBF iterations per step and the XSPH
   viscosity, see [Timestep in the labs](#timestep-in-the-labs).
+
+### Water that leaves the basin
+
+A hard splash can squeeze single particles out at several m/s (e.g. a fruit dropped into
+h = 0.045 m water threw one out at 6.8 m/s). Such a drop flies over the wall and lands on
+the ground.
+- **Ground friction.** The ground used to be frictionless, and a lone particle has no
+  neighbours to slow it, so the drop slid on forever (5.8 m/s, 76 m away after 15 s). Now
+  water on the ground has position-based Coulomb friction (Macklin et al. 2014, "Unified
+  particle physics", eqs. 24–25, one μ for sticking and sliding): the step's sideways move
+  shrinks by at most μ × the depth the particle pressed into the ground, which gives the
+  deceleration μg. Tested in `tests/test_fluid.cpp`: at 2 m/s with μ = 0.5 it slides
+  0.404 m and stops after 0.408 s (Coulomb: 0.408 m, 0.408 s), on CPU and GPU. The water in
+  the basin never touches the ground, so scenes without escaped water are bit-identical.
+  Set per scene with `tuning.ground_friction`.
+- **Optional removal.** `settings.remove_water_beyond` (metres, scene file) or the checkbox:
+  water farther than this sideways outside the basin's outline leaves the simulation like
+  drained water (a running fountain pumps it back). Off by default, so water can move
+  freely (e.g. a river later); measured from the basin, not from where the water started.
+- **Viewer.** Polyscope sized its ground checkerboard, clip planes and zoom by the extents of
+  everything drawn, recomputed every frame. The far drop made the ground grow while the
+  basin stayed the same: the scene looked like it shrank. `fft_fluid`, `fft_deform_fluid`
+  and `fft_fluid_render` now take the extents once from the start state
+  (`fft_view::fixSceneExtents()`), so nothing far away changes the view.
 - **Camera and video**: cameras and MP4 recording, see
   [Replay, cameras and videos](#replay-cameras-and-videos).
 
@@ -560,8 +587,10 @@ the linear tet with the averaged-pressure tet under the weight (the linear tet l
 fruit's start position, speed and mesh, **Water on the GPU**, **particle size h** (as in
 `fft_fluid`: 0.04–0.15 m, same water and basin, spacing h/2, epsilon scaled by
 (h_scene/h)²; restarts), the **water → fruit share**
-of the coupling, **Show the fruit's water particles** and **Show the water force on the
-vertices** (arrows). Statistics: water surface (the height below which 98 % of the water
+of the coupling, **Water colour by speed / by density error** (ρ/ρ₀ − 1, blue −5 %, white 0,
+red +5 %, as in `fft_fluid`), **Water outside the basin** (ground friction, optional removal;
+[details](#water-that-leaves-the-basin)), **Show the fruit's water particles** and **Show the
+water force on the vertices** (arrows). Statistics: water surface (the height below which 98 % of the water
 away from the fruit lies, plus half a spacing), fastest water particle (splash), how much
 of the fruit is under water against Archimedes, the water's force against the weight and
 ρgV, deformation and energies. Lighter than water floats, heavier sinks to the floor. The

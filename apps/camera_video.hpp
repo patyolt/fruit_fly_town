@@ -30,6 +30,16 @@ inline glm::vec3 toGlm(const Vec3& v) { return {float(v.x()), float(v.y()), floa
 inline Vec3 vec3(const json& a) { return Vec3(a[0].get<double>(), a[1].get<double>(), a[2].get<double>()); }
 inline std::string shellQuote(const fs::path& p) { return "'" + p.string() + "'"; }
 
+// Polyscope sizes the ground checkerboard, the clip planes and the zoom speed by the extents of
+// all structures, recomputed whenever one changes, i.e. every frame for the water. One water
+// particle that flies far away then makes the ground grow and the scene look like it shrinks.
+// Call after drawing a scene's start state: the extents are taken from it once and then kept.
+inline void fixSceneExtents() {
+  polyscope::options::automaticallyComputeSceneExtents = true;
+  polyscope::updateStructureExtents();
+  polyscope::options::automaticallyComputeSceneExtents = false;
+}
+
 // ---------------------------------------------------------------- one camera placement
 struct Shot {
   double time = 0;                   // s (path keyframes)

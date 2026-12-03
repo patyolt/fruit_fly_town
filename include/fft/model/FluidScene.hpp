@@ -29,6 +29,7 @@ struct FluidScene {
   double timestep = 1.0 / 240;  // s, every physics step has exactly this length
   Vec3 gravity{0, 0, -9.81};
   double groundZ = 0;
+  double removeWaterBeyond = -1;  // m outside the basin (sideways); < 0: off. See FluidSolver::removeWaterBeyond
   FluidMaterial material;
   FluidSolver::Tuning tuning;
   std::vector<SolidBox> solids;  // the basin

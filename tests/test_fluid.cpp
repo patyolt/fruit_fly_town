@@ -1,6 +1,7 @@
 #include "check.hpp"
 #include "fft/solvers/FluidSolver.hpp"
 #include <algorithm>
+#include <cstdio>
 #include <memory>
 #include <random>
 
@@ -103,6 +104,49 @@ int main() {
     size_t before = s.drainedCount();
     s.respawn({{0, 0, 1}, {0.05, 0, 1}}, {0, 0, 1});
     require(s.drainedCount() == before - 2, "respawn must take particles out of the drain");
+  }
+
+  // 4b. Water on the ground: a lone particle sliding at 2 m/s decelerates at mu g (Coulomb) and
+  //     stops after v^2 / (2 mu g); with mu = 0 it keeps sliding (it used to slide forever, which
+  //     made the viewers' scene extents grow). On CPU and GPU.
+  for (auto device : {fft::FluidSolver::Device::Cpu, fft::FluidSolver::Device::Gpu}) {
+    if (device == fft::FluidSolver::Device::Gpu && !fft::FluidSolver::gpuAvailable()) continue;
+    for (double mu : {0.0, 0.5}) {
+      fft::FluidSolver s({}, device);
+      s.setGround(0);
+      s.tuning.groundFriction = mu;
+      s.addParticle({0, 0, s.particleSpacing() / 2}, {2, 0, 0});
+      double dt = 1.0 / 240, stopTime = -1;
+      for (int n = 1; n <= 240; ++n) {
+        s.step(dt, {0, 0, -9.81});
+        if (stopTime < 0 && s.velocities()[0].norm() < 1e-6) stopTime = n * dt;
+      }
+      double x = s.positions()[0].x();
+      if (mu == 0) {
+        require(near(x, 2.0, 0.02) && near(s.velocities()[0].x(), 2.0, 1e-3), "Frictionless ground: the particle keeps sliding");
+      } else {
+        double expected = 2.0 * 2.0 / (2 * mu * 9.81), expectedStop = 2.0 / (mu * 9.81);  // 0.408 m, 0.408 s
+        std::printf("ground friction mu %.1f: slid %.4f m (Coulomb %.4f), stopped at %.3f s (%.3f)\n", mu, x, expected, stopTime, expectedStop);
+        require(std::abs(x - expected) < 0.01, "Ground friction: sliding distance must match Coulomb within 1 cm");
+        require(std::abs(stopTime - expectedStop) < 0.02, "Ground friction: stopping time must match Coulomb");
+      }
+    }
+  }
+
+  // 4c. Optional removal: water farther than the set distance sideways outside the basin's
+  //     outline leaves like drained water; off by default.
+  {
+    fft::FluidSolver s;
+    s.setGround(0);
+    addSmallBasin(s);  // outline x, y in [-0.4, 0.4]
+    s.tuning.groundFriction = 0;
+    s.addParticle({0.6, 0, 0.5}, {1, 0, 0});  // outside the basin, moving away
+    s.addParticle({0, 0, 0.3});               // in the pool
+    for (int n = 0; n < 24; ++n) s.step(1.0 / 240, {0, 0, -9.81});
+    require(s.isActive(0) && s.drainedCount() == 0, "Removal is off by default");
+    s.removeWaterBeyond(0.25);  // outline + 0.25 = 0.65: particle 0 is at ~0.7
+    s.step(1.0 / 240, {0, 0, -9.81});
+    require(!s.isActive(0) && s.isActive(1) && s.drainedCount() == 1, "Water beyond the distance must leave, pool water stay");
   }
 
   // 5. The fluid is not coupled to the rigid-body scene yet and must say so.
