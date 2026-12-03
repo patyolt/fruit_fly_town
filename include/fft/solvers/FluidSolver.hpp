@@ -84,6 +84,8 @@ class FluidSolver {
   void addParticle(const Vec3& position, const Vec3& velocity = Vec3::Zero());
   void addSolid(const SolidBox& box);  // collision box + wall particles inside it
   void setDrain(const SolidBox& region);
+  void enableDrain(bool enabled) { hasDrain = enabled; }
+  void setHeightfield(const std::vector<float>& heights, int width, double origin, double cell);
   void setGround(double z) { groundZ = z; }
   // A rigid body coupled with the water (a sphere or a box, at most kMaxBodies at a time).
   // Returns its index; step() then expects the bodies in this order. Fixed bodies
@@ -176,6 +178,9 @@ class FluidSolver {
   FluidMaterial material;
   Device onDevice;
   double h, spacing, mass;
+  std::vector<float> terrain;
+  int terrainWidth = 0;
+  float terrainOrigin = 0, terrainCell = 1;
   double groundZ = -1e9;
   std::vector<SolidBox> solidBoxes;
   bool hasDrain = false;

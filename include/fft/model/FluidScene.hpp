@@ -13,6 +13,9 @@ struct Fountain {
   Vec3 direction{0, 0, 1};
   double speed = 2.5;     // m/s
   double radius = .08;    // m, radius of the jet
+  // > 0: a rectangular outlet instead of a disc, 2*halfWidth wide (horizontal,
+  // across `direction`) and 2*radius tall. Used for the showcase river heads.
+  double halfWidth = 0;   // m
 };
 
 // A kinematic body is not moved by forces: it moves with `velocity` until time `until`, then

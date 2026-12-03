@@ -51,6 +51,7 @@ struct Scene {
   // docs/INTERFACES.md), coupled with the rigid bodies near it and the soft fruit. Its time
   // settings and gravity are the scene's. Empty: no water.
   std::optional<FluidScene> water;
+  bool lakeTerrain = false;
   bool water_on_gpu = true;  // when CUDA and an NVIDIA GPU are available
 
   std::map<std::string, Material> materials;  // by name, referenced from Body::material

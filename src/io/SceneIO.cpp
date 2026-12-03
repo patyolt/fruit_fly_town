@@ -1,4 +1,5 @@
 #include "fft/io/SceneIO.hpp"
+#include "fft/model/LakeTerrain.hpp"
 #include "fft/io/FluidSceneIO.hpp"
 #include "fft/io/WaterFrames.hpp"
 #include "fft/model/Simulation.hpp"
@@ -205,6 +206,10 @@ json bodyToJson(const Body& b) {
 // ---------------------------------------------------------------- scene files
 Scene parseScene(const json& j, const std::string& directory) {
   Scene s;
+  if (j.contains("terrain")) {
+    if (j.at("terrain") != "four_rivers_v1") throw std::runtime_error("Unknown terrain preset");
+    s.lakeTerrain = true;
+  }
   readSettings(j.value("settings", json::object()), s);
   // Water: the fluid-scene format inline, or the path of a fluid scene file (relative to the
   // scene file). Its time settings and gravity are replaced by the scene's.
@@ -228,6 +233,7 @@ json sceneToJson(const Scene& s) {
   json bodies = json::array();
   for (const auto& b : s.bodies) bodies.push_back(bodyToJson(b));
   json j = {{"schema_version", 1}, {"settings", settingsToJson(s)}, {"physical_materials", materials}, {"bodies", bodies}};
+  if (s.lakeTerrain) j["terrain"] = "four_rivers_v1";
   if (s.water) j["water"] = fluidSceneToJson(*s.water);  // inline, so the file is self-contained
   return j;
 }
@@ -292,6 +298,7 @@ json simulate(const Scene& scene, const std::string& module, const std::string& 
 }
 
 void writeRun(const Scene& initial, const json& animation, const std::string& dir) {
+  if (initial.lakeTerrain) LakeTerrain::writeMesh((fs::path(dir) / "terrain.json").string());
   writeText((fs::path(dir) / "scene.json").string(), sceneToJson(initial).dump(2) + "\n");
   writeText((fs::path(dir) / "animation.json").string(), animation.dump());
 }

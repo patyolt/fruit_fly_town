@@ -1,0 +1,88 @@
+"""BlenderKit startup and material acquisition for the four-river showcase."""
+import json
+import os
+from pathlib import Path
+import shutil
+import tempfile
+import urllib.request
+import uuid
+
+import addon_utils
+import bpy
+
+ASSETS = {
+    "rock": "8226ead7-bbd6-40c7-9edf-afb048a27ec5",
+    "mud": "12412678-ddd2-467d-9792-9f2e62a71a07",
+    "grass": "20c71b41-b5d7-40f0-917d-36b93ce50941",
+    "pavement": "fa657777-c9fd-4b6b-9788-bff024abbda3",
+    "wood": "0b217ec7-8ff3-4d7f-97be-25a9681361a8",
+    "stone": "2bf4075b-15ee-49d5-b9b9-d43aa3fb1c9a",
+    "hdri": "d7116c15-2dfe-420f-beca-451dddfe4f54",
+    "brick": "5155acdb-f4fb-43ea-8fcb-f32a02a0cf03",
+}
+VERSION = "v3.21.9.261203"
+ARCHIVE = f"blenderkit-{VERSION}.zip"
+CACHE = Path(bpy.utils.user_resource('DATAFILES')) / "fft-blenderkit"
+
+
+def download(url, path, headers=None):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": f"FruitFlyTown/BlenderKit-{VERSION}", **(headers or {})}), timeout=90) as response:
+                shutil.copyfileobj(response, tmp)
+            tmp.close()
+            os.replace(tmp.name, path)
+        finally:
+            Path(tmp.name).unlink(missing_ok=True)
+
+
+def enable():
+    module = "bl_ext.user_default.blenderkit"
+    installed = [m.__name__ for m in addon_utils.modules() if m.__name__.split('.')[-1] == 'blenderkit']
+    if installed:
+        module = installed[0]
+    else:
+        archive = Path(os.environ.get("FFT_BLENDERKIT_ZIP", Path.home() / "Downloads" / ARCHIVE))
+        if not archive.is_file():
+            if "FFT_BLENDERKIT_ZIP" in os.environ:
+                raise FileNotFoundError(archive)
+            archive = CACHE / ARCHIVE
+            if not archive.exists():
+                download(f"https://github.com/BlenderKit/Blendkit/releases/download/{VERSION}/{ARCHIVE}", archive)
+        result = bpy.ops.extensions.package_install_files(filepath=str(archive), repo='user_default', enable_on_install=False)
+        if 'FINISHED' not in result:
+            raise RuntimeError(f"BlenderKit installation failed: {result}")
+    if addon_utils.enable(module, default_set=True) is None:
+        raise RuntimeError(f"Could not enable {module}")
+    return bpy.context.preferences.addons.get(module)
+
+
+def load_assets():
+    addon = enable()
+    key = getattr(addon.preferences, "api_key", "") if addon else ""
+    headers = {"Authorization": "Bearer " + key} if key else {}
+    def metadata(url):
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30) as f:
+            return json.load(f)
+    result = {}
+    for role in ("grass", "mud", "rock", "hdri"):
+        asset_id = ASSETS[role]
+        path = CACHE / (asset_id + (".exr" if role == "hdri" else ".blend"))
+        if not path.exists():
+            data = metadata("https://www.blenderkit.com/api/v1/search/?query=asset_base_id:" + asset_id)
+            asset = next(a for a in data["results"] if a["assetBaseId"] == asset_id)
+            files = {f["fileType"]: f for f in asset["files"]}
+            entry = files.get("resolution_1K") or files["blend"]
+            grant = metadata(entry["downloadUrl"] + "?scene_uuid=" + str(uuid.uuid4()))
+            download(grant["filePath"], path)
+        if role == "hdri":
+            result[role] = bpy.data.images.load(str(path), check_existing=True)
+        else:
+            with bpy.data.libraries.load(str(path), link=False) as (available, requested):
+                names = [n for n in available.materials if not n.startswith(".")]
+                if len(names) != 1:
+                    raise RuntimeError(f"Expected one {role} material in {path}, found {names}")
+                requested.materials = names
+            result[role] = requested.materials[0]
+    return result

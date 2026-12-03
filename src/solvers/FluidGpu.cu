@@ -69,7 +69,7 @@ bool FluidGpu::available() {
 FluidGpu::~FluidGpu() { release(); }
 
 void FluidGpu::release() {
-  void* buffers[] = {water.x,         water.v,          water.p,          water.dp,          water.vNew,
+  void* buffers[] = {terrainGrid, water.x,         water.v,          water.p,          water.dp,          water.vNew,
                      water.lambda,    water.density,    water.state,      water.bucket,      water.sorted,
                      water.bucketStart, water.bucketEnd, water.neighbourCount, water.neighbours, water.wallCount,
                      water.walls,     water.bodyCount,  water.bodyNeighbours, wallX,          wallStart,
@@ -77,6 +77,7 @@ void FluidGpu::release() {
                      (void*)bodies.weight, (void*)bodies.reach, bodies.x,    bodies.bucket,    bodies.sorted,     bodies.bucketStart,
                      bodies.bucketEnd, bodySortKeys,    respawnBuffer,    bodies.reaction};
   for (void* buffer : buffers) cudaFree(buffer);
+  terrainGrid = nullptr;
   water = {};
   bodies = {};
   wallX = nullptr;
@@ -86,8 +87,12 @@ void FluidGpu::release() {
   respawnBytes = 0;
 }
 
-void FluidGpu::upload(const Water& host, const Wall& hostWall, const Bodies& hostBodies, uint32_t buckets) {
+void FluidGpu::upload(const Water& host, const Wall& hostWall, const Bodies& hostBodies, uint32_t buckets, const std::vector<float>& terrain) {
   release();
+  if (!terrain.empty()) {
+    terrainGrid = allocate<float>(terrain.size());
+    toGpu(terrainGrid, terrain.data(), terrain.size());
+  }
   size_t n = host.count;
   tableSize = buckets;
   water.count = host.count;
@@ -151,8 +156,10 @@ void FluidGpu::upload(const Water& host, const Wall& hostWall, const Bodies& hos
   check(cudaMemset(bodies.bucketStart, 0xff, buckets * sizeof(int)), "reset body grid");  // -1 = empty
 }
 
-void FluidGpu::step(const Params& c, int iterations, RigidBody* rigid, int rigidCount, const F3* bodyX,
+void FluidGpu::step(const Params& hostParams, int iterations, RigidBody* rigid, int rigidCount, const F3* bodyX,
                     long long* reaction) {
+  Params c = hostParams;
+  c.heightfield = terrainGrid;
   if (rigidCount != bodies.count) throw std::runtime_error("FluidGpu: body count changed without upload");
   int n = water.count, b = blocks(n), nb = bodies.particleCount, bb = blocks(nb);
   Wall wall{wallCount, wallX, wallStart, wallEnd};

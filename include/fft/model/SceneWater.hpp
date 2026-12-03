@@ -38,6 +38,8 @@ class SceneWater {
   static std::vector<Body> basinBodies(const FluidScene& water);
 
  private:
+  std::vector<FountainEmitter> inlets;
+  size_t nextInlet = 0;
   bool couplable(const Body& b) const;
 };
 }

@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "terrain": "four_rivers_v1",
+  "settings": {"frames": 181, "fps": 30, "timestep": 0.011111111111111112, "ground_z": -12, "water_on_gpu": true},
+  "water": {
+    "material": {"smoothing_radius": 0.4, "iterations": 4, "viscosity": 0.015},
+    "tuning": {"epsilon": 93.75, "cohesion": 0.015},
+    "basin": {"solids": [], "drain": {"min": [-3,-3,-10.5], "max": [3,3,-9.4]}},
+    "water_block": {"min": [-40,-28,-7], "max": [40,28,0]},
+    "fountain": {"enabled": false}
+  },
+  "bodies": []
+}

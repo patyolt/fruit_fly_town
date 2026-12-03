@@ -236,4 +236,22 @@ int main() {
     for (size_t i = 0; i < s.size(); ++i) active += s.isActive(i);
     require(active + s.drainedCount() == total, "GPU: count must stay constant after respawn");
   }
+  // A heightfield contact has a horizontal component. A drop starting on this
+  // ramp must move downhill and stay above it on either solver backend.
+  // Terrain friction: frictionless water slides; with mu = 0.8 > tan(slope) = 0.5 it holds.
+  for (auto device : {fft::FluidSolver::Device::Cpu, fft::FluidSolver::Device::Gpu}) {
+    if (device == fft::FluidSolver::Device::Gpu && !fft::FluidSolver::gpuAvailable()) continue;
+    for (double mu : {0.0, 0.8}) {
+      fft::FluidSolver solver({}, device);
+      solver.tuning.groundFriction = mu;
+      solver.setHeightfield({0,1,0,1}, 2, 0, 2);
+      solver.addParticle({1,1,.54});
+      for (int i=0; i<35; ++i) solver.step(.01, {0,0,-9.81});
+      const auto& p = solver.positions()[0];
+      require(p.z() >= .5*p.x(), "Water must stay above the terrain slope");
+      if (mu == 0) require(p.x() < .9, "Frictionless water must slide down the terrain slope");
+      else require(p.x() > .97, "Water must stick on a slope gentler than its friction angle");
+    }
+  }
+
 }

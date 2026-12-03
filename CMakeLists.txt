@@ -13,7 +13,7 @@ if(CCACHE_PROGRAM)
 endif()
 # One class per file: each solver, material, agent and interaction is its own .hpp/.cpp.
 add_library(fft_core STATIC
-  src/model/Body.cpp src/model/Scene.cpp src/model/Simulation.cpp src/model/SoftFruits.cpp src/model/SceneWater.cpp
+  src/model/LakeTerrain.cpp src/model/Body.cpp src/model/Scene.cpp src/model/Simulation.cpp src/model/SoftFruits.cpp src/model/SceneWater.cpp
   src/materials/RigidMaterial.cpp src/materials/FluidMaterial.cpp src/materials/DeformableMaterial.cpp
   src/materials/HyperelasticMaterial.cpp
   src/model/TetMesh.cpp src/model/DeformableBody.cpp src/model/DeformableSimulation.cpp

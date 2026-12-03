@@ -64,7 +64,7 @@ void Scene::validate() const {
           "Fruit mesh: refinement 0..3, layers 1..6");
   if (water) {
     require(water->material.valid(), "Invalid water material");
-    require(!water->solids.empty(), "Water needs a basin (solids)");
+    require(lakeTerrain || !water->solids.empty(), "Water needs a basin (solids)");
     require((water->waterMax - water->waterMin).minCoeff() > 0, "Water block: max must exceed min");
   }
 

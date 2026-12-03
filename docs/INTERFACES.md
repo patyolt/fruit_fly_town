@@ -214,3 +214,22 @@ expects the deformables in that order and changes their vertex velocities and po
 Body particles of deformables have owner `kDeformable` (-1) in `FluidKernels.hpp`; the host
 places them before each step and reads their reactions back (`FluidGpu::step` uploads the
 positions and downloads the reactions when deformables exist).
+
+### Four rivers terrain (whole scene)
+
+Optional top-level `"terrain": "four_rivers_v1"` selects the C++ showcase
+catchment, in metres, centred at (0,0) with north along +Y. Omit it for the
+existing plane/box scenes. The preset defines the bed, initial water levels and
+velocities, surface cover and four replenishment inlets. Its PBF water still
+uses the scene timestep and the ordinary water material/tuning and basin drain
+box. The preset replaces the rectangular water block and single fountain;
+`basin.solids` may be empty here. Terrain contact currently applies to water,
+with the same Coulomb friction as the ground plane (`tuning.ground_friction`).
+The finite pump inventory is replenished only at the lakebed intake.
+
+A saved showcase run includes `terrain.json`, generated in C++ for Blender.
+It stores `width` samples per axis, `cell` in metres, `radius` in metres,
+row-major vertex elevations `z` (x fastest, origin at -radius on both axes),
+and one `cover` per cell (0 grass, 1 mud, 2 moss, 3 rock). Each cell uses the
+southwest-to-northeast diagonal. Blender reconstructs the visible water surface
+from the existing `FFTWATR1` samples in `water.bin` on each timeline frame.

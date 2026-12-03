@@ -17,7 +17,7 @@ class FluidGpu {
   // Copies all particles, the (already bucket-sorted) wall particles and the body particles
   // (body-frame offsets, owners, weights) to the GPU and allocates the grid and neighbour
   // arrays for `tableSize` buckets.
-  void upload(const pbf::Water& host, const pbf::Wall& hostWall, const pbf::Bodies& hostBodies, uint32_t tableSize);
+  void upload(const pbf::Water& host, const pbf::Wall& hostWall, const pbf::Bodies& hostBodies, uint32_t tableSize, const std::vector<float>& terrain);
   bool hasData() const { return water.count > 0; }
 
   // One PBF step on the GPU. The rigid bodies (count <= kMaxBodies) are uploaded before and
@@ -40,6 +40,7 @@ class FluidGpu {
  private:
   void release();
   pbf::Water water{};  // pointers into GPU memory
+  float* terrainGrid = nullptr;
   pbf::F3* wallX = nullptr;
   int *wallStart = nullptr, *wallEnd = nullptr;
   int wallCount = 0;

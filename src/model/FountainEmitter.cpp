@@ -6,7 +6,12 @@ FountainEmitter::FountainEmitter(const Fountain& f, double spacing) : fountain(f
   Vec3 helper = std::abs(f.direction.z()) < .9 ? Vec3::UnitZ() : Vec3::UnitX();
   Vec3 u = f.direction.cross(helper).normalized();
   Vec3 w = f.direction.cross(u);
-  int reach = int(f.radius / spacing);
+  int reach = int(f.radius / spacing), across = int(f.halfWidth / spacing);
+  if (f.halfWidth > 0) {
+    for (int a = -across; a <= across; ++a)
+      for (int b = -reach; b <= reach; ++b) disc.push_back(spacing * (a * u + b * w));
+    return;
+  }
   for (int a = -reach; a <= reach; ++a)
     for (int b = -reach; b <= reach; ++b) {
       Vec3 offset = spacing * (a * u + b * w);

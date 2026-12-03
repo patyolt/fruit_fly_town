@@ -1,4 +1,5 @@
 #include "fft/model/SceneWater.hpp"
+#include "fft/model/LakeTerrain.hpp"
 #include <algorithm>
 #include <cmath>
 namespace fft {
@@ -30,7 +31,11 @@ SceneWater::SceneWater(const Scene& scene, SoftFruits* fruits) : setup(*scene.wa
   for (const auto& box : setup.solids) solver->addSolid(box);
   if (setup.hasDrain) solver->setDrain(setup.drain);
 
-  region = setup.solids.front();
+  if (scene.lakeTerrain) {
+    const auto& z = LakeTerrain::heights();
+    double r = LakeTerrain::radius;
+    region = SolidBox{{-r,-r,*std::min_element(z.begin(),z.end())},{r,r,*std::max_element(z.begin(),z.end())}};
+  } else region = setup.solids.front();
   for (const auto& s : setup.solids) region.min = region.min.cwiseMin(s.min), region.max = region.max.cwiseMax(s.max);
   double h = setup.material.smoothing_radius;
   region.min -= Vec3::Constant(h);
@@ -41,7 +46,11 @@ SceneWater::SceneWater(const Scene& scene, SoftFruits* fruits) : setup(*scene.wa
   std::vector<Body> occupied;
   for (const auto& b : scene.bodies)
     if (b.kind != "fly" && !b.removed) occupied.push_back(b);
-  for (double x = setup.waterMin.x() + s / 2; x < setup.waterMax.x(); x += s)
+  if (scene.lakeTerrain) {
+    solver->setHeightfield(LakeTerrain::heights(), LakeTerrain::width, -LakeTerrain::radius, LakeTerrain::cell);
+    LakeTerrain::seed(*solver);
+    for (const Fountain& f : LakeTerrain::inlets()) inlets.emplace_back(f,s);
+  } else for (double x = setup.waterMin.x() + s / 2; x < setup.waterMax.x(); x += s)
     for (double y = setup.waterMin.y() + s / 2; y < setup.waterMax.y(); y += s)
       for (double z = setup.waterMin.z() + s / 2; z < setup.waterMax.z(); z += s) {
         Vec3 p(x, y, z);
@@ -94,7 +103,17 @@ void SceneWater::step(Scene& scene, SoftFruits* fruits, double dt) {
   std::vector<Body> bodies;
   for (size_t i : coupled) bodies.push_back(scene.bodies[i]);
   std::vector<DeformableBody*> meshes = fruits ? fruits->meshes() : std::vector<DeformableBody*>{};
-  fountain->update(*solver, dt);
+  if (inlets.empty()) fountain->update(*solver, dt);
+  else {
+    for (size_t i=0;i<inlets.size();++i) inlets[(nextInlet+i)%inlets.size()].update(*solver,dt);
+    nextInlet = (nextInlet+1)%inlets.size();
+    // Close the pump intake while its reservoir holds two outlet cross-sections
+    // of every river head. An unrestricted intake can empty the lake faster than
+    // the heads can discharge it; a smaller reserve would starve the widest head.
+    size_t reserve = 0;
+    for (const auto& inlet : inlets) reserve += 2*inlet.discSize();
+    solver->enableDrain(setup.hasDrain && solver->drainedCount() < reserve);
+  }
   solver->step(dt, scene.gravity, bodies, meshes);
   for (size_t k = 0; k < coupled.size(); ++k) {
     Body& b = scene.bodies[coupled[k]];

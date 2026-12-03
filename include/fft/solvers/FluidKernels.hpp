@@ -120,6 +120,9 @@ struct Params {
   // world
   F3 gravity;
   float dt, groundZ;
+  const float* heightfield;
+  int terrainWidth;
+  float terrainOrigin, terrainCell;
   int solidCount;
   Box solids[kMaxSolids];
   int hasDrain;
@@ -230,10 +233,33 @@ FFT_HD inline void markBucketRange(int k, int count, const uint32_t* bucket, con
   if (k == count - 1 || bucket[sorted[k + 1]] != b) end[b] = k + 1;
 }
 
+// How far p (a particle centre) is inside the terrain heightfield, along the unit normal of
+// the triangle below it (two triangles per cell, diagonal from lower left to upper right).
+// False outside the grid or without a heightfield.
+FFT_HD inline bool terrainContact(const Params& c, F3 p, F3& normal, float& depth) {
+  if (!c.heightfield) return false;
+  float gx = (p.x-c.terrainOrigin)/c.terrainCell, gy = (p.y-c.terrainOrigin)/c.terrainCell;
+  if (!(gx >= 0 && gy >= 0 && gx < c.terrainWidth-1 && gy < c.terrainWidth-1)) return false;
+  int i = int(gx), j = int(gy);
+  const float* row = c.heightfield + j*c.terrainWidth+i;
+  float u = gx-i, v = gy-j;
+  float dx = u >= v ? row[1]-row[0] : row[c.terrainWidth+1]-row[c.terrainWidth];
+  float dy = u >= v ? row[c.terrainWidth+1]-row[1] : row[c.terrainWidth]-row[0];
+  float bed = row[0]+u*dx+v*dy;
+  normal = {-dx/c.terrainCell,-dy/c.terrainCell,1};
+  float length = sqrtf(dot(normal,normal));
+  normal = (1.0f/length)*normal;
+  depth = (bed-p.z)/length + c.radius;  // vertical gap projected onto the normal
+  return true;
+}
+
 // Geometric non-penetration: keep the centre `radius` away from the ground and every solid;
 // a point inside a (grown) box leaves through the nearest face.
 FFT_HD inline F3 keepOutOfSolids(const Params& c, F3 p) {
   if (p.z < c.groundZ + c.radius) p.z = c.groundZ + c.radius;
+  F3 normal;
+  float depth;
+  if (terrainContact(c, p, normal, depth) && depth > 0) p += depth*normal;
   for (int s = 0; s < c.solidCount; ++s) {
     F3 lo = c.solids[s].min - F3{c.radius, c.radius, c.radius};
     F3 hi = c.solids[s].max + F3{c.radius, c.radius, c.radius};
@@ -506,10 +532,23 @@ FFT_HD inline F3 groundFriction(const Params& c, F3 x, F3 p) {
   return p - (length <= limit ? slide : (limit / length) * slide);
 }
 
-// 8. Apply the correction, then ground friction, basin and body collisions.
+// The same Coulomb friction on the terrain heightfield (river and lake beds): the slide
+// along the triangle's plane shrinks by at most mu * depth, depth measured along its normal.
+FFT_HD inline F3 terrainFriction(const Params& c, F3 x, F3 p) {
+  F3 normal;
+  float depth;
+  if (c.groundFriction <= 0 || !terrainContact(c, p, normal, depth) || depth <= 0) return p;
+  F3 slide = p - x;
+  slide = slide - dot(slide, normal) * normal;
+  float length = sqrtf(dot(slide, slide)), limit = c.groundFriction * depth;
+  return p - (length <= limit ? slide : (limit / length) * slide);
+}
+
+// 8. Apply the correction, then ground and terrain friction, basin and body collisions.
 FFT_HD inline void applyCorrection(int i, Water w, Bodies b, const Params& c) {
   if (w.state[i] != kActive) return;
-  F3 p = keepOutOfSolids(c, groundFriction(c, w.x[i], w.p[i] + w.dp[i]));
+  F3 p = w.p[i] + w.dp[i];
+  p = keepOutOfSolids(c, terrainFriction(c, w.x[i], groundFriction(c, w.x[i], p)));
   w.p[i] = b.particleCount > 0 ? keepOutOfBodies(i, w, c, b, p) : p;
 }
 

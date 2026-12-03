@@ -2,6 +2,7 @@
 // saved runs (replay_view.hpp). Only drawing, no physics.
 #pragma once
 #include "fft/model/Scene.hpp"
+#include "fft/model/LakeTerrain.hpp"
 #include "fft/model/SolidBox.hpp"
 #include <polyscope/group.h>
 #include <polyscope/point_cloud.h>
@@ -71,7 +72,28 @@ inline void drawBoxes(const std::string& name, const std::vector<fft::SolidBox>&
 inline void rebuild(const fft::Scene& s) {
   polyscope::removeAllStructures();
   polyscope::removeAllGroups();
-  if (s.water) {
+  if (s.lakeTerrain) {
+    using Terrain = fft::LakeTerrain;
+    std::vector<glm::vec3> vertices, colors;
+    std::vector<std::array<int,3>> faces, wetFaces;
+    std::vector<glm::vec3> surface;
+    const glm::vec3 palette[] = {{.29,.45,.16},{.28,.19,.12},{.58,.71,.35},{.43,.43,.40}};
+    for (int j=0;j<Terrain::width;++j) for (int i=0;i<Terrain::width;++i) {
+      double x=i*Terrain::cell-Terrain::radius, y=j*Terrain::cell-Terrain::radius;
+      int k=j*Terrain::width+i, n=Terrain::width;
+      vertices.emplace_back(x,y,Terrain::heights()[k]);
+      if (s.water) surface.emplace_back(x,y,Terrain::sample(x,y).surface);
+      if (i+1==n || j+1==n || std::hypot(x+.25,y+.25)>Terrain::radius-.5) continue;
+      faces.push_back({k,k+1,k+n+1});
+      faces.push_back({k,k+n+1,k+n});
+      auto centre = Terrain::sample(x+.25,y+.25);
+      colors.insert(colors.end(),2,palette[centre.cover]);
+      if (s.water && centre.surface-centre.bed > s.water->material.smoothing_radius*.25)
+        wetFaces.insert(wetFaces.end(),faces.end()-2,faces.end());
+    }
+    if (!wetFaces.empty()) polyscope::registerSurfaceMesh("water (start)",surface,wetFaces)->setSurfaceColor({.15,.48,.65});
+    polyscope::registerSurfaceMesh("Terrain",vertices,faces)->addFaceColorQuantity("Ground cover",colors)->setEnabled(true);
+  } else if (s.water) {
     drawBoxes("basin", s.water->solids, {.62f, .6f, .56f}, .35f);
     drawBoxes("water (start)", {{s.water->waterMin, s.water->waterMax}}, {.25f, .5f, .9f}, .25f);
   }

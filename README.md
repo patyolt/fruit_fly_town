@@ -1095,3 +1095,27 @@ Temporal Coherence* (GDC 2005) and *Fast and Simple Physics using Sequential Imp
 - Z. Zeng, H. Courtecuisse. *Efficient parallelization strategy for real-time FE simulations*.
   arXiv:2306.05893, 2023. [arXiv](https://arxiv.org/abs/2306.05893). Parallel (GPU) real-time
   finite element simulation.
+
+### Four rivers showcase
+
+Open `build/dev/fft_app scenes/four_rivers.json` and press **Play**. The
+catchment is 220 m across, rising from a flat southwestern meadow (reserved
+for the towers) to a 26–30 m rocky ridge in the west and northwest. Rivers run
+nearly level with their banks. The 12 m wide west river slows on an almost flat
+reach, falls 10 m from a rock lip into an 18 × 14 m plunge pool, then passes
+through an 8 m outlet into the central 80 × 56 m lake (7 m deep, with a 10 m
+drain pit at the centre). Three 6 m wide rivers enter from the north, northeast
+and southeast. At 0.2 m particle spacing the scene holds about 2 million PBF
+particles; rectangular river heads span each channel's cross-section, and the
+terrain applies the water's ground friction, so the rivers stay full. A run
+writes about 0.9 GB of water frames per simulated second. The lakebed intake returns actual PBF particles to the river heads.
+Use **Simulate and open in Blender** to inspect the textured terrain and scrub
+the water animation. Headless simulation uses
+`build/dev/fft_sim scenes/four_rivers.json fluid`.
+
+On its first showcase import Blender installs and enables BlenderKit, then
+downloads the requested grass, rock, mud and HDRI into its per-user datafiles
+cache. Internet access is needed for uncached assets. An existing installation
+is reused. To supply the installer locally set `FFT_BLENDERKIT_ZIP` to the full
+path of the official add-on ZIP visible to Blender. Light moss uses a local
+material. The wood, stone, pavement and brick IDs are reserved for the town.

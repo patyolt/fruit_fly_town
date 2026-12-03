@@ -8,6 +8,7 @@ through bpy.data rather than bpy.ops, so the script works both with a Blender wi
 """
 import json
 import sys
+from pathlib import Path
 
 import bmesh
 import bpy
@@ -75,9 +76,11 @@ for state in cache['frames']:
 
 # Ground, sun, camera, sky.
 ground_z = scene_data.get('settings', {}).get('ground_z', 0)
-ground = add_object('Ground', mesh('Ground', lambda bm: bmesh.ops.create_grid(bm, x_segments=1, y_segments=1, size=100)))
-ground.location.z = ground_z
-ground.data.materials.append(material('FFT ground', (.12, .16, .1)))
+showcase = scene_data.get('terrain') == 'four_rivers_v1'
+if not showcase:
+    ground = add_object('Ground', mesh('Ground', lambda bm: bmesh.ops.create_grid(bm, x_segments=1, y_segments=1, size=100)))
+    ground.location.z = ground_z
+    ground.data.materials.append(material('FFT ground', (.12, .16, .1)))
 
 sun = add_object('Sun', bpy.data.lights.new('Sun', 'SUN'))
 sun.data.energy = 3
@@ -90,6 +93,15 @@ scene.camera = camera
 
 scene.world = bpy.data.worlds.new('FFT world')
 scene.world.color = (.18, .22, .3)
+
+if showcase:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import lake_render
+    run = Path(args[1]).resolve().parent
+    lake_render.build_terrain(run, scene, add_object, material)
+    if scene_data.get('water') and cache.get('module', 'all') in ('fluid', 'all'):
+        spacing = scene_data['water']['material']['smoothing_radius'] / 2
+        lake_render.animate_water(run / 'water.bin', scene, spacing, add_object, material, len(cache['frames']))
 
 # Timeline and output size.
 scene.render.fps = cache['fps']

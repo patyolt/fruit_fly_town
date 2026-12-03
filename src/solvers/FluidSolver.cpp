@@ -98,6 +98,15 @@ void FluidSolver::addParticle(const Vec3& position, const Vec3& velocity) {
   markHostChanged();
 }
 
+void FluidSolver::setHeightfield(const std::vector<float>& heights, int width, double origin, double cell) {
+  if (width < 2 || heights.size() != size_t(width)*width || !(cell > 0) || tableSize)
+    throw std::invalid_argument("Expected a square terrain grid before the first fluid step");
+  terrain = heights;
+  terrainWidth = width;
+  terrainOrigin = float(origin);
+  terrainCell = float(cell);
+}
+
 void FluidSolver::addSolid(const SolidBox& box) {
   if (int(solidBoxes.size()) >= kMaxSolids) throw std::runtime_error("Too many solid boxes for the fluid solver");
   solidBoxes.push_back(box);
@@ -303,6 +312,10 @@ Params FluidSolver::params(double dt, const Vec3& gravity) const {
   c.viscosity = float(material.viscosity);
   c.gravity = toF3(gravity);
   c.dt = float(dt);
+  c.heightfield = terrain.empty() ? nullptr : terrain.data();
+  c.terrainWidth = terrainWidth;
+  c.terrainOrigin = terrainOrigin;
+  c.terrainCell = terrainCell;
   c.groundZ = float(groundZ);
   c.solidCount = int(solidBoxes.size());
   for (size_t s = 0; s < solidBoxes.size(); ++s) c.solids[s] = toBox(solidBoxes[s]);
@@ -407,7 +420,7 @@ void FluidSolver::step(double dt, const Vec3& gravity, std::vector<Body>& bodies
 #ifdef FFT_CUDA
     if (onDevice == Device::Gpu) {
       if (!gpu) gpu = std::make_unique<FluidGpu>();
-      gpu->upload(hostWater(), hostWall(), hostBodies(), tableSize);
+      gpu->upload(hostWater(), hostWall(), hostBodies(), tableSize, terrain);
     }
 #endif
   }

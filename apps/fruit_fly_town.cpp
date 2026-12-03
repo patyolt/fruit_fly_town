@@ -338,30 +338,34 @@ struct App {
   // The scene's water: basin, water block, fountain and PBF settings (saved with the scene).
   void waterUi(bool& changed) {
     bool has = scene.water.has_value();
-    if (ImGui::Checkbox("Water (basin with a fountain)", &has)) {
-      if (has) scene.water = fft::loadFluidScene((root / "scenes" / "fountain.json").string());
+    if (ImGui::Checkbox(scene.lakeTerrain ? "River and lake water" : "Water (basin with a fountain)", &has)) {
+      if (has && scene.lakeTerrain) scene.water = fft::loadScene((root / "scenes" / "four_rivers.json").string()).water;
+      else if (has) scene.water = fft::loadFluidScene((root / "scenes" / "fountain.json").string());
       else scene.water.reset();
       changed = true;
     }
     if (!scene.water) {
-      ImGui::TextDisabled("Adds the fountain basin of fft_fluid at the origin (scenes/fountain.json).");
+      if (!scene.lakeTerrain) ImGui::TextDisabled("Adds the fountain basin of fft_fluid at the origin (scenes/fountain.json).");
       return;
     }
     auto& w = *scene.water;
     w.fps = scene.fps, w.timestep = scene.timestep, w.gravity = scene.gravity, w.groundZ = scene.ground_z;
     changed |= ImGui::Checkbox("Water on the GPU (if available)", &scene.water_on_gpu);
     ImGui::SeparatorText("Water block and particles");
-    changed |= drag3("Water block min", w.waterMin);
-    changed |= drag3("Water block max", w.waterMax);
+    if (!scene.lakeTerrain) {
+      changed |= drag3("Water block min", w.waterMin);
+      changed |= drag3("Water block max", w.waterMax);
+    }
     double h = w.material.smoothing_radius;
-    static constexpr double kSmallestH = .03, kLargestH = .15;
+    const double kSmallestH = scene.lakeTerrain ? .4 : .03, kLargestH = scene.lakeTerrain ? 1. : .15;
     if (ImGui::SliderScalar("Particle size h (m)", ImGuiDataType_Double, &h, &kSmallestH, &kLargestH, "%.3f") && h > 0) {
       w.tuning.relaxation *= std::pow(w.material.smoothing_radius / h, 2);  // epsilon ~ 1/h^2 (as fft_fluid)
       w.material.smoothing_radius = h;
       changed = true;
     }
     double spacing = h / 2, volume = (w.waterMax - w.waterMin).prod();
-    ImGui::TextDisabled("Spacing %.3f m, about %.0f k particles; epsilon follows (h0/h)^2.", spacing, volume / std::pow(spacing, 3) / 1000);
+    if (scene.lakeTerrain) ImGui::TextDisabled("River and lake particle spacing: %.3f m", spacing);
+    else ImGui::TextDisabled("Spacing %.3f m, about %.0f k particles; epsilon follows (h0/h)^2.", spacing, volume / std::pow(spacing, 3) / 1000);
     changed |= ImGui::SliderInt("PBF iterations per step", &w.material.iterations, 1, 16);
     changed |= dragD("XSPH viscosity c (per step)", w.material.viscosity, .001f, 0, .5);
     int steps = int(std::lround(1 / scene.timestep)), perSecond = steps * w.material.iterations;
@@ -370,12 +374,15 @@ struct App {
       ImGui::TextColored({1, .6f, .2f, 1}, "Above 600 steps/s the water is not well behaved (README, \"Sticky water and cohesion\").");
     else if (perSecond < 480)
       ImGui::TextColored({1, .6f, .2f, 1}, "Few iterations per second: the water compresses (~10%% at 240/s). Raise them.");
-    ImGui::SeparatorText("Fountain");
-    changed |= ImGui::Checkbox("Fountain on", &w.fountain.enabled);
-    changed |= drag3("Nozzle", w.fountain.nozzle);
-    changed |= dragD("Jet speed (m/s)", w.fountain.speed, .05f, 0, 20);
-    changed |= dragD("Jet radius (m)", w.fountain.radius, .005f, .01, 1);
-    ImGui::TextDisabled(w.hasDrain ? "Drain open: water through the grate is pumped back by the fountain." : "No drain: the fountain has no water to pump.");
+    if (scene.lakeTerrain) ImGui::TextDisabled("The lakebed drain returns water to four river heads.");
+    else {
+      ImGui::SeparatorText("Fountain");
+      changed |= ImGui::Checkbox("Fountain on", &w.fountain.enabled);
+      changed |= drag3("Nozzle", w.fountain.nozzle);
+      changed |= dragD("Jet speed (m/s)", w.fountain.speed, .05f, 0, 20);
+      changed |= dragD("Jet radius (m)", w.fountain.radius, .005f, .01, 1);
+      ImGui::TextDisabled(w.hasDrain ? "Drain open: water through the grate is pumped back by the fountain." : "No drain: the fountain has no water to pump.");
+    }
     if (ImGui::TreeNode("PBF tuning and coupling")) {
       auto& t = w.tuning;
       changed |= dragD("epsilon (relaxation)", t.relaxation, 10, 0, 1e7);
@@ -754,7 +761,7 @@ struct App {
       ImGui::TextDisabled("  %s: water force up %.1f N (weight %.1f N)", sim->world.bodies[water.coupled[k]].id.c_str(),
                           solver.bodyForce(k).z(), sim->world.bodies[water.coupled[k]].mass * -scene.gravity.z());
     if (ImGui::TreeNode("Live tuning (not saved)")) {
-      ImGui::Checkbox("Fountain on", &water.fountain->enabled());
+      if (!scene.lakeTerrain) ImGui::Checkbox("Fountain on", &water.fountain->enabled());
       auto& t = solver.tuning;
       dragD("epsilon (relaxation)", t.relaxation, 10, 0, 1e7);
       dragD("k (artificial pressure)", t.tensileStrength, 1e-5f, 0, 1);
