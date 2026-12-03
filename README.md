@@ -301,6 +301,9 @@ build/dev/fft_fluid path/to/fluid.json    # another fluid scene
   step and device, mean/worst density error, fastest particle; per body its height, speed
   and the water's force compared with its weight and with ρ g V; total momentum of the
   water and the free bodies.
+- **cohesion** and **cohesion: dt exponent p** (in the PBF tuning panel, live): the pull on thin
+  water, scaled down automatically above 240 steps/s so the water does not turn sticky, see
+  [Sticky water and cohesion](#sticky-water-and-cohesion).
 - **Water outside the basin** (in the PBF tuning panel, live): **ground friction μ** (default
   0.5) and **Remove water that gets far from the basin** (off by default), see
   [Water that leaves the basin](#water-that-leaves-the-basin).
@@ -354,7 +357,9 @@ spacing / jet speed (0.02 s at h = 0.1 m) weakens the jet. PBF's stiffness depen
 dt and the iteration count is a known property of the method; XPBD (Macklin et al. 2016)
 was made to remove it.
 
-**Measured** (scratch tests driving the labs' own code; GPU; full list in the guide notes):
+**Measured** (scratch tests driving the labs' own code; GPU; full list in the guide notes),
+with plain PBF, i.e. before the automatic cohesion scaling: at 240/s and above results now
+differ, see [Sticky water and cohesion](#sticky-water-and-cohesion):
 
 | setting | fountain (6 s) | floating spheres (`float.json`, 8 s) | fruit in the basin (6 s) |
 |---|---|---|---|
@@ -366,11 +371,58 @@ was made to remove it.
 | 960/s × 4, 1920/s × 1 | **sticky**: water hangs over the drain grate, the fountain stops | the stone hovers 4.5 cm above the floor | the fruit sinks in only to 64 % |
 | 960/s × 1 | jet runs, +0.0 % | stone on the floor, cork within 1 cm | 68 % |
 
-So: for a **larger dt**, raise the iterations (keep about 960 iterations per second); for a
-**smaller dt**, lower them (960 steps/s: 1–2 iterations). The panel warns in both cases.
-**Sticky water** comes from PBF's density constraint pulling particles together where the
-density is too low (it is not clamped): at a small dt, gravity moves a particle only g dt² per
-step while the correction does not shrink, so the water's surface holds against gravity.
+So: for a **larger dt**, raise the iterations (keep about 960 iterations per second). For a
+**smaller dt** (more steps per second), stay within 240–600 steps/s, where the automatic
+cohesion scaling keeps the water from turning sticky (next section). The panel warns below
+480 iterations per second and above 600 steps per second.
+
+### Sticky water and cohesion
+
+**What it looked like.** Small particles (h ≈ 0.05 m) need more steps per second for a low
+density error, but from about 240 steps/s the water turned sticky, clearly at 480: the
+fountain's jet, which at 240 opens into an umbrella and falls as a curtain, became a slow
+gel-like blob on the water, and less water drained through the grate. Pictures:
+`fruit_fly_town_guide/probes/13_sticky_water/`.
+
+**Cause.** PBF's density constraint C = ρ/ρ₀ − 1 is not clamped, so where water is too thin
+(C < 0, at the surface, in a jet) it pulls particles together: cohesion. The pull is a position
+correction per step that does not shrink with dt, so per second it grows about as 1/dt²: more
+steps make the water stiffer against compression (wanted) but also stickier (not wanted). The
+XSPH viscosity is not the cause (switching it off at 480 changes nothing).
+
+**Fix: scale only the pull.** Where C < 0 the solver uses C × cohesion × min(1, (dt/dt_ref)^p),
+dt_ref = 1/240 s (where the PBF tuning was found); the compression side is unchanged.
+- **p** (`tuning.cohesion_exponent`, default 3): the automatic part. p = 2 would keep the pull's
+  acceleration constant; p = 3 matched the 240-steps/s jet in the tests below. p = 0 is plain PBF.
+  At 240 steps/s and below the factor is 1, so default scenes are bit-identical (tested).
+- **cohesion** (`tuning.cohesion`, default 1): a manual factor on top (0 = no pull at all).
+- Panel (live, kept over restarts): `fft_fluid` → PBF tuning, `fft_deform_fluid` → Water
+  cohesion; it shows the factor at the current dt. `tuning.cohesion_reference_timestep` changes
+  dt_ref in a scene file.
+
+**Measured** (h = 0.05 m; jet = water in the air above the rim, 2–8 s; 240 steps/s: 1547):
+
+| steps/s × 4 | jet, plain PBF | jet, p = 3 | `float.json` with p = 3: density mean / worst, spheres | fruit with p = 3 |
+|---|---|---|---|---|
+| 360 | 993 | 1510 | +0.85 % / 15 %, all within 3 mm of 240's | |
+| 480 | 820 | 1361 | −0.51 % / 26 %, within 3 mm | 70 % under water (plain: 73 %; Archimedes 70 %) |
+| 600 | 732 | 1498 | −1.51 % / 36 %, within 3 mm | |
+
+Cohesion factor at 480 (manual sweep): 1 → jet 820, 0.25 → 1125, 0.1 → 1549, 0 → 1894; mean
+density +0.5, −0.15, −0.6, −3.0 %. With less pull some surface particles stay thin (the "worst"
+column) and the surface looks a little rougher; at 0 the water no longer settles to its density
+(the unit tests then fail at 240 steps/s, which is why the factor must stay 1 there).
+
+**Limits.** Tested for 240–600 steps/s. Above that neither works: at 960 × 4 (h = 0.1) plain
+PBF still blocks the fountain's drain, p = 2 nearly does, and p = 3 lets the water expand (−6 %
+mean density, drops thrown at 10 m/s). Tried and not helpful: ε scaled with dt² (partial, and it
+gives back the density error), a stronger artificial pressure k (stickier), XSPH changes.
+
+**Later, maybe:** the principled fix would be a unilateral constraint (no pull at all) plus a
+real surface-tension and adhesion model, e.g. Akinci et al. 2013, "Versatile surface tension
+and adhesion for SPH fluids" (ACM TOG 32(6)). That is a new kernel pass, tuning and about
+10–20 % more time per step; with the scaling above the water looks decent enough, so it may
+never be needed.
 
 Deformable ball (`fft_deform`, dropped from 0.5 m, then a 40 kg weight):
 
@@ -592,7 +644,8 @@ fruit's start position, speed and mesh, **Water on the GPU**, **particle size h*
 `fft_fluid`: 0.04–0.15 m, same water and basin, spacing h/2, epsilon scaled by
 (h_scene/h)²; restarts), the **water → fruit share**
 of the coupling, **Water colour by speed / by density error** (ρ/ρ₀ − 1, blue −5 %, white 0,
-red +5 %, as in `fft_fluid`), **Water outside the basin** (ground friction, optional removal;
+red +5 %, as in `fft_fluid`), **Water cohesion** ([sticky water](#sticky-water-and-cohesion)),
+**Water outside the basin** (ground friction, optional removal;
 [details](#water-that-leaves-the-basin)), **Show the fruit's water particles** and **Show the
 water force on the vertices** (arrows). Statistics: water surface (the height below which 98 % of the water
 away from the fruit lies, plus half a spacing), fastest water particle (splash), how much

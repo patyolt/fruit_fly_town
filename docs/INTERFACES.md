@@ -78,7 +78,10 @@ Optional:
 - `tuning`: PBF parameters `epsilon`, `k`, `delta_q` (× h), `n`, `body_coupling`,
   `ground_friction` (μ of water on the ground, default 0.5; only water that left the basin
   touches it), `deformable_sampling` (a deformable body's water particles per spacing along
-  each surface-triangle side, default 1; 1.5 for h ≤ 0.07 m, see README); defaults are `FluidSolver::Tuning` (found for h = 0.1 m). Finer resolutions need a larger epsilon
+  each surface-triangle side, default 1; 1.5 for h ≤ 0.07 m, see README), `cohesion` (factor on
+  the density constraint's pull on thin water, default 1), `cohesion_exponent` (p, default 3:
+  the pull is also scaled by min(1, (dt/dt_ref)^p); 0 = plain PBF) and
+  `cohesion_reference_timestep` (dt_ref, default 1/240 s), see README "Sticky water and cohesion"; defaults are `FluidSolver::Tuning` (found for h = 0.1 m). Finer resolutions need a larger epsilon
   (about 1500 × (0.1 m / h)², see `scenes/fountain_ball_h07.json`, `_h05.json`).
 - `settings.remove_water_beyond`: metres; water farther than this sideways outside the
   basin's outline (x-y extent of its solids) leaves the simulation like drained water (a

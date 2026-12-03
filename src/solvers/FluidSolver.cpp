@@ -204,6 +204,11 @@ std::vector<Vec3> FluidSolver::deformableParticles() const {
 }
 
 // All constants one step needs, in the float form the kernels use.
+double FluidSolver::cohesionFactor(double dt) const {
+  double automatic = tuning.cohesionExponent > 0 ? std::pow(std::min(1.0, dt / tuning.cohesionReferenceTimestep), tuning.cohesionExponent) : 1.0;
+  return tuning.cohesion * automatic;
+}
+
 Params FluidSolver::params(double dt, const Vec3& gravity) const {
   Params c{};
   c.h = float(h);
@@ -228,6 +233,7 @@ Params FluidSolver::params(double dt, const Vec3& gravity) const {
   c.hasDrain = hasDrain;
   c.drain = toBox(drain);
   c.groundFriction = float(tuning.groundFriction);
+  c.cohesion = float(cohesionFactor(dt));
   c.hasKeepRegion = removeBeyond >= 0 && !solidBoxes.empty();
   c.keepRegion = {};
   if (c.hasKeepRegion) {

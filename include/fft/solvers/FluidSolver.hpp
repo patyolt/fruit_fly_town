@@ -59,6 +59,15 @@ class FluidSolver {
     // 70%); 1.5 fixes both (floats like a rigid sphere). At h = 0.1 m, 1.5 gives a held,
     // submerged sphere ~13% more buoyancy than rho g V (1: -1%), so 1 stays the default.
     double deformableSampling = 1;
+    // Cohesion: PBF's density constraint C = rho/rho0 - 1 also pulls thin water together (C < 0).
+    // That pull is a position correction per step, so with more steps per second it grows (~1/dt^2)
+    // and water turns sticky (at 480 steps/s a fountain jet becomes a gel-like blob). The pull is
+    // scaled by cohesionFactor(dt) = cohesion * min(1, (dt / cohesionReferenceTimestep)^cohesionExponent);
+    // the compression side (C > 0) is untouched. Exponent 3 matched 240 steps/s's jet at 480
+    // (exponent 0: no automatic scaling). See README, "Sticky water".
+    double cohesion = 1;
+    double cohesionExponent = 3;
+    double cohesionReferenceTimestep = 1.0 / 240;  // where the tuning above was found
   };
   enum class Device { Cpu, Gpu };
 
@@ -96,6 +105,9 @@ class FluidSolver {
 
   // Coupling with the rigid-body Scene of fft_app is not implemented yet: throws.
   void step(Scene& scene, double dt) const;
+
+  // The factor on the density constraint where water is too thin (see Tuning::cohesion).
+  double cohesionFactor(double dt) const;
 
   // Optional: water farther than `metres` sideways outside the basin (the x-y extent of the
   // solids) leaves the simulation like drained water, so a fountain pumps it back. Negative: off

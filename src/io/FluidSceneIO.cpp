@@ -46,6 +46,11 @@ FluidScene loadFluidScene(const std::string& file) {
   s.tuning.bodyCoupling = t.value("body_coupling", s.tuning.bodyCoupling);
   s.tuning.groundFriction = t.value("ground_friction", s.tuning.groundFriction);
   s.tuning.deformableSampling = t.value("deformable_sampling", s.tuning.deformableSampling);
+  s.tuning.cohesion = t.value("cohesion", s.tuning.cohesion);
+  s.tuning.cohesionExponent = t.value("cohesion_exponent", s.tuning.cohesionExponent);
+  s.tuning.cohesionReferenceTimestep = t.value("cohesion_reference_timestep", s.tuning.cohesionReferenceTimestep);
+  if (s.tuning.cohesion < 0 || s.tuning.cohesionExponent < 0 || !(s.tuning.cohesionReferenceTimestep > 0))
+    throw std::runtime_error("\"cohesion\" and \"cohesion_exponent\" must be >= 0, \"cohesion_reference_timestep\" > 0 in " + path.string());
   if (!(s.tuning.deformableSampling > 0)) throw std::runtime_error("\"deformable_sampling\" must be > 0 in " + path.string());
   if (s.tuning.groundFriction < 0) throw std::runtime_error("\"ground_friction\" must be >= 0 in " + path.string());
 

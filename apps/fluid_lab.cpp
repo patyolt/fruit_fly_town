@@ -94,6 +94,7 @@ struct FluidApp {
   fft::FluidMaterial fileMaterial;
   fft_view::CameraVideo video;
   fft_view::EscapedWater escaped;  // ground friction (live) and the optional removal of far water
+  fft_view::Cohesion cohesion;     // the pull on thin water (live)
   std::string status;
 
   void reset() {
@@ -111,6 +112,7 @@ struct FluidApp {
     sim = std::make_unique<fft::FluidSimulation>(scene, device);
     solver = sim->solver.get();
     escaped.apply(*solver);
+    cohesion.apply(*solver);
     frame = 0;
     playing = false;
     framesDue = 0;
@@ -288,6 +290,7 @@ struct FluidApp {
       ImGui::SliderInt("n", &t.tensileExponent, 1, 8);
       if (solver->bodyCount() > 0)
         ImGui::SliderScalar("body coupling", ImGuiDataType_Double, &t.bodyCoupling, &kZero, &kOne, "%.2f");
+      cohesion.ui(*solver, scene.timestep);
       ImGui::SeparatorText("Water outside the basin");
       escaped.ui(*solver);
 

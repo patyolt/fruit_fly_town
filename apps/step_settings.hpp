@@ -52,10 +52,12 @@ struct StepSettings {
       changed |= ImGui::IsItemDeactivatedAfterEdit();
       int perSecond = shown * it, filePerSecond = fileSteps * file->iterations;
       ImGui::Text("Constraint iterations per second: %d (default %d)", perSecond, filePerSecond);
-      // Measured in fountain.json, float.json and deform_basin.json (README, "Timestep in the labs").
-      if (shown > 960 || perSecond > 2000)
-        ImGui::TextColored({1, .6f, .2f, 1}, "Sticky water: PBF gets stiffer with smaller dt, so water hangs over small gaps (the\n"
-                                             "fountain's drain) and heavy bodies hover. Lower the iterations (960/s: 1-2).");
+      // Measured in fountain.json, float.json and deform_basin.json (README, "Timestep in the labs"
+      // and "Sticky water and cohesion").
+      if (shown > 600)
+        ImGui::TextColored({1, .6f, .2f, 1}, "Above 600 steps/s neither plain PBF nor the automatic cohesion scaling works well:\n"
+                                             "plain (p = 0) water turns sticky (hangs over the drain), p = 3 lets it expand (960/s:\n"
+                                             "-6%%). Tested range: 240-600 steps/s (README, \"Sticky water and cohesion\").");
       else if (perSecond < 480)
         ImGui::TextColored({1, .6f, .2f, 1}, "Few iterations per second: the water compresses (~10%% at 240/s). Raise them.");
       ImGui::TextDisabled("Larger dt: water squeezes more per step, so it needs more iterations;");
@@ -69,6 +71,29 @@ struct StepSettings {
       changed = true;
     }
     return changed;
+  }
+};
+
+// Cohesion (fft_fluid, fft_deform_fluid): the pull PBF puts on thin water, which turns water sticky
+// at many steps per second. Live; the lab's choice survives restarts (negative: the scene's value).
+struct Cohesion {
+  double factor = -1, exponent = -1;
+
+  void apply(fft::FluidSolver& solver) const {
+    if (factor >= 0) solver.tuning.cohesion = factor;
+    if (exponent >= 0) solver.tuning.cohesionExponent = exponent;
+  }
+  void ui(fft::FluidSolver& solver, double dt) {
+    static constexpr double kNone = 0, kFull = 1, kMostExponent = 4;
+    auto& t = solver.tuning;
+    if (ImGui::SliderScalar("cohesion", ImGuiDataType_Double, &t.cohesion, &kNone, &kFull, "%.2f")) factor = t.cohesion;
+    if (ImGui::SliderScalar("cohesion: dt exponent p", ImGuiDataType_Double, &t.cohesionExponent, &kNone, &kMostExponent, "%.1f"))
+      exponent = t.cohesionExponent;
+    ImGui::Text("Pull on thin water at this dt: x %.3f (= cohesion x (dt / %.4g s)^p)", solver.cohesionFactor(dt),
+                t.cohesionReferenceTimestep);
+    ImGui::TextDisabled("More steps per second make PBF water sticky (a fountain jet turns into a blob);");
+    ImGui::TextDisabled("p = 3 (default) undoes that above 240 steps/s, p = 0 is plain PBF. Lower");
+    ImGui::TextDisabled("cohesion: looser drops, a rougher surface; 0 leaves surface water too thin.");
   }
 };
 

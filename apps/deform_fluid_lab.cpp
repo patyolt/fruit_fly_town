@@ -73,6 +73,7 @@ struct DeformFluidLab {
   fft::FluidMaterial fileMaterial;
   fft_view::CameraVideo video;
   fft_view::EscapedWater escaped;  // ground friction (live) and the optional removal of far water
+  fft_view::Cohesion cohesion;     // the pull on thin water (live)
   fft::Body fruitForCamera;
   std::string status;
 
@@ -97,6 +98,7 @@ struct DeformFluidLab {
     sim->groundZ = scene.groundZ;
     sim->addWater(scene, useGpu ? fft::FluidSolver::Device::Gpu : fft::FluidSolver::Device::Cpu);
     escaped.apply(*sim->water);
+    cohesion.apply(*sim->water);
     solver.apply(*sim, fruit.material);
     restDiameter = sim->body.extent(2);
     startEnergy = deform::totalEnergy(*sim);
@@ -266,6 +268,8 @@ struct DeformFluidLab {
       ImGui::TextDisabled("Fruit particles per spacing along each triangle side (now %zu). Use 1.5 for", sim->water->deformableParticles().size());
       ImGui::TextDisabled("h <= 0.07: at 1 water sits in the dips between them, drops stick and the fruit");
       ImGui::TextDisabled("floats too deep. At h = 0.1, 1 (the default) is closer to rho g V.");
+      ImGui::SeparatorText("Water cohesion");
+      cohesion.ui(*sim->water, scene.timestep);
       ImGui::SeparatorText("Water outside the basin");
       escaped.ui(*sim->water);
       ImGui::SeparatorText("View");

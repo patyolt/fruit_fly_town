@@ -149,6 +149,32 @@ int main() {
     require(!s.isActive(0) && s.isActive(1) && s.drainedCount() == 1, "Water beyond the distance must leave, pool water stay");
   }
 
+  // 4d. Cohesion: the pull on thin water is cohesion * min(1, (dt / dt_ref)^p). At the reference
+  //     dt (1/240 s) the automatic scaling changes nothing, bit for bit; above it the pull shrinks.
+  {
+    fft::FluidSolver s;
+    require(s.cohesionFactor(1.0 / 240) == 1.0, "Cohesion: factor 1 at the reference timestep");
+    require(near(s.cohesionFactor(1.0 / 480), 0.125, 1e-12), "Cohesion: (1/2)^3 at 480 steps/s");
+    require(s.cohesionFactor(1.0 / 120) == 1.0, "Cohesion: never above 1 for larger steps");
+    s.tuning.cohesion = .5;
+    require(near(s.cohesionFactor(1.0 / 480), 0.0625, 1e-12), "Cohesion: the setting multiplies the automatic factor");
+    s.tuning.cohesion = 1, s.tuning.cohesionExponent = 0;
+    require(s.cohesionFactor(1.0 / 480) == 1.0, "Cohesion: exponent 0 is plain PBF");
+
+    auto settle = [](double exponent) {
+      fft::FluidSolver w;
+      w.tuning.cohesionExponent = exponent;
+      addSmallBasin(w);
+      double sp = w.particleSpacing();
+      for (double x = -0.2; x < 0.2; x += sp)
+        for (double y = -0.2; y < 0.2; y += sp)
+          for (double z = 0.2; z < 0.35; z += sp) w.addParticle({x, y, z});
+      for (int n = 0; n < 60; ++n) w.step(1.0 / 240, {0, 0, -9.81});
+      return w.positions();
+    };
+    require(settle(3) == settle(0), "Cohesion: at 240 steps/s the automatic scaling must change nothing");
+  }
+
   // 5. The fluid is not coupled to the rigid-body scene yet and must say so.
   {
     fft::Scene scene;

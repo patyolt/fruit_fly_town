@@ -123,6 +123,7 @@ struct Params {
   Box solids[kMaxSolids];
   int hasDrain;
   Box drain;
+  float cohesion;        // factor on C where water is too thin (C < 0), see FluidSolver::Tuning::cohesion
   float groundFriction;  // mu of water on the ground (0 = frictionless)
   int hasKeepRegion;     // water leaving keepRegion's x-y extent leaves the simulation (like drained)
   Box keepRegion;
@@ -420,7 +421,9 @@ FFT_HD inline void computeLambda(int i, Water w, Wall wall, Bodies b, const Para
     gradientI += (b.weight[k] / c.restDensity) * spikyGradient(c, d);
   }
   w.density[i] = rho;
-  w.lambda[i] = -(rho / c.restDensity - 1) / (sumGradient2 + dot(gradientI, gradientI) + c.relaxation);
+  float C = rho / c.restDensity - 1;
+  if (C < 0) C *= c.cohesion;  // the pull on thin water (cohesion); 1 = plain PBF
+  w.lambda[i] = -C / (sumGradient2 + dot(gradientI, gradientI) + c.relaxation);
 }
 
 // 7. PBF correction dp_i = m/rho_0 sum_j (lambda_i + lambda_j + s_corr) grad W(p_i - p_j);
