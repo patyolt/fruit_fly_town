@@ -26,6 +26,7 @@ struct Scene {
   std::string ground_material;   // RIGID material of the ground; empty: a body on the ground
                                  // uses its own friction and restitution
   bool sleeping = false;         // rigid islands at rest freeze until something touches them
+  int rigid_substeps = 1;        // rigid steps per scene step (stiff brick piles under a coarse water step)
   double bond_strength = 0;      // N: shear/tension one mortar bond holds (Body::bond_group); 0 = no bonds
 
   // Flies and fruit
@@ -52,7 +53,7 @@ struct Scene {
   // docs/INTERFACES.md), coupled with the rigid bodies near it and the soft fruit. Its time
   // settings and gravity are the scene's. Empty: no water.
   std::optional<FluidScene> water;
-  bool lakeTerrain = false;
+  bool lakeTerrain = false;     // the four-rivers showcase terrain: water and rigid bodies collide with it
   bool water_on_gpu = true;  // when CUDA and an NVIDIA GPU are available
 
   std::map<std::string, Material> materials;  // by name, referenced from Body::material

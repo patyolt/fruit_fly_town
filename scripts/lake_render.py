@@ -344,8 +344,78 @@ def wood_material(assets):
     return wood
 
 
-def build_towers(run, add_object):
-    """The C++ tower houses of a showcase run (towers.json): bricks and timber as boxes."""
+def is_tower_body(body):
+    """A brick or timber of the physical tower houses (fft: "towers": true)."""
+    return body.get('bond_group', '').startswith('tower')
+
+
+def quaternion_matrices(q):
+    """(n, 4) quaternions w, x, y, z -> (n, 3, 3) rotation matrices."""
+    w, x, y, z = np.asarray(q, np.float64).T
+    return np.stack([1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y),
+                     2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x),
+                     2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)], 1).reshape(-1, 3, 3).astype(np.float32)
+
+
+def animate_tower_bodies(scene_data, cache, scene, add_object):
+    """The physical towers: every brick and timber a rigid body of the run. One mesh for the
+    bricks and one for the timber; each frame moves the boxes the (sparse) animation lists."""
+    groups = {'tower_brick': [], 'tower_wood': []}
+    for b in scene_data['bodies']:
+        if is_tower_body(b):
+            groups['tower_wood' if b.get('material') == 'tower_wood' else 'tower_brick'].append(b)
+    slot = {}
+    meshes = []
+    for name, bodies in groups.items():
+        if not bodies:
+            continue
+        for k, b in enumerate(bodies):
+            slot[b['id']] = (len(meshes), k)
+        centres = np.array([b['position'] for b in bodies], np.float32)
+        rotations = np.array([b['rotation'] for b in bodies], np.float64)
+        sizes = np.array([b['size'] for b in bodies], np.float32)
+        data = box_mesh(name, centres, sizes, quaternion_matrices(rotations))
+        data.materials.append(brick_material() if name == 'tower_brick' else wood_material(load_assets(('wood',))))
+        add_object('Tower bricks' if name == 'tower_brick' else 'Tower timber', data)
+        meshes.append({'data': data, 'centres': centres, 'rotations': rotations, 'sizes': sizes,
+                       'start': (centres.copy(), rotations.copy())})
+    # Per frame: the tower bodies it lists (mesh, box, position, rotation).
+    changes = [[(*slot[s['id']], s['position'], s['rotation']) for s in state['bodies'] if s['id'] in slot]
+               for state in cache['frames']]
+    if not any(changes[1:]):
+        return
+    corner = np.array([[x, y, z] for z in (0, 1) for y in (0, 1) for x in (0, 1)], np.float32) - .5
+    shown = [0]  # index of the frame the meshes show
+
+    def update(sc):
+        f = max(0, min(len(changes) - 1, sc.frame_current - 1))
+        if f < shown[0]:  # back in time: from the start again
+            for m in meshes:
+                m['centres'][:], m['rotations'][:] = m['start']
+            shown[0] = 0
+        moved = set()
+        for g in range(shown[0] + 1, f + 1):
+            for m, k, p, q in changes[g]:
+                meshes[m]['centres'][k], meshes[m]['rotations'][k] = p, q
+                moved.add(m)
+        shown[0] = f
+        for m in moved:
+            mesh = meshes[m]
+            local = corner[None] * mesh['sizes'][:, None]
+            vertices = mesh['centres'][:, None] + np.einsum('nij,nkj->nki', quaternion_matrices(mesh['rotations']), local)
+            mesh['data'].vertices.foreach_set('co', vertices.astype(np.float32).ravel())
+            mesh['data'].update()
+
+    bpy.app.handlers.frame_change_pre.append(update)
+    update(scene)
+
+
+def build_towers(run, add_object, scene_data=None, cache=None, scene=None):
+    """The tower houses of a showcase run: physical (rigid bodies of the run, animated) when
+    the scene lists them, otherwise the static model of towers.json."""
+    if scene_data and any(is_tower_body(b) for b in scene_data['bodies']):
+        animate_tower_bodies(scene_data, cache, scene, add_object)
+        return
     path = run / 'towers.json'
     if not path.exists():
         return

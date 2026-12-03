@@ -40,6 +40,7 @@ void Scene::validate() const {
   require(finite(timestep) && timestep >= 1e-6 && timestep <= .1, "Timestep must be in [1e-6, 0.1]");
   require(gravity.allFinite() && finite(ground_z), "Invalid gravity or ground height");
   require(nonNegative(bond_strength), "bond_strength must be >= 0");
+  require(rigid_substeps >= 1 && rigid_substeps <= 16, "rigid_substeps must be in [1, 16]");
   require(solver_iterations >= 1 && solver_iterations <= 100, "Contact iterations must be in [1, 100]");
   require(nonNegative(bite_rate) && nonNegative(bite_distance), "Invalid bite parameters");
   require(positive(drifter_damping), "Drifter damping must be > 0");

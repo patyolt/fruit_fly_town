@@ -62,6 +62,19 @@ SceneWater::SceneWater(const Scene& scene, SoftFruits* fruits) : setup(*scene.wa
     const auto& z = LakeTerrain::heights();
     double r = LakeTerrain::radius;
     region = SolidBox{{-r,-r,*std::min_element(z.begin(),z.end())},{r,r,*std::max_element(z.begin(),z.end())}};
+    int n = int(2 * r), grow = 3;
+    std::vector<float> level(n * n, -INFINITY);
+    for (int j = 0; j < n; ++j)
+      for (int i = 0; i < n; ++i) {
+        LakeTerrain::Sample w = LakeTerrain::sample(i + .5 - r, j + .5 - r);
+        if (w.surface > w.bed) level[j * n + i] = float(w.surface);
+      }
+    wetLevel.assign(n * n, -INFINITY);
+    for (int j = 0; j < n; ++j)
+      for (int i = 0; i < n; ++i)
+        for (int b = std::max(j - grow, 0); b <= std::min(j + grow, n - 1); ++b)
+          for (int a = std::max(i - grow, 0); a <= std::min(i + grow, n - 1); ++a)
+            wetLevel[j * n + i] = std::max(wetLevel[j * n + i], level[b * n + a]);
   } else region = setup.solids.front();
   for (const auto& s : setup.solids) region.min = region.min.cwiseMin(s.min), region.max = region.max.cwiseMax(s.max);
   double h = setup.material.smoothing_radius;
@@ -103,7 +116,11 @@ bool SceneWater::couplable(const Body& b) const {
   if (b.kind == "fly" || b.kind == "basin" || b.removed || b.soft) return false;
   Vec3 lo, hi;
   b.bounds(lo, hi);
-  return (lo.array() <= region.max.array()).all() && (hi.array() >= region.min.array()).all();
+  if (!((lo.array() <= region.max.array()).all() && (hi.array() >= region.min.array()).all())) return false;
+  if (wetLevel.empty()) return true;
+  int n = int(2 * LakeTerrain::radius);
+  int i = std::clamp(int(b.position.x() + LakeTerrain::radius), 0, n - 1), j = std::clamp(int(b.position.y() + LakeTerrain::radius), 0, n - 1);
+  return lo.z() < wetLevel[j * n + i] + 1;
 }
 
 void SceneWater::step(Scene& scene, SoftFruits* fruits, double dt) {

@@ -51,8 +51,11 @@ def add_object(name, data):
 
 
 # One object per body: unit sphere (scaled by the cached radius) or unit cube (scaled by size).
+# The showcase's tower bricks (bond group tower*) are drawn as whole meshes by lake_render.
 objects = {}
 for b in scene_data['bodies']:
+    if b.get('bond_group', '').startswith('tower'):
+        continue
     if b['shape'] == 'sphere':
         data = mesh(b['id'], lambda bm: bmesh.ops.create_uvsphere(bm, u_segments=32, v_segments=16, radius=1))
         for polygon in data.polygons:
@@ -64,15 +67,27 @@ for b in scene_data['bodies']:
     obj.rotation_mode = 'QUATERNION'
     objects[b['id']] = (obj, b)
 
-# Key every cached frame.
+# Key every cached frame. A sparse animation lists a body only when it changed: after a gap,
+# its last state is keyed again on the frame before, so it holds still until then.
+def key(obj, b, s, frame):
+    obj.location = s['position']
+    obj.rotation_quaternion = s['rotation']
+    obj.scale = (s['radius'],) * 3 if b['shape'] == 'sphere' else b['size']
+    for path in ('location', 'rotation_quaternion', 'scale'):
+        obj.keyframe_insert(path, frame=frame)
+
+
+listed = {}  # body id -> (frame, state) last keyed
 for state in cache['frames']:
     for s in state['bodies']:
+        if s['id'] not in objects:
+            continue
         obj, b = objects[s['id']]
-        obj.location = s['position']
-        obj.rotation_quaternion = s['rotation']
-        obj.scale = (s['radius'],) * 3 if b['shape'] == 'sphere' else b['size']
-        for path in ('location', 'rotation_quaternion', 'scale'):
-            obj.keyframe_insert(path, frame=state['frame'])
+        last = listed.get(s['id'])
+        if last and last[0] < state['frame'] - 1:
+            key(obj, b, last[1], state['frame'] - 1)
+        key(obj, b, s, state['frame'])
+        listed[s['id']] = (state['frame'], s)
 
 # Ground, sun, camera, sky.
 ground_z = scene_data.get('settings', {}).get('ground_z', 0)
@@ -99,7 +114,7 @@ if showcase:
     import lake_render
     run = Path(args[1]).resolve().parent
     lake_render.build_terrain(run, scene, add_object, material)
-    lake_render.build_towers(run, add_object)
+    lake_render.build_towers(run, add_object, scene_data, cache, scene)
     if scene_data.get('water') and cache.get('module', 'all') in ('fluid', 'all'):
         spacing = scene_data['water']['material']['smoothing_radius'] / 2
         lake_render.animate_water(run / 'water.bin', scene, spacing, add_object, material, len(cache['frames']))

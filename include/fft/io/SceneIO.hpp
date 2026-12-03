@@ -18,7 +18,8 @@ nlohmann::json snapshot(const Scene&, int frame, double time = 0);
 nlohmann::json snapshot(const Simulation&, int frame);
 nlohmann::json animationJson(const Scene&, const std::string& module, nlohmann::json frames);
 // Whole animation, frames 1..N. With water and a non-empty waterFile, the water of every frame
-// is written there (WaterFrames: water.bin of a run).
+// is written there (WaterFrames: water.bin of a run). A scene with more than 2000 bodies gives a
+// sparse animation ("sparse": true): frames after the first list only the bodies that changed.
 nlohmann::json simulate(const Scene&, const std::string& module = "all", const std::string& waterFile = "");
 
 // Writes a run into dir: the exact input (scene.json) and its outcome (animation.json).

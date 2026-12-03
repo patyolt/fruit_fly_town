@@ -14,6 +14,7 @@ constexpr int kFaceContact = 3;      // contact points of a shared face (an edge
 constexpr double kAlong = .5;        // cos 60 degrees: a bond "below", "ahead", ... within 60 degrees
 constexpr double kCrush = 20;        // an impulse this many times the bonds' hold breaks even in compression
 constexpr int kLoadCheckSteps = 12;  // the load check runs this often while nothing breaks
+constexpr double kCell = 1;          // m: grid cell of a cluster's parts (broad phase)
 }  // namespace
 
 void BondNetwork::findBonds(const Scene& s) {
@@ -113,12 +114,48 @@ void BondNetwork::buildClusters(Scene& s) {
     p.velocity = fixed ? Vec3::Zero() : Vec3(momentum / mass);
     p.angular_velocity = fixed ? Vec3::Zero() : Vec3(Q * I.cwiseInverse().asDiagonal() * Q.transpose() * spin);
     k.offset.clear(), k.rotation.clear();
+    std::vector<Vec3> half;
+    k.lo = Vec3::Constant(1e300), k.hi = Vec3::Constant(-1e300);
     for (int i : k.members) {
       k.offset.push_back(Q.transpose() * (s.bodies[i].position - centre));
       k.rotation.push_back(p.rotation.conjugate() * s.bodies[i].rotation);
+      half.push_back(k.rotation.back().toRotationMatrix().cwiseAbs() * (s.bodies[i].size / 2));
+      k.lo = k.lo.cwiseMin(k.offset.back() - half.back()), k.hi = k.hi.cwiseMax(k.offset.back() + half.back());
+    }
+    k.dims = ((k.hi - k.lo) / kCell).array().ceil().cast<int>().max(1);
+    k.cells.assign(size_t(k.dims.prod()), {});
+    for (size_t m = 0; m < k.members.size(); ++m) {
+      Eigen::Vector3i a = ((k.offset[m] - half[m] - k.lo) / kCell).array().floor().cast<int>().max(0).min(k.dims.array() - 1);
+      Eigen::Vector3i b = ((k.offset[m] + half[m] - k.lo) / kCell).array().floor().cast<int>().max(0).min(k.dims.array() - 1);
+      for (int z = a.z(); z <= b.z(); ++z)
+        for (int y = a.y(); y <= b.y(); ++y)
+          for (int x = a.x(); x <= b.x(); ++x) k.cells[(z * k.dims.y() + y) * k.dims.x() + x].push_back(int(m));
     }
   }
   placeParts(s);
+}
+
+void BondNetwork::bounds(int c, Vec3& lo, Vec3& hi) const {
+  const Cluster& k = clusters[c];
+  Eigen::Matrix3d R = k.proxy.rotation.toRotationMatrix();
+  Vec3 centre = k.proxy.position + R * (k.lo + k.hi) / 2, half = R.cwiseAbs() * (k.hi - k.lo) / 2;
+  lo = centre - half, hi = centre + half;
+}
+
+void BondNetwork::membersNear(int c, const Vec3& lo, const Vec3& hi, std::vector<int>& out) const {
+  const Cluster& k = clusters[c];
+  Eigen::Matrix3d R = k.proxy.rotation.toRotationMatrix();
+  Vec3 centre = R.transpose() * ((lo + hi) / 2 - k.proxy.position), half = R.transpose().cwiseAbs() * (hi - lo) / 2;
+  Vec3 from = (centre - half - k.lo) / kCell, to = (centre + half - k.lo) / kCell;
+  if ((to.array() < 0).any() || (from.array() >= k.dims.cast<double>().array()).any()) return;
+  Eigen::Vector3i a = from.array().floor().cast<int>().max(0), b = to.array().floor().cast<int>().min(k.dims.array() - 1);
+  size_t before = out.size();
+  for (int z = a.z(); z <= b.z(); ++z)
+    for (int y = a.y(); y <= b.y(); ++y)
+      for (int x = a.x(); x <= b.x(); ++x)
+        for (int m : k.cells[(z * k.dims.y() + y) * k.dims.x() + x]) out.push_back(k.members[m]);
+  std::sort(out.begin() + before, out.end());
+  out.erase(std::unique(out.begin() + before, out.end()), out.end());
 }
 
 void BondNetwork::placeParts(Scene& s) const {

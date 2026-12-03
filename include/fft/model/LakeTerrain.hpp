@@ -16,6 +16,9 @@ class LakeTerrain {
   };
   static Sample sample(double x, double y);
   static const std::vector<float>& heights();
+  // Height of the collision mesh (the triangles of heights(), southwest-northeast diagonals)
+  // at (x, y), and its upward unit normal there. Outside the grid: the nearest edge cell.
+  static double surfaceAt(double x, double y, Vec3& normal);
   static std::vector<Fountain> inlets();
   static void seed(FluidSolver& solver);
   static void writeMesh(const std::string& path);

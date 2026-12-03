@@ -1,6 +1,8 @@
 #include "check.hpp"
 #include "fft/model/TowerTown.hpp"
 #include "fft/io/SceneIO.hpp"
+#include "fft/model/LakeTerrain.hpp"
+#include "fft/solvers/RigidBodySolver.hpp"
 #include <Eigen/Geometry>
 #include <filesystem>
 #include <fstream>
@@ -177,12 +179,49 @@ int main(int argc, char** argv) {
   std::cout << "Bricks: " << town.bricks.size() << ", timber: " << town.timber.size()
             << ", JSON bytes: " << std::filesystem::file_size(file) << '\n';
   std::filesystem::remove(file);
+  // Physical towers: "towers": true adds every part as a box of its tower's bond group.
+  {
+    Scene scene=parseScene(nlohmann::json::parse(
+        R"({"schema_version":1,"terrain":"four_rivers_v1","towers":true,"settings":{"bond_strength":1e4},"bodies":[]})"));
+    require(scene.bodies.size()==town.bricks.size()+town.timber.size(),"Every tower part is a body");
+    require(scene.bodies.front().bond_group=="tower0" && scene.bodies.back().bond_group=="tower6",
+            "Tower parts are bonded per tower");
+  }
+  // Terrain contact: a box dropped on the showcase terrain comes to rest on its collision mesh,
+  // on a tower pad and on a 20 degree slope (placed along the slope; static friction holds it).
+  for (Vec3 at : {Vec3(-62,-43,0), Vec3(-43,55,0)}) {
+    Scene s;
+    s.lakeTerrain=true, s.timestep=1./240, s.solver_iterations=10;
+    Vec3 n;
+    Body b;
+    b.id="box", b.shape="box", b.size=Vec3(.5,.5,.5), b.mass=100, b.friction=.6, b.static_friction=.8;
+    double h=LakeTerrain::surfaceAt(at.x(),at.y(),n);
+    b.rotation=Eigen::Quaterniond::FromTwoVectors(Vec3::UnitZ(),n);
+    b.position=Vec3(at.x(),at.y(),h)+.27*n;
+    s.bodies.push_back(b);
+    Vec3 start=b.position;
+    RigidBodySolver solver;
+    for (int k=0;k<480;++k) solver.step(s,s.timestep);
+    const Body& r=s.bodies[0];
+    double deepest=-1, nearest=1;
+    for (int c=0;c<8;++c) {
+      Vec3 p=r.position+r.rotation*Vec3((c&1)?.25:-.25,(c&2)?.25:-.25,(c&4)?.25:-.25);
+      double gap=p.z()-LakeTerrain::surfaceAt(p.x(),p.y(),n);
+      deepest=std::max(deepest,-gap), nearest=std::min(nearest,gap);
+    }
+    std::cout << "Box on terrain at " << at.x() << ", " << at.y() << ": slope normal z " << n.z()
+              << ", deepest corner " << deepest << " m, speed " << r.velocity.norm() << " m/s, moved "
+              << (r.position-start).norm() << " m" << std::endl;
+    require(deepest<.005 && nearest<.005,"A box rests on the terrain surface");
+    require(r.velocity.norm()<.01 && (r.position-start).norm()<.03,"A box on the terrain stays put");
+  }
   // Optional static showcase export: never constructs or steps a simulation.
   if (argc==3) {
     auto scene=loadScene(argv[1]);
     std::filesystem::create_directories(argv[2]);
     writeRun(scene,animationJson(scene,"all",nlohmann::json::array({snapshot(scene,1)})),argv[2]);
-    require(std::filesystem::exists(std::filesystem::path(argv[2])/"towers.json"),"Run omitted towers");
+    bool physical=!scene.bodies.empty() && scene.bodies.back().bond_group.rfind("tower",0)==0;
+    require(physical || std::filesystem::exists(std::filesystem::path(argv[2])/"towers.json"),"Run omitted towers");
   }
   for (const auto& t : town.towers)
     std::cout << t.x << ", " << t.y << ", base " << t.z << ", height " << t.height << '\n';

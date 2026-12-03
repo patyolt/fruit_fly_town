@@ -483,6 +483,17 @@ void LakeTerrain::seed(FluidSolver& solver) {
     }
 }
 
+double LakeTerrain::surfaceAt(double x, double y, Vec3& normal) {
+  double gx=std::clamp((x+radius)/cell,0.,width-1-1e-9), gy=std::clamp((y+radius)/cell,0.,width-1-1e-9);
+  int i=int(gx), j=int(gy);
+  const float* row=heights().data()+j*width+i;
+  double u=gx-i, v=gy-j;
+  double dx=u>=v ? row[1]-row[0] : row[width+1]-row[width];
+  double dy=u>=v ? row[width+1]-row[1] : row[width]-row[0];
+  normal=Vec3(-dx/cell,-dy/cell,1).normalized();
+  return row[0]+u*dx+v*dy;
+}
+
 void LakeTerrain::writeMesh(const std::string& path) {
   using nlohmann::json;
   json cover=json::array();

@@ -11,7 +11,8 @@ namespace fft {
 // and PBF (FluidSolver), coupled two-way with the soft fruits and with the rigid bodies near
 // the water. Which rigid bodies take part is decided every step like a broad phase: those whose
 // bounding box overlaps the water region (the basin's box grown by one kernel radius, reaching
-// up to 2 m above the basin for the jet), at most pbf::kMaxBodies, nearest first; flies, the
+// up to 2 m above the basin for the jet; on the showcase terrain, only where there is water and
+// no higher than 1 m above its surface), at most pbf::kMaxBodies, nearest first; flies, the
 // basin's own boxes, eaten fruit and soft-fruit stand-ins never. When that set changes, the
 // solver's bodies are replaced (FluidSolver::clearRigidBodies + addBody) before the step.
 // Within the step, a water particle only tests the bodies whose surface particles are among
@@ -41,6 +42,9 @@ class SceneWater {
   std::vector<FountainEmitter> inlets;
   size_t nextInlet = 0;
   double drainCredit = 0;  // particles the lakebed intake may still take (steady sink)
+  // The showcase: the water level on a 1 m grid over the terrain, -infinity on dry land (grown
+  // by 3 m), so the towers and other bodies on dry land never couple.
+  std::vector<float> wetLevel;
   bool couplable(const Body& b) const;
 };
 }

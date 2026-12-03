@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <map>
 #include <memory>
 #include <sstream>
 #include <stdexcept>
@@ -61,6 +62,7 @@ void readSettings(const json& p, Scene& s) {
   s.ground_material = p.value("ground_material", s.ground_material);
   s.sleeping = p.value("sleeping", s.sleeping);
   s.bond_strength = p.value("bond_strength", s.bond_strength);
+  s.rigid_substeps = p.value("rigid_substeps", s.rigid_substeps);
   s.enable_fly = p.value("enable_fly", s.enable_fly);
   s.enable_biting = p.value("enable_biting", s.enable_biting);
   s.drifter_thrust = p.value("drifter_thrust", s.drifter_thrust);
@@ -146,6 +148,7 @@ json settingsToJson(const Scene& s) {
           {"ground_material", s.ground_material},
           {"sleeping", s.sleeping},
           {"bond_strength", s.bond_strength},
+          {"rigid_substeps", s.rigid_substeps},
           {"enable_fly", s.enable_fly},
           {"enable_biting", s.enable_biting},
           {"drifter_thrust", s.drifter_thrust},
@@ -206,6 +209,33 @@ json bodyToJson(const Body& b) {
   if (!b.bond_group.empty()) o["bond_group"] = b.bond_group;
   return o;
 }
+
+// The showcase's tower houses (TowerTown) as rigid boxes, every tower one bond group: brick
+// (1900 kg/m^3) and timber (700 kg/m^3). A saved run lists them as ordinary bodies.
+void addTowers(Scene& s) {
+  if (!s.lakeTerrain) throw std::runtime_error("\"towers\" needs the four_rivers_v1 terrain");
+  RigidMaterial brick, wood;
+  brick.density = 1900, brick.friction = .6, brick.static_friction = .8, brick.restitution = .05;
+  wood.density = 700, wood.friction = .4, wood.static_friction = .6, wood.restitution = .1;
+  s.materials.try_emplace("tower_brick", brick);
+  s.materials.try_emplace("tower_wood", wood);
+  TowerTown town;
+  for (size_t t = 0; t < town.towers.size(); ++t) {
+    TowerTown::Parts parts = town.partsForTower(t);
+    auto add = [&](const TowerTown::Box& box, const char* kind, const char* material, double density, size_t k) {
+      Body b;
+      b.id = "tower" + std::to_string(t) + "-" + kind + std::to_string(k);
+      b.shape = "box", b.material = material, b.bond_group = "tower" + std::to_string(t);
+      b.position = box.centre, b.size = box.size;
+      b.rotation = Eigen::AngleAxisd(box.rotation.z(), Vec3::UnitZ()) * Eigen::AngleAxisd(box.rotation.y(), Vec3::UnitY()) *
+                   Eigen::AngleAxisd(box.rotation.x(), Vec3::UnitX());
+      b.mass = density * box.size.prod();
+      s.bodies.push_back(b);
+    };
+    for (size_t k = 0; k < parts.bricks.size(); ++k) add(parts.bricks[k], "b", "tower_brick", brick.density, k);
+    for (size_t k = 0; k < parts.timber.size(); ++k) add(parts.timber[k], "t", "tower_wood", wood.density, k);
+  }
+}
 }  // namespace
 
 // ---------------------------------------------------------------- scene files
@@ -227,6 +257,7 @@ Scene parseScene(const json& j, const std::string& directory) {
   json materials = j.value("physical_materials", json::object());
   for (const auto& [name, m] : materials.items()) s.materials[name] = readMaterial(m);
   for (const auto& o : j.at("bodies")) s.bodies.push_back(readBody(o));
+  if (j.value("towers", false)) addTowers(s);
   s.validate();
   for (auto& b : s.bodies) b.rotation.normalize();
   return s;
@@ -288,24 +319,45 @@ json animationJson(const Scene& s, const std::string& module, json frames) {
           {"frames", std::move(frames)}};
 }
 
+// Scenes with more bodies than this (the showcase's tower bricks) write sparse animations:
+// after frame 1, a frame lists only the bodies whose state changed since they were last listed.
+constexpr size_t kSparseBodies = 2000;
+
 json simulate(const Scene& scene, const std::string& module, const std::string& waterFile) {
   Simulation sim(scene, module);
   std::unique_ptr<WaterFrameWriter> water;
   if (sim.water && !waterFile.empty()) water = std::make_unique<WaterFrameWriter>(waterFile);
   json frames = json::array({snapshot(sim, 1)});  // frame 1 is the start state
+  bool sparse = sim.world.bodies.size() > kSparseBodies;
+  std::map<std::string, json> listed;  // sparse: each body as last listed
+  if (sparse)
+    for (const json& b : frames[0]["bodies"]) listed[b["id"].get<std::string>()] = b;
   if (water) water->append(captureWater(*sim.water->solver));
   for (int frame = 2; frame <= sim.world.frames; ++frame) {
     sim.advanceTo((frame - 1.0) / sim.world.fps);  // nearest whole step to the frame's time
-    frames.push_back(snapshot(sim, frame));
+    json j = snapshot(sim, frame);
+    if (sparse) {
+      json changed = json::array();
+      for (json& b : j["bodies"]) {
+        json& last = listed[b["id"].get<std::string>()];
+        if (b != last) last = b, changed.push_back(std::move(b));
+      }
+      j["bodies"] = std::move(changed);
+    }
+    frames.push_back(std::move(j));
     if (water) water->append(captureWater(*sim.water->solver));
   }
-  return animationJson(scene, module, frames);
+  json animation = animationJson(scene, module, frames);
+  if (sparse) animation["sparse"] = true;
+  return animation;
 }
 
 void writeRun(const Scene& initial, const json& animation, const std::string& dir) {
   if (initial.lakeTerrain) {
     LakeTerrain::writeMesh((fs::path(dir) / "terrain.json").string());
-    TowerTown{}.write((fs::path(dir) / "towers.json").string());
+    bool physical = std::any_of(initial.bodies.begin(), initial.bodies.end(),
+                                [](const Body& b) { return b.bond_group.rfind("tower", 0) == 0; });
+    if (!physical) TowerTown{}.write((fs::path(dir) / "towers.json").string());  // the static model
   }
   writeText((fs::path(dir) / "scene.json").string(), sceneToJson(initial).dump(2) + "\n");
   writeText((fs::path(dir) / "animation.json").string(), animation.dump());

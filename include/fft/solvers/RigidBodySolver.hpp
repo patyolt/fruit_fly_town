@@ -3,11 +3,12 @@
 #include "fft/solvers/BondNetwork.hpp"
 #include <map>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 namespace fft {
 // Rigid bodies (spheres and boxes) with gravity, contacts and friction. One step:
-//  1. find all contacts (ground, sphere-sphere, sphere-box, box-box via BoxContact) and
+//  1. find all contacts (ground and the showcase terrain, sphere-sphere, sphere-box, box-box via BoxContact) and
 //     start each from last step's impulses if it touched there too (warm starting),
 //  2. add gravity, 3. sequential impulses with accumulated, clamped normal and friction
 //  impulses (Catto), static or kinetic friction per contact, rolling resistance of spheres,
@@ -20,7 +21,7 @@ namespace fft {
 class RigidBodySolver {
  public:
   void step(Scene& scene, double dt);
-  void reset() { remembered.clear(), sleepStates.clear(), bonds.reset(); }  // forget contacts, sleep states, bonds
+  void reset() { remembered.clear(), sleepStates.clear(), sleepIndex.clear(), bonds.reset(); }  // forget contacts, sleep states, bonds
   const BondNetwork& bondNetwork() const { return bonds; }  // mortar bonds (Scene::bond_strength)
   bool isAsleep(const std::string& id) const;  // is this body sleeping (Scene::sleeping)?
 
@@ -37,7 +38,7 @@ class RigidBodySolver {
   // Last step's contacts, by the ids of the two bodies ("" = ground).
   std::map<std::pair<std::string, std::string>, std::vector<Memory>> remembered;
 
-  // Sleeping, per body id: how long it has been still, and while asleep its island and the
+  // Sleeping, per body (index; sleepIndex finds it by id): how long it has been still, and while asleep its island and the
   // state it fell asleep in (any change from outside wakes it).
   struct SleepState {
     double stillTime = 0;
@@ -45,11 +46,14 @@ class RigidBodySolver {
     Vec3 position, size;
     Eigen::Quaterniond rotation;
     double radius = 0;
+    std::string id;
   };
-  std::map<std::string, SleepState> sleepStates;
+  std::vector<SleepState> sleepStates;
+  std::unordered_map<std::string, int> sleepIndex;
   int nextIsland = 0;
   BondNetwork bonds;
   void wakeIsland(int island);
+  void matchSleepStates(const Scene& s);
   // links: body index pairs that touched this step
   void updateSleep(Scene& s, const std::vector<std::pair<int, int>>& links, const std::vector<int>& island, double dt);
 };

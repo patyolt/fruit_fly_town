@@ -3,6 +3,7 @@
 // phase and island sleeping. Theory, formulas and references: docs/RIGID_BODY.md.
 #include "fft/solvers/RigidBodySolver.hpp"
 #include "fft/solvers/BoxContact.hpp"
+#include "fft/model/LakeTerrain.hpp"
 #include <Eigen/Cholesky>
 #include <algorithm>
 #include <cmath>
@@ -177,31 +178,72 @@ Bounds bounds(const Body& b) {
   return {b.position - half, b.position + half};
 }
 
-// Broad phase, sweep and prune (Baraff 1992, Cohen et al. 1995): sort the boxes by their lowest
-// x, then sweep: a body can only overlap the following bodies that start before it ends in x;
-// of those, keep the ones that overlap in y and z too. A body is contained in its box, so two
-// bodies that touch always have overlapping boxes: no contact is missed. The candidate pairs
-// are returned in the same order (i < k, by i then k) as the old all-pairs loop, so the
-// Gauss-Seidel order and hence the results are unchanged.
-std::vector<std::pair<int, int>> candidatePairs(const Scene& s) {
-  int n = int(s.bodies.size());
-  std::vector<Bounds> box(n);
+bool overlap(const Bounds& a, const Bounds& b) {
+  return (a.lo.array() <= b.hi.array()).all() && (b.lo.array() <= a.hi.array()).all();
+}
+
+// Broad phase, sweep and prune (Baraff 1992, Cohen et al. 1995) over the free bodies and the
+// bonded clusters (one box each): sort the boxes by their lowest x, then sweep: a box can only
+// overlap the following boxes that start before it ends in x; of those, keep the ones that
+// overlap in y and z too. Where a box meets a cluster, the cluster's part grid
+// (BondNetwork::membersNear) gives the parts it may touch. A body is contained in its box, so
+// two bodies that touch always have overlapping boxes: no contact is missed. Pairs inside a
+// cluster are never listed. The candidate pairs are returned sorted (i < k, by i then k), so
+// the Gauss-Seidel order does not depend on the sweep.
+std::vector<std::pair<int, int>> candidatePairs(const Scene& s, const BondNetwork& bonds) {
+  int n = int(s.bodies.size()), clusters = bonds.clusterCount();
+  std::vector<Bounds> box(n + clusters);  // bodies, then clusters
   std::vector<int> order;  // removed bodies (eaten fruit) and soft-fruit stand-ins take no part
   for (int i = 0; i < n; ++i)
-    if (!s.bodies[i].removed && !s.bodies[i].soft) box[i] = bounds(s.bodies[i]), order.push_back(i);
+    if (!s.bodies[i].removed && !s.bodies[i].soft && bonds.clusterOf(i) < 0) box[i] = bounds(s.bodies[i]), order.push_back(i);
+  for (int c = 0; c < clusters; ++c) {
+    bonds.bounds(c, box[n + c].lo, box[n + c].hi);
+    box[n + c].lo.array() -= kBoundsMargin, box[n + c].hi.array() += kBoundsMargin;
+    order.push_back(n + c);
+  }
   std::sort(order.begin(), order.end(), [&](int i, int k) { return box[i].lo.x() < box[k].lo.x(); });
   std::vector<std::pair<int, int>> pairs;
+  std::vector<int> near;
+  auto withCluster = [&](int c, int body, const Bounds& b) {  // body (not in c) against cluster c's parts
+    near.clear();
+    bonds.membersNear(c, b.lo, b.hi, near);
+    for (int i : near)
+      if (overlap(bounds(s.bodies[i]), b)) pairs.push_back(std::minmax(i, body));
+  };
   int m = int(order.size());
   for (int p = 0; p < m; ++p) {
     const Bounds& a = box[order[p]];
     for (int q = p + 1; q < m && box[order[q]].lo.x() <= a.hi.x(); ++q) {
       const Bounds& b = box[order[q]];
-      if (a.lo.y() <= b.hi.y() && b.lo.y() <= a.hi.y() && a.lo.z() <= b.hi.z() && b.lo.z() <= a.hi.z())
-        pairs.push_back(std::minmax(order[p], order[q]));
+      if (!overlap(a, b)) continue;
+      int i = std::min(order[p], order[q]), k = std::max(order[p], order[q]);
+      if (k < n) pairs.emplace_back(i, k);  // two free bodies
+      else if (i < n) withCluster(k - n, i, box[i]);
+      else {  // two clusters: the parts of the smaller one against the other's grid
+        int small = i - n, large = k - n;
+        if (bonds.members(small).size() > bonds.members(large).size()) std::swap(small, large);
+        for (int x : bonds.members(small)) {
+          Bounds bx = bounds(s.bodies[x]);
+          if (overlap(bx, box[n + large])) withCluster(large, x, bx);
+        }
+      }
     }
   }
   std::sort(pairs.begin(), pairs.end());
   return pairs;
+}
+
+// The ground under a point: the plane z = ground_z, and on the showcase terrain also the
+// terrain's collision mesh. Returns the depth of p below it (> 0: touching) and its normal.
+double groundDepth(const Scene& s, const Vec3& p, Vec3& normal) {
+  normal = Vec3::UnitZ();
+  double depth = s.ground_z - p.z();
+  if (s.lakeTerrain) {
+    Vec3 n;
+    double terrain = (LakeTerrain::surfaceAt(p.x(), p.y(), n) - p.z()) * n.z();  // distance to the triangle's plane
+    if (terrain > depth) depth = terrain, normal = n;
+  }
+  return depth;
 }
 
 // All contacts at the start of the step. The ground is the last Solid. island[i] >= 0 marks a
@@ -215,9 +257,18 @@ std::vector<Contact> findContacts(const Scene& s, const std::vector<Solid>& soli
   for (int i = 0; i < ground; ++i) {
     const Body& b = s.bodies[i];
     if (b.fixed || b.removed || b.soft || island[i] >= 0) continue;
+    if (b.shape != "box" && s.lakeTerrain) {  // a sphere touches a slope along its normal
+      Vec3 n;
+      LakeTerrain::surfaceAt(b.position.x(), b.position.y(), n);
+      Vec3 normal, p = b.position - b.radius * n;
+      double depth = groundDepth(s, p, normal);
+      if (depth > 0) addContact(contacts, solids, ground, i, p, normal, depth, !groundHasMaterial);
+      continue;
+    }
     for (const Vec3& r : contactOffsets(b)) {
-      double depth = s.ground_z - (b.position.z() + r.z());
-      if (depth > 0) addContact(contacts, solids, ground, i, b.position + r, Vec3::UnitZ(), depth, !groundHasMaterial);
+      Vec3 normal;
+      double depth = groundDepth(s, b.position + r, normal);
+      if (depth > 0) addContact(contacts, solids, ground, i, b.position + r, normal, depth, !groundHasMaterial);
     }
   }
   // Can body i push something? An awake free body, or a fixed body that is being moved.
@@ -226,9 +277,8 @@ std::vector<Contact> findContacts(const Scene& s, const std::vector<Solid>& soli
     return island[i] < 0 && (!b.fixed || b.velocity.squaredNorm() + b.angular_velocity.squaredNorm() > 0);
   };
   auto reach = [](const Body& x) { return x.shape == "box" ? x.size.norm() / 2 : x.radius; };
-  for (auto [i, k] : candidatePairs(s)) {
+  for (auto [i, k] : candidatePairs(s, bonds)) {
     const Body &a = s.bodies[i], &b = s.bodies[k];
-    if (bonds.clusterOf(i) >= 0 && bonds.clusterOf(i) == bonds.clusterOf(k)) continue;  // one rigid cluster
     if ((a.fixed && b.fixed) || (a.position - b.position).norm() >= reach(a) + reach(b)) continue;
     if (!mover(i) && !mover(k)) continue;  // nothing awake here: asleep and/or fixed
     size_t before = contacts.size();
@@ -583,9 +633,10 @@ void RigidBodySolver::step(Scene& s, double dt) {
   // from outside (a fly's thrust, biting, the editor) wakes its island.
   island.assign(n, -1);
   if (!s.sleeping) sleepStates.clear();
+  if (s.sleeping) matchSleepStates(s);
   for (int i = 0; i < n && s.sleeping; ++i) {
     const Body& b = s.bodies[i];
-    SleepState& z = sleepStates[b.id];
+    SleepState& z = sleepStates[i];
     if (z.island < 0) continue;
     bool untouched = b.velocity.isZero(0) && b.angular_velocity.isZero(0) && b.position == z.position &&
                      b.rotation.coeffs() == z.rotation.coeffs() && b.radius == z.radius && b.size == z.size;
@@ -599,7 +650,7 @@ void RigidBodySolver::step(Scene& s, double dt) {
     if (wake.empty()) break;
     for (int w : wake) wakeIsland(w);
     for (int i = 0; i < n; ++i)
-      if (island[i] >= 0 && sleepStates[s.bodies[i].id].island < 0) island[i] = -1;
+      if (island[i] >= 0 && sleepStates[i].island < 0) island[i] = -1;
   }
 
   // Warm starting: a contact that existed last step (same bodies, point within kMatchDistance
@@ -658,9 +709,11 @@ void RigidBodySolver::step(Scene& s, double dt) {
     // A cluster rocking on the ground lifts parts of its base off for a moment: parts within
     // kGroundReach of the ground still count as standing on it (its base course stays a foundation).
     for (int i = 0; i < n; ++i)
-      if (bonds.clusterOf(i) >= 0 && !supported[i])
+      if (bonds.clusterOf(i) >= 0 && !supported[i] && island[i] < 0) {
+        Vec3 normal;
         for (const Vec3& r : contactOffsets(s.bodies[i]))
-          if (s.bodies[i].position.z() + r.z() < s.ground_z + kGroundReach) { supported[i] = 1; break; }
+          if (groundDepth(s, s.bodies[i].position + r, normal) > -kGroundReach) { supported[i] = 1; break; }
+      }
     if (bonds.observe(s, impact, supported, dt) && attempt < kRetries) {  // knocked out: again
       for (int i = 0; i < n; ++i) s.bodies[i].velocity = start[i].first, s.bodies[i].angular_velocity = start[i].second;
       continue;
@@ -676,8 +729,8 @@ void RigidBodySolver::step(Scene& s, double dt) {
   // Remember this step's impulses for the next step; a sleeping body keeps its old ones, so a
   // stack that is woken up starts with its load.
   auto asleep = [&](const std::string& id) {
-    auto it = sleepStates.find(id);
-    return it != sleepStates.end() && it->second.island >= 0;
+    auto it = sleepIndex.find(id);
+    return it != sleepIndex.end() && sleepStates[it->second].island >= 0;
   };
   std::map<std::pair<std::string, std::string>, std::vector<Memory>> kept;
   if (s.sleeping)
@@ -705,14 +758,30 @@ void RigidBodySolver::step(Scene& s, double dt) {
       for (int i : bonds.members(c)) links.emplace_back(bonds.members(c).front(), i);
     updateSleep(s, links, island, dt);
     for (int c = 0; c < clusters; ++c)
-      if (isAsleep(s.bodies[bonds.members(c).front()].id)) bonds.proxy(c).velocity.setZero(), bonds.proxy(c).angular_velocity.setZero();
+      if (sleepStates[bonds.members(c).front()].island >= 0) bonds.proxy(c).velocity.setZero(), bonds.proxy(c).angular_velocity.setZero();
   }
 }
 
 // Wake every body of a sleeping island.
 void RigidBodySolver::wakeIsland(int id) {
-  for (auto& [name, z] : sleepStates)
+  for (SleepState& z : sleepStates)
     if (z.island == id) z.island = -1, z.stillTime = 0;
+}
+
+// Sleep states are kept per body index; when bodies were added or removed, they follow the ids.
+void RigidBodySolver::matchSleepStates(const Scene& s) {
+  bool same = sleepStates.size() == s.bodies.size();
+  for (size_t i = 0; same && i < s.bodies.size(); ++i) same = sleepStates[i].id == s.bodies[i].id;
+  if (same) return;
+  std::vector<SleepState> old = std::move(sleepStates);
+  sleepStates.assign(s.bodies.size(), SleepState());
+  for (size_t i = 0; i < s.bodies.size(); ++i) {
+    auto it = sleepIndex.find(s.bodies[i].id);
+    if (it != sleepIndex.end() && it->second < int(old.size())) sleepStates[i] = old[it->second];
+    sleepStates[i].id = s.bodies[i].id;
+  }
+  sleepIndex.clear();
+  for (size_t i = 0; i < s.bodies.size(); ++i) sleepIndex[s.bodies[i].id] = int(i);
 }
 
 // Islands (Box2D): bodies connected by contacts, the ground and fixed bodies do not connect.
@@ -734,7 +803,7 @@ void RigidBodySolver::updateSleep(Scene& s, const std::vector<std::pair<int, int
   for (int i = 0; i < n; ++i) {
     Body& b = s.bodies[i];
     if (b.fixed || b.removed || b.soft || island[i] >= 0) continue;
-    SleepState& z = sleepStates[b.id];
+    SleepState& z = sleepStates[i];
     bool still = b.velocity.norm() < kSleepSpeed && b.angular_velocity.norm() < kSleepSpin;
     z.stillTime = still ? z.stillTime + dt : 0;
     islandStill[root(i)] = std::min(islandStill[root(i)], z.stillTime);
@@ -746,14 +815,14 @@ void RigidBodySolver::updateSleep(Scene& s, const std::vector<std::pair<int, int
     if (label[root(i)] < 0) label[root(i)] = nextIsland++;
     b.velocity.setZero();
     b.angular_velocity.setZero();
-    SleepState& z = sleepStates[b.id];
+    SleepState& z = sleepStates[i];
     z.island = label[root(i)];
     z.position = b.position, z.rotation = b.rotation, z.radius = b.radius, z.size = b.size;
   }
 }
 
 bool RigidBodySolver::isAsleep(const std::string& id) const {
-  auto it = sleepStates.find(id);
-  return it != sleepStates.end() && it->second.island >= 0;
+  auto it = sleepIndex.find(id);
+  return it != sleepIndex.end() && it->second < int(sleepStates.size()) && sleepStates[it->second].island >= 0;
 }
 }

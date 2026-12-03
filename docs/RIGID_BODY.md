@@ -163,6 +163,14 @@ of a box (`x + R (±a/2, ±b/2, ±c/2)`). Every point below `ground_z` is a cont
 `+ẑ` and depth `ground_z − z_point`. A box resting flat has 4 ground contacts, one on an edge
 2, one on a corner 1.
 
+On the showcase terrain (`"terrain": "four_rivers_v1"`) the ground is also the terrain's
+collision mesh, the triangles of the 0.5 m height grid (`LakeTerrain::surfaceAt` gives the
+height `h(x, y)` and the triangle's normal `n`). A candidate point is below it by
+`d = (h(x, y) − z) n_z`, its distance to the triangle's plane, with normal `n`; the deeper of
+plane and terrain counts. A sphere's candidate point is `x − R n` (n under its centre), so it
+touches a slope where it really does. Bonded parts within 2 cm of this ground still count as
+standing on it (section 10).
+
 ### 3.2 Sphere-sphere
 
 Overlap when the centre distance is less than `R_a + R_b`: `n = (x_b − x_a)/|x_b − x_a|`,
@@ -200,7 +208,7 @@ An earlier version tested only "box corners inside the other box"; equal bricks 
 exactly on top of each other have no corner strictly inside the other, so the tower fell
 through. Clipping fixed that.
 
-### 3.5 Broad phase: sweep and prune
+### 3.5 Broad phase: sweep and prune, clusters as one box
 
 Testing every pair costs n(n−1)/2 tests per step (1.25 million for 1600 planks). The broad
 phase finds the few pairs that can touch, with **sweep and prune** (sort and sweep) [19, 20; 11,
@@ -213,11 +221,19 @@ ch. 7]:
 3. sweep: body p can only overlap the following bodies that start before p ends in x; of those,
    the ones that also overlap in y and z are candidate pairs.
 
+Bonded clusters (section 10) take part as **one box each**, the bounding box of their parts
+(kept in the cluster's frame, so it is not recomputed from the parts). Where a body's box meets
+a cluster's box, a grid of the cluster's parts (1 m cells in the cluster's frame, built when the
+cluster forms) gives the parts that may overlap it; where two clusters meet, every part of the
+smaller one is looked up in the other's grid. Parts of one cluster are never paired. The
+showcase's 60 000 tower bricks are seven boxes in the sweep; sweeping them one by one would pair
+thousands of bricks of every wall that runs along y (they all overlap in x).
+
 Then, as before, a pair is skipped if both bodies are fixed or the bounding spheres (radius `R`
 or half the box diagonal) do not overlap, and the narrow phase (3.1–3.4) runs.
 
 **No contact is missed**: a body lies inside its bounding box, so two bodies that touch have
-overlapping boxes, and the sweep finds every pair of overlapping boxes. The candidate pairs are
+overlapping boxes, and the sweep (with the cluster grids) finds every pair of overlapping boxes. The candidate pairs are
 sorted back into the old order (i < k, by i then k), so the contacts and the Gauss–Seidel order
 are exactly those of the all-pairs loop: the results are **byte-for-byte identical** (checked on
 all test scenes and on towns of 100–1600 planks, collapses included, section 7.7). Cost:
@@ -230,6 +246,8 @@ Most bodies of a town are at rest most of the time. Sleeping (as in Box2D [16, 2
 - **Islands.** After each step the awake bodies are grouped into islands: bodies connected by
   contacts (union-find [22]); the ground and fixed bodies do not connect islands, otherwise
   everything on the ground would be one island.
+- **State.** Kept per body index (a vector; looked up by id only when bodies were added or
+  removed), so 60 000 resting bricks cost a few array passes per step, not map lookups.
 - **Falling asleep.** A body slower than 1 cm/s and 2°/s collects "still time". When every body
   of an island has been still for 0.5 s (Box2D's values), the whole island falls asleep: its
   velocities are set to zero and its state is stored.
@@ -1006,6 +1024,11 @@ stays; a 1.5 t ball at 24 m/s through the base breaks the wall open and the towe
 progressively (top from 18.9 m to 7.3 m within 5 s). Tests: `tests/test_bonds.cpp` (a bonded
 60-course column stands still; a cantilever holds with strong and tears with weak mortar; a ball
 knocks bricks out of a wall and leaves most of it bonded).
+
+**In the showcase** (`"towers": true`, 59 865 bricks and timbers in seven towers on the
+terrain, 3 rigid substeps per 1/90 s water step): the towers settle within 1e-7 m and fall
+asleep after about 0.3 s, then cost almost nothing (cluster broad phase, section 3.5); the
+water couples only bodies over water, so it never takes them.
 
 **Limits.** Loads are a heuristic, not a statics solve (no arching, no bending of a beam over
 its span, one path per part). The proxy's shape is only its inertia; contacts are always found

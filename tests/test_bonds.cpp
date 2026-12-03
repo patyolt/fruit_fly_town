@@ -77,5 +77,22 @@ int main() {
       require(solver.bondNetwork().intactBonds() == bonds, "Unbreakable mortar never breaks");
     }
   }
+
+  // 4. Two clusters meet: a bonded beam (3 bricks side by side) dropped onto a bonded column
+  //    comes to rest on top of it (cluster-cluster contacts through the part grids).
+  {
+    fft::Scene s = world(1e9);
+    for (int k = 0; k < 4; ++k) s.bodies.push_back(brick("c" + std::to_string(k), {0, 0, .075 + k * kH}));
+    for (int k = -1; k <= 1; ++k) {
+      s.bodies.push_back(brick("beam" + std::to_string(k + 1), {k * .45, 0, .075 + 4 * kH + .2}));
+      s.bodies.back().bond_group = "beam";
+    }
+    fft::RigidBodySolver solver;
+    run(solver, s, 1.5);
+    require(solver.bondNetwork().clusterCount() == 2, "Column and beam are two clusters");
+    double beam = s.bodies[5].position.z(), top = s.bodies[3].position.z();
+    require(std::abs(beam - top - kH) < 2e-3, "The beam rests on the column");
+    require(std::abs(s.bodies[4].position.z() - beam) < 2e-3, "The beam stays level");
+  }
   return 0;
 }

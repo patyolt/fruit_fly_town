@@ -34,6 +34,10 @@ class BondNetwork {
   const std::vector<int>& members(int c) const { return clusters[c].members; }
   int clusterCount() const { return int(clusters.size()); }
   int intactBonds() const;
+  // Broad phase: the world bounding box of cluster c, and the members whose boxes may overlap
+  // the world box [lo, hi] (from a grid of the parts in the cluster's frame), appended to out.
+  void bounds(int c, Vec3& lo, Vec3& hi) const;
+  void membersNear(int c, const Vec3& lo, const Vec3& hi, std::vector<int>& out) const;
   void reset() { *this = BondNetwork(); }
 
  private:
@@ -47,6 +51,9 @@ class BondNetwork {
     std::vector<int> members;
     std::vector<Vec3> offset;                  // member centre in the proxy's frame
     std::vector<Eigen::Quaterniond> rotation;  // member rotation relative to the proxy
+    Vec3 lo, hi;                               // bounds of the parts in the proxy's frame
+    Eigen::Vector3i dims;                      // grid of the parts over [lo, hi], kCell cells:
+    std::vector<std::vector<int>> cells;       // indices into members
   };
   bool found = false, dirty = true;
   int stepsSinceLoadCheck = 0;

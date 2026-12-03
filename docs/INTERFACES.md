@@ -7,7 +7,9 @@ live (debug), or Blender (`scripts/blender_import.py`) renders the recorded anim
 
 `schema_version: 1`; `settings`: fps, frames (frame 1 = initial state), max timestep,
 gravity, ground_z, solver_iterations, ground_material, sleeping (bool, default false), bond_strength
-(N per mortar bond, default 0 = no bonds; docs/RIGID_BODY.md 10), enable_fly,
+(N per mortar bond, default 0 = no bonds; docs/RIGID_BODY.md 10), rigid_substeps (1–16, default 1:
+rigid-body steps of timestep / rigid_substeps per step, for stiff brick piles under a water
+timestep), enable_fly,
 fly_vision_range, fly_clear_range, fly_vision_noise (see docs/FLIES.md), enable_biting, drifter_thrust, drifter_damping (PID damping ratio, lower = more drift),
 thruster_min_thrust, thruster_max_thrust (thrust as multiples of a
 fly's weight), thruster_flap_interval (s), bite_rate,
@@ -47,7 +49,10 @@ material references are rejected by `Scene::validate()`.
 fruit: its stand-in, the centre of mass and the bitten radius; radius 0 once eaten). With soft
 fruit, `soft`: per fruit `id` and `vertices` (x, y, z of every mesh vertex, flat; the mesh is
 `TetMesh::sphere(radius, fruit_mesh_refinement, fruit_mesh_layers)` of the scene). The basin's
-boxes (runtime bodies of kind `basin`) are not in the frames.
+boxes (runtime bodies of kind `basin`) are not in the frames. A scene with more than 2000 bodies
+(the showcase towers) gives a **sparse** animation, `"sparse": true`: frame 1 lists every body,
+later frames only the bodies whose entry changed since they were last listed (a reader keeps
+each body's last state).
 
 ## Water of a run (`water.bin`)
 
@@ -225,8 +230,11 @@ existing plane/box scenes. The preset defines the bed, initial water levels and
 velocities, surface cover and four replenishment inlets. Its PBF water still
 uses the scene timestep and the ordinary water material/tuning and basin drain
 box. The preset replaces the rectangular water block and single fountain;
-`basin.solids` may be empty here. Terrain contact currently applies to water,
-with the same Coulomb friction as the ground plane (`tuning.ground_friction`).
+`basin.solids` may be empty here. Water collides with the terrain with the same
+Coulomb friction as the ground plane (`tuning.ground_friction`); rigid bodies collide
+with its collision mesh (`LakeTerrain::surfaceAt`, docs/RIGID_BODY.md 3.1) as with the
+ground. Only bodies over water (1 m grid of the preset's water, grown by 3 m) and less than
+1 m above its surface are coupled with the water.
 The finite pump inventory is replenished only at the lakebed intake.
 
 A saved showcase run includes `terrain.json`, generated in C++ for Blender.
@@ -236,10 +244,18 @@ and one `cover` per cell (0 grass, 1 mud, 2 moss, 3 rock). Each cell uses the
 southwest-to-northeast diagonal. Blender reconstructs the visible water surface
 from the existing `FFTWATR1` samples in `water.bin` on each timeline frame.
 
-A showcase run also includes `towers.json` from `TowerTown` (seven tower houses,
+Optional top-level `"towers": true` (only with this terrain) adds the seven tower houses of
+`TowerTown` as rigid boxes when the scene is read: ids `tower<t>-b<k>` (bricks, material
+`tower_brick`, 1900 kg/m³, μ 0.6 / μ_s 0.8) and `tower<t>-t<k>` (timber, `tower_wood`,
+700 kg/m³, μ 0.4 / μ_s 0.6), mass from density × volume, `bond_group` `tower<t>`: with
+`bond_strength` > 0 each tower is a mortar-bonded cluster (docs/RIGID_BODY.md 10). About
+60 000 bodies; a saved `scene.json` lists them as ordinary bodies (and no `towers` key).
+Blender draws bodies of a `tower*` bond group as two meshes (bricks, timber) moved per frame.
+
+A showcase run whose towers are not physical includes `towers.json` from `TowerTown` (seven tower houses,
 five on the southwest meadow, two on the east bank): `towers` (centre `x`, `y`,
 base `z`, `yaw` in radians, `sections`, `height` in metres), `bricks` (flat, 7
 floats per brick: centre x, y, z, full size x, y, z, yaw about +Z) and `timber`
 (flat, 9 floats per piece: centre, full size, XYZ Euler angles applied as
 Rz*Ry*Rx). Parts are boxes that rest on each other (0.1 mm overlap), ready to become
-rigid bodies; for now they are render geometry only and do not collide with water.
+rigid bodies; there they are render geometry only (use `"towers": true` for physical ones).

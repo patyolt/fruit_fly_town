@@ -35,7 +35,7 @@ Simulation::Simulation(Scene s, std::string m) : world(std::move(s)), module(std
 void Simulation::step() {
   const double dt = world.timestep;  // never shortened: every step has the same length
   if ((module == "all" || module == "fly") && world.enable_fly) flies.step(world, dt);
-  rigidSolver.step(world, dt);  // always runs
+  for (int k = 0; k < world.rigid_substeps; ++k) rigidSolver.step(world, dt / world.rigid_substeps);  // always runs
   if (soft) soft->step(world, water ? water->setup.solids : std::vector<SolidBox>{}, dt);
   if (water) water->step(world, soft.get(), dt);
   if ((module == "all" || module == "fruit") && world.enable_biting) {
