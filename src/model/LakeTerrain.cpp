@@ -94,11 +94,14 @@ double lakeEllipse(double x, double y) {
 // A broad clearing between the outlet and south shore. Rounded, slightly
 // uneven edges enclose a 60 x 40 m core (x=-65..-5, y=-70..-30).
 // The short shore bank and outer slopes absorb the grade; the rim is untouched.
-double meadowWeight(double x, double y) {
+double meadowOutline(double x, double y) {
   double outline=std::pow(square(square((x+35)/44))+
                           square(square((y+50)/28)),.25);
   outline+=.018*std::sin(x*.11+y*.08)*std::sin(y*.13);
-  double clearing=1-smooth((outline-1)/.22);
+  return outline;
+}
+double meadowWeight(double x, double y) {
+  double clearing=1-smooth((meadowOutline(x,y)-1)/.22);
   double shore=(lakeEllipse(x,y)-1)*28;
   return clearing*smooth((shore-.5)/1.)*
          (1-smooth((std::hypot(x,y)-96)/4));
@@ -166,11 +169,25 @@ LakeTerrain::Sample terrainSample(double x, double y) {
     x*=scale; y*=scale; r=LakeTerrain::radius;
   }
   double hills=uplandHeight(x,y);
-  // Preserve the inlet apron and its angular edge heights. The dry valley
-  // closure below is spread out, so these heights do not form a rim wall.
+  // Continue the existing ridge into its outer apron before shaping the
+  // dry source gullies and the broad valley closures below.
   double sourceApron=smooth((r-98)/6);
   if (sourceApron > 0)
     hills+=(uplandHeight(x,y,true,true)-hills)*sourceApron;
+  // Broad source gullies reach a low, intact saddle at the rim rather than
+  // ending against the high angular upland as a vertical cap. Use the ray's
+  // edge coordinates so these slopes continue rising all the way outward.
+  if (r > 70) for (const River& a : rivers) {
+    double ex=x*LakeTerrain::radius/r, ey=y*LakeTerrain::radius/r;
+    double along=ex*a.ux+ey*a.uy;
+    if (along < 90) continue;
+    double lateral=-ex*a.uy+ey*a.ux-bend(headT);
+    double slope=riverLevel(a,std::min(headT,r))+2.8+.026*lateral*lateral;
+    constexpr double join=2;
+    double delta=hills-slope;
+    double cap=std::max(0.,delta)+.25*join*square(clamp(1-std::abs(delta)/join));
+    hills-=cap*smooth((r-70)/20)*smooth((along-90)/10);
+  }
   LakeTerrain::Sample s{hills,hills,Vec3::Zero(),Grass};
   double ellipse=lakeEllipse(x,y);
   // 7 m bowl: the power 2.4 gives a mean depth near 3.8 m, leaving
@@ -272,20 +289,30 @@ LakeTerrain::Sample terrainSample(double x, double y) {
                                            -square((lateral-stone[0])/stone[3])));
       bed+=sill;
     }
-    // The source emerges at the foot of a rocky outcrop immediately behind
-    // the inlet. Blend the entire valley into the uncut rim by r=109.5;
-    // unlike a fixed height addition this also closes the low SE source.
-    // Only the inlet needs the short buried closure. Farther from its banks,
-    // carry the valley side up gradually instead of wrapping a cliff around
-    // the disc. Both profiles reach the same uncut ground at r=109.5.
+    // Outside the floodplain, release the valley into the upland over a
+    // broad slope. Stagger its shoulders so the edge cannot become a thin
+    // concentric sheet. The wet cross-section and its eight-metre banks stay.
     double apron=smooth((beyond-8)/16);
-    double closure=smooth((r-107+17*apron)/(2.5+17*apron));
-    // Preserve the buried source closure when removing the upland crest.
+    double shoulderStart=70+4*noise(x/23+5,y/23-8);
+    double closure=smooth((r-107+(107-shoulderStart)*apron)/
+                         (2.5+(107-shoulderStart)*apron));
     if (closure > 0) {
+      // End the buried head inside the disc. Converging to hills exactly
+      // leaves neither a notch nor a ledge where the source meets the edge.
       double sourceHills=std::max(uplandHeight(x,y,true,true),
           uplandHeight(x,y,false,true)+
           smooth((r-100)/9)*(.6+.6*noise(x*.23,y*.23)));
-      bed=bed*(1-closure)+std::max(sourceHills,level+2.5)*closure;
+      double target=std::max(sourceHills,level+2.5);
+      double dryJoin=std::max(apron,smooth((r-108.3)/1.2));
+      target+=(std::max(hills,level+2.5)-target)*dryJoin;
+      double closed=bed*(1-closure)+target*closure;
+      // Above the wet head, keep climbing to the edge instead of flattening
+      // into the crown of a short, near-vertical smoothstep wall.
+      double dry=smooth((closed-level-.04)/.4)*(1-apron);
+      double ramp=clamp((r-107.6)/2.4);
+      double source=std::max(level+.04,
+          bed*(1-ramp)+std::max(hills,level+2.5)*ramp);
+      bed=closed+(source-closed)*dry;
     }
     // Centimetre-scale irregularities break up the otherwise uniform shelf.
     bed+=.045*noise(x*.31+7,y*.31-13)*smooth(beyond/.9)*
@@ -305,7 +332,30 @@ LakeTerrain::Sample terrainSample(double x, double y) {
 
   if (s.bed >= s.surface) {
     double clearing=meadowWeight(x,y);
-    s.bed+=(1.-s.bed)*clearing;
+    // Three uneven benches spread the meadow's western escarpment across
+    // its dry apron. Warped risers make gullies and projecting grassy spurs;
+    // all terms vanish on the original flat clearing and at the outer join.
+    double distance=28*std::max(0.,meadowOutline(x,y)-1);
+    double escarpment=smooth((-x-42)/22)*smooth((-y-12)/16)*
+                      smooth((waterClearance-6)/6)*(1-smooth((r-94)/13));
+    double warp=smooth(distance/5)*(1-smooth((distance-27)/9))*
+        (2.5*noise(x/15+7,y/15-4)+1.3*noise(x/6-5,y/6+9));
+    double d=distance+warp;
+    double terraces=.30*smooth(d/9)+.34*smooth((d-12)/8)+
+                    .36*smooth((d-24)/12);
+    double ordinary=1-clearing;
+    double profile=ordinary+(terraces-ordinary)*escarpment;
+    s.bed=1+(s.bed-1)*profile;
+    // Gentle rolling ground and faint hummocks stop six metres from water.
+    // Leave the ridge detail, its boulders, and the flat meadow untouched.
+    double ridge=smooth((-x-15)/45)*smooth((y+38)/35);
+    double rolls=.65*noise(x/23+12,y/23-6)+.35*noise(x/15-7,y/15+9)
+                +.10*noise(x/3.5+23,y/3.5-17)+.04*noise(x/2-9,y/2+14);
+    s.bed+=rolls*smooth((waterClearance-6)/6)*(1-clearing)*(1-ridge)*
+           (1-smooth((r-92)/15));
+    double crags=.85*noise(x/9+3,y/9-11)+.28*noise(x/4-7,y/4+19);
+    s.bed+=crags*smooth((r-72)/14)*(1-smooth((r-99)/8))*
+           smooth((waterClearance-8)/8)*(1-ridge)*(1-clearing);
     if (clearing == 1) s.cover=Grass;
     int ix=int(std::floor(x/7)), iy=int(std::floor(y/7));
     double bump=0;
@@ -336,6 +386,8 @@ LakeTerrain::Sample terrainSample(double x, double y) {
     s.bed+=bump;
     s.surface=s.bed;
     s.velocity=Vec3::Zero();
+    if (distance > 1 && distance < 11 && escarpment > .3 &&
+        noise(x/2.5+9,y/2.5-14) > .35) s.cover=Rock;
     if (s.cover != Rock && clearing < 1) {
       double bankWidth=2.7+.6*noise(x*.19+4,y*.19-12);
       bool damp=waterClearance < 3.8 && s.bed < 1.3 &&
@@ -357,7 +409,13 @@ LakeTerrain::Sample LakeTerrain::sample(double x, double y) {
     double dy=(terrainSample(x,y+.5).bed-terrainSample(x,y-.5).bed);
     double slope=std::hypot(dx,dy);
     double boundary=noise(x*.17+21,y*.17-8);
-    if (slope > .48+.13*boundary) s.cover=Rock;
+    double r=std::hypot(x,y);
+    double ridge=smooth((-x-15)/45)*smooth((y+38)/35);
+    double broken=smooth((r-80)/15)*(1-ridge*(1-smooth((r-98)/8)));
+    double meadowSlope=smooth((-x-42)/22)*smooth((-y-12)/16);
+    double threshold=.48+.13*boundary+
+                     std::max(broken,meadowSlope)*(.28+.10*boundary);
+    if (slope > threshold) s.cover=Rock;
   }
   return s;
 }
