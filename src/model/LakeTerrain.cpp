@@ -44,8 +44,11 @@ double rugged(double x, double y) {
   return noise(x*.055,y*.055)+.48*noise(x*.13+17,y*.13-9)
        +.22*noise(x*.29-31,y*.29+5)+.09*noise(x*.58,y*.58);
 }
-double uplandHeight(double x, double y) {
+double uplandHeight(double x, double y, bool continueSlope=true) {
   double r=std::hypot(x,y), angle=std::atan2(y,x);
+  // Carry the broad slope to the boundary without new radial noise peaks.
+  // Angular relief remains, so this does not create a raised rim or flat ring.
+  if (continueSlope && r > 107) { x*=107/r; y*=107/r; }
   constexpr double pi=3.14159265358979323846;
   constexpr double rim[] = {5,11,16,28,27,4,3.5,10,5};
   double sector=(angle < 0 ? angle+2*pi : angle)*4/pi;
@@ -54,14 +57,12 @@ double uplandHeight(double x, double y) {
   double rise=smooth((r-34)/76);
   double western=smooth((-x-15)/45)*smooth((y+38)/35);
   // Broad uplands with broken ledges and shallow gullies; the southern meadow
-  // retains its smooth profile. The compass heights anchor the rocky crest.
+  // retains its smooth profile. The compass heights anchor the outer slopes.
   double relief=rise+western*.15*std::sin(3.5*rise)*smooth((r-48)/25);
   double h=.55+(rimHeight-.55)*relief;
   h+=western*smooth((r-42)/30)*(2.4*rugged(x,y)
        -.8*square(1-std::abs(noise(x*.09+8,y*.09-6))));
   h+=.12*noise(x*.07,y*.07)*rise;
-  // An uneven crest, rather than a constant grey ring.
-  h+=smooth((r-100)/9)*(.6+.6*noise(x*.23,y*.23));
   return h;
 }
 double lakeEllipse(double x, double y) {
@@ -95,6 +96,10 @@ LakeTerrain::Sample terrainSample(double x, double y) {
   constexpr Cover Grass=LakeTerrain::Grass, Mud=LakeTerrain::Mud,
                   Moss=LakeTerrain::Moss, Rock=LakeTerrain::Rock;
   double r=std::hypot(x,y);
+  if (r > LakeTerrain::radius) {
+    double scale=LakeTerrain::radius/r;
+    x*=scale; y*=scale; r=LakeTerrain::radius;
+  }
   double hills=uplandHeight(x,y);
   LakeTerrain::Sample s{hills,hills,Vec3::Zero(),Grass};
   double ellipse=lakeEllipse(x,y);
@@ -113,6 +118,9 @@ LakeTerrain::Sample terrainSample(double x, double y) {
   };
   carve(lakeBed,0,Vec3::Zero());
 
+  // Radial distance to the irregular lake shore is conservative: the nearest
+  // shore can only be closer. Keep material extent independent of bank height.
+  double waterClearance=ellipse > 0 ? std::max(0.,r*(ellipse-1)/ellipse) : 0;
   double bankClearance=100;
   for (const River& a : rivers) {
     double t=x*a.ux+y*a.uy;
@@ -124,11 +132,17 @@ LakeTerrain::Sample terrainSample(double x, double y) {
       // Preserve the sheer waterfall, plunge pool and eight-metre outlet.
       double q=square((t-65)/9)+square(lateral/7);
       carve(poolLevel-2.5+2.5*square(q),poolLevel,velocity);
+      double poolRadius=std::sqrt(q);
+      double poolDistance=poolRadius > 0 ? std::max(0.,(poolRadius-1)*
+          std::hypot(t-65,lateral)/poolRadius) : 0;
+      waterClearance=std::min(waterClearance,poolDistance);
       halfWidth=4;
       depth=1.25;
       double end=2*square(std::max(0.,t-58));
       carve(level+channelBed(std::abs(lateral),halfWidth,depth)+end,level,velocity);
-      bankClearance=std::min(bankClearance,std::max(0.,std::abs(lateral)-halfWidth));
+      double beyond=std::max(0.,std::abs(lateral)-halfWidth);
+      waterClearance=std::min(waterClearance,std::hypot(beyond,std::max(0.,t-58)));
+      bankClearance=std::min(bankClearance,beyond);
       if (t > lipT-LakeTerrain::cell && std::abs(lateral) < a.width+.5) s.cover=Rock;
       continue;
     }
@@ -156,11 +170,17 @@ LakeTerrain::Sample terrainSample(double x, double y) {
     // the inlet. Blend the entire valley into the uncut rim by r=109.5;
     // unlike a fixed height addition this also closes the low SE source.
     double closure=smooth((r-107)/2.5);
-    bed=bed*(1-closure)+std::max(hills,level+2.5)*closure;
+    // Preserve the buried source closure when removing the upland crest.
+    double sourceHills=hills;
+    if (closure > 0) sourceHills=std::max(hills,uplandHeight(x,y,false)+
+        smooth((r-100)/9)*(.6+.6*noise(x*.23,y*.23)));
+    bed=bed*(1-closure)+std::max(sourceHills,level+2.5)*closure;
     // Centimetre-scale irregularities break up the otherwise uniform shelf.
     bed+=.045*noise(x*.31+7,y*.31-13)*smooth(beyond/.9)*
                                                 (1-smooth((beyond-6)/3))*(1-closure);
-    carve(bed,level,velocity,lip || (r > 107 && closure > .05));
+    carve(bed,level,velocity,lip);
+    waterClearance=std::min(waterClearance,
+        std::hypot(beyond,std::max(0.,t-headT)));
     bankClearance=std::min(bankClearance,beyond);
   }
 
@@ -189,17 +209,21 @@ LakeTerrain::Sample terrainSample(double x, double y) {
       }
     }
     // Keep the wet bank softly rounded even where a cluster meets it.
-    bump*=(.04+.96*smooth((bankClearance-1.5)/5))*(1-clearing);
+    // Retain stones at the source banks through the collision cells beside
+    // seeded water; fade the outer upland stones into the continuing slope.
+    double sourceBank=(1-smooth(bankClearance/.75))*(1-smooth((r-107.8)/.5));
+    bump*=(.04+.96*smooth((bankClearance-1.5)/5))*(1-clearing)*
+          (1-smooth((r-100)/7)*(1-sourceBank));
     if (bump > .04) s.cover=Rock;
     s.bed+=bump;
     s.surface=s.bed;
     s.velocity=Vec3::Zero();
-  }
-  if (r > LakeTerrain::radius) {
-    s.bed=std::max(s.bed,32.);
-    s.surface=s.bed;
-    s.velocity=Vec3::Zero();
-    s.cover=Rock;
+    if (s.cover != Rock && clearing < 1) {
+      double bankWidth=2.7+.6*noise(x*.19+4,y*.19-12);
+      bool damp=waterClearance < 3.8 && s.bed < 1.3 &&
+                noise(x*.27-3,y*.27+11) > .55;
+      s.cover=waterClearance < bankWidth || damp ? Moss : Grass;
+    }
   }
   return s;
 }
@@ -216,8 +240,6 @@ LakeTerrain::Sample LakeTerrain::sample(double x, double y) {
     double slope=std::hypot(dx,dy);
     double boundary=noise(x*.17+21,y*.17-8);
     if (slope > .48+.13*boundary) s.cover=Rock;
-    else if (s.cover == Grass && s.bed < 5 &&
-             slope < .3 && noise(x*.08-3,y*.08+11) > .3) s.cover=Moss;
   }
   return s;
 }

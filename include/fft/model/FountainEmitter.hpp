@@ -13,6 +13,7 @@ class FountainEmitter {
   void update(FluidSolver& solver, double dt);
   bool& enabled() { return fountain.enabled; }
   size_t discSize() const { return disc.size(); }  // particles released at once
+  double rate() const { return fountain.enabled ? disc.size() * fountain.speed / spacing : 0; }  // particles/s
 
  private:
   Fountain fountain;

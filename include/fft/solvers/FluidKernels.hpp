@@ -127,6 +127,7 @@ struct Params {
   Box solids[kMaxSolids];
   int hasDrain;
   Box drain;
+  int* drainBudget;      // null: no limit; else particles the drain may still take this step
   float cohesion;        // factor on C where water is too thin (C < 0), see FluidSolver::Tuning::cohesion
   float groundFriction;  // mu of water on the ground (0 = frictionless)
   int hasKeepRegion;     // water leaving keepRegion's x-y extent leaves the simulation (like drained)
@@ -572,11 +573,21 @@ FFT_HD inline void applyViscosity(int i, Water w, const Params& c) {
 
 // 11. Commit the new state; a particle that has entered the drain, or (optional) has gone too far
 //     sideways from the basin, leaves the simulation.
+// One unit of the drain's budget for this step, if any is left (atomic: threads race for it).
+FFT_HD inline bool takeFromBudget(int* budget) {
+  if (!budget) return true;
+#ifdef __CUDA_ARCH__
+  return atomicSub(budget, 1) > 0;
+#else
+  return __atomic_fetch_sub(budget, 1, __ATOMIC_RELAXED) > 0;
+#endif
+}
+
 FFT_HD inline void commit(int i, Water w, const Params& c) {
   if (w.state[i] != kActive) return;
   w.v[i] = w.vNew[i];
   w.x[i] = w.p[i];
-  if (c.hasDrain && inside(c.drain, w.x[i])) w.state[i] = kJustDrained;
+  if (c.hasDrain && inside(c.drain, w.x[i]) && takeFromBudget(c.drainBudget)) w.state[i] = kJustDrained;
   const Box& k = c.keepRegion;
   if (c.hasKeepRegion && (w.x[i].x < k.min.x || w.x[i].x > k.max.x || w.x[i].y < k.min.y || w.x[i].y > k.max.y))
     w.state[i] = kJustDrained;

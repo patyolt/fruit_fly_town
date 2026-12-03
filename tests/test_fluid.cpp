@@ -254,4 +254,23 @@ int main() {
     }
   }
 
+  // Drain budget: of 27 particles inside the drain, one step takes exactly the budget (5),
+  // the next with budget 0 takes none, and without a limit the rest go.
+  for (auto device : {fft::FluidSolver::Device::Cpu, fft::FluidSolver::Device::Gpu}) {
+    if (device == fft::FluidSolver::Device::Gpu && !fft::FluidSolver::gpuAvailable()) continue;
+    fft::FluidSolver solver({}, device);
+    solver.setDrain({{-1, -1, -1}, {1, 1, 1}});
+    for (int a = -1; a <= 1; ++a)
+      for (int b = -1; b <= 1; ++b)
+        for (int c = -1; c <= 1; ++c) solver.addParticle({.3 * a, .3 * b, .3 * c});
+    solver.setDrainBudget(5);
+    solver.step(.001, {0, 0, 0});
+    require(solver.drainedCount() == 5, "The drain must take exactly its budget");
+    solver.setDrainBudget(0);
+    solver.step(.001, {0, 0, 0});
+    require(solver.drainedCount() == 5, "A zero budget must close the drain");
+    solver.setDrainBudget(-1);
+    solver.step(.001, {0, 0, 0});
+    require(solver.drainedCount() == 27, "Without a budget the drain takes everything inside");
+  }
 }

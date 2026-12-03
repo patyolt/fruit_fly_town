@@ -75,7 +75,7 @@ void FluidGpu::release() {
                      water.walls,     water.bodyCount,  water.bodyNeighbours, wallX,          wallStart,
                      wallEnd,         sortKeys,         bodies.body,      (void*)bodies.local, (void*)bodies.owner,
                      (void*)bodies.weight, (void*)bodies.reach, bodies.x,    bodies.bucket,    bodies.sorted,     bodies.bucketStart,
-                     bodies.bucketEnd, bodySortKeys,    respawnBuffer,    bodies.reaction};
+                     bodies.bucketEnd, bodySortKeys,    respawnBuffer,    bodies.reaction, drainBudget};
   for (void* buffer : buffers) cudaFree(buffer);
   terrainGrid = nullptr;
   water = {};
@@ -85,6 +85,7 @@ void FluidGpu::release() {
   sortKeys = bodySortKeys = nullptr;
   respawnBuffer = nullptr;
   respawnBytes = 0;
+  drainBudget = nullptr;
 }
 
 void FluidGpu::upload(const Water& host, const Wall& hostWall, const Bodies& hostBodies, uint32_t buckets, const std::vector<float>& terrain) {
@@ -160,6 +161,11 @@ void FluidGpu::step(const Params& hostParams, int iterations, RigidBody* rigid, 
                     long long* reaction) {
   Params c = hostParams;
   c.heightfield = terrainGrid;
+  if (c.drainBudget) {  // the kernels count down a copy in GPU memory
+    if (!drainBudget) drainBudget = allocate<int>(1);
+    toGpu(drainBudget, c.drainBudget, 1);
+    c.drainBudget = drainBudget;
+  }
   if (rigidCount != bodies.count) throw std::runtime_error("FluidGpu: body count changed without upload");
   int n = water.count, b = blocks(n), nb = bodies.particleCount, bb = blocks(nb);
   Wall wall{wallCount, wallX, wallStart, wallEnd};

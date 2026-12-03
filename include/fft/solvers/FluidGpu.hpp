@@ -41,6 +41,7 @@ class FluidGpu {
   void release();
   pbf::Water water{};  // pointers into GPU memory
   float* terrainGrid = nullptr;
+  int* drainBudget = nullptr;  // the drain's budget for the current step
   pbf::F3* wallX = nullptr;
   int *wallStart = nullptr, *wallEnd = nullptr;
   int wallCount = 0;

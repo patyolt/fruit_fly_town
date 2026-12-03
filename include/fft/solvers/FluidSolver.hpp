@@ -84,7 +84,9 @@ class FluidSolver {
   void addParticle(const Vec3& position, const Vec3& velocity = Vec3::Zero());
   void addSolid(const SolidBox& box);  // collision box + wall particles inside it
   void setDrain(const SolidBox& region);
-  void enableDrain(bool enabled) { hasDrain = enabled; }
+  // At most this many particles enter the drain in each following step (-1: no limit).
+  // A steady budget turns the drain into a steady sink instead of an on/off pulse.
+  void setDrainBudget(int particles) { drainBudget = particles; }
   void setHeightfield(const std::vector<float>& heights, int width, double origin, double cell);
   void setGround(double z) { groundZ = z; }
   // A rigid body coupled with the water (a sphere or a box, at most kMaxBodies at a time).
@@ -184,6 +186,8 @@ class FluidSolver {
   double groundZ = -1e9;
   std::vector<SolidBox> solidBoxes;
   bool hasDrain = false;
+  int drainBudget = -1;
+  mutable int drainBudgetLeft = 0;  // counted down by the CPU kernels during a step
   SolidBox drain;
   double removeBeyond = -1;  // m outside the basin, < 0: off
 

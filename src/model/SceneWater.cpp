@@ -107,14 +107,20 @@ void SceneWater::step(Scene& scene, SoftFruits* fruits, double dt) {
   else {
     for (size_t i=0;i<inlets.size();++i) inlets[(nextInlet+i)%inlets.size()].update(*solver,dt);
     nextInlet = (nextInlet+1)%inlets.size();
-    // Close the pump intake while its reservoir holds two outlet cross-sections
-    // of every river head. An unrestricted intake can empty the lake faster than
-    // the heads can discharge it; a smaller reserve would starve the widest head.
+    // The lakebed intake is a steady sink: each step it may take the heads' mean
+    // discharge (credit, at most three steps' worth) while its reservoir holds less
+    // than two outlet cross-sections of every head. Opening it fully only when the
+    // reservoir runs low removed ~40 m^3 at once and sent pressure rings to the surface.
     size_t reserve = 0;
-    for (const auto& inlet : inlets) reserve += 2*inlet.discSize();
-    solver->enableDrain(setup.hasDrain && solver->drainedCount() < reserve);
+    double rate = 0;
+    for (const auto& inlet : inlets) reserve += 2*inlet.discSize(), rate += inlet.rate();
+    drainCredit = std::min(drainCredit + rate*dt, 3*rate*dt);
+    double room = double(reserve) - double(solver->drainedCount());
+    solver->setDrainBudget(int(std::max(0.0, std::min(drainCredit, room))));
   }
+  size_t drainedBefore = solver->drainedCount();
   solver->step(dt, scene.gravity, bodies, meshes);
+  drainCredit -= double(solver->drainedCount() - drainedBefore);
   for (size_t k = 0; k < coupled.size(); ++k) {
     Body& b = scene.bodies[coupled[k]];
     if (b.fixed) continue;

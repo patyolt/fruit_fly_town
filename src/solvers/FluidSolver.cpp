@@ -321,6 +321,8 @@ Params FluidSolver::params(double dt, const Vec3& gravity) const {
   for (size_t s = 0; s < solidBoxes.size(); ++s) c.solids[s] = toBox(solidBoxes[s]);
   c.hasDrain = hasDrain;
   c.drain = toBox(drain);
+  drainBudgetLeft = drainBudget;
+  c.drainBudget = drainBudget >= 0 ? &drainBudgetLeft : nullptr;
   c.groundFriction = float(tuning.groundFriction);
   c.cohesion = float(cohesionFactor(dt));
   c.hasKeepRegion = removeBeyond >= 0 && !solidBoxes.empty();

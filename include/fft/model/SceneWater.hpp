@@ -40,6 +40,7 @@ class SceneWater {
  private:
   std::vector<FountainEmitter> inlets;
   size_t nextInlet = 0;
+  double drainCredit = 0;  // particles the lakebed intake may still take (steady sink)
   bool couplable(const Body& b) const;
 };
 }
