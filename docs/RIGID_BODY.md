@@ -1030,6 +1030,16 @@ terrain, 3 rigid substeps per 1/90 s water step): the towers settle within 1e-7 
 asleep after about 0.3 s, then cost almost nothing (cluster broad phase, section 3.5); the
 water couples only bodies over water, so it never takes them.
 
+A fruit sits on a window sill of every tower (the sill and lintel timbers are where the walls are
+open), and flies of 0.07–1.8 m and 1.5 kg–150 t come for them (`scenes/four_rivers.json`). A fly's
+impact is shared by all of its tower's intact bonds (a tower is ~200 t), so light and even 20 t
+flies only knock out the parts they hit: a 20 t fly at cruise speed breaks a sill and a few
+bricks around it, and a five times weaker mortar changes little. The three flies of 100–150 t
+break through the sill into the ground floor and bring their towers (0, 2 and 5) down within a
+few seconds; the others' fruit is eaten, and fruit knocked off an upper sill is eaten on the
+ground. A collapsing tower moves its 7 000–10 000 parts for many seconds, which makes those steps
+slow (10 s of the showcase without water: about an hour).
+
 **Limits.** Loads are a heuristic, not a statics solve (no arching, no bending of a beam over
 its span, one path per part). The proxy's shape is only its inertia; contacts are always found
 per part. Debris piles still have the loose-stack limits above. A step with knocked-out parts is

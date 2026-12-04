@@ -2,6 +2,7 @@
 #include "fft/io/SceneIO.hpp"
 #include "fft/model/Simulation.hpp"
 #include <filesystem>
+#include <fstream>
 
 using nlohmann::json;
 namespace fs = std::filesystem;
@@ -74,6 +75,11 @@ int main() {
   require(first != second, "A new run must never overwrite an earlier one");
   require(fs::exists(first / "scene.json") && fs::exists(first / "animation.json"), "Run folder incomplete");
   require(fft::loadScene((first / "scene.json").string()).bodies.size() == scene.bodies.size(), "Run scene.json unreadable");
+  // A streamed run (fft_sim) writes the same animation as simulate() + writeRun.
+  fs::path streamed = fft::newRunDir(runs.string());
+  fft::simulateRun(scene, "rigid", streamed.string());
+  std::ifstream streamedFile(streamed / "animation.json");
+  require(json::parse(streamedFile) == animation, "A streamed run must write the same animation");
   fs::remove_all(runs);
 
   // 6. Time stepping: every step is exactly `timestep`; each frame shows the nearest step.

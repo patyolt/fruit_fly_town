@@ -2,14 +2,417 @@
   "schema_version": 1,
   "terrain": "four_rivers_v1",
   "towers": true,
-  "settings": {"frames": 181, "fps": 30, "timestep": 0.011111111111111112, "ground_z": -12, "water_on_gpu": true,
-               "rigid_substeps": 3, "solver_iterations": 10, "bond_strength": 10000, "sleeping": true},
-  "water": {
-    "material": {"smoothing_radius": 0.4, "iterations": 4, "viscosity": 0.015},
-    "tuning": {"epsilon": 93.75, "cohesion": 0.015},
-    "basin": {"solids": [], "drain": {"min": [-3,-3,-10.5], "max": [3,3,-9.4]}},
-    "water_block": {"min": [-40,-28,-7], "max": [40,28,0]},
-    "fountain": {"enabled": false}
+  "settings": {
+    "frames": 301,
+    "fps": 30,
+    "timestep": 0.011111111111111112,
+    "ground_z": -12,
+    "water_on_gpu": true,
+    "rigid_substeps": 3,
+    "solver_iterations": 10,
+    "bond_strength": 10000,
+    "sleeping": true,
+    "enable_fly": true,
+    "enable_biting": true,
+    "fly_vision_range": 18
   },
-  "bodies": []
+  "water": {
+    "material": {
+      "smoothing_radius": 0.4,
+      "iterations": 4,
+      "viscosity": 0.015
+    },
+    "tuning": {
+      "epsilon": 93.75,
+      "cohesion": 0.015
+    },
+    "basin": {
+      "solids": [],
+      "drain": {
+        "min": [
+          -3,
+          -3,
+          -10.5
+        ],
+        "max": [
+          3,
+          3,
+          -9.4
+        ]
+      }
+    },
+    "water_block": {
+      "min": [
+        -40,
+        -28,
+        -7
+      ],
+      "max": [
+        40,
+        28,
+        0
+      ]
+    },
+    "fountain": {
+      "enabled": false
+    }
+  },
+  "bodies": [
+    {
+      "id": "fruit-tower0",
+      "kind": "fruit",
+      "shape": "sphere",
+      "radius": 0.22,
+      "mass": 40.1,
+      "position": [
+        -62.681,
+        -38.158,
+        2.504
+      ]
+    },
+    {
+      "id": "fruit-tower1",
+      "kind": "fruit",
+      "shape": "sphere",
+      "radius": 0.18,
+      "mass": 22.0,
+      "position": [
+        -42.489,
+        -37.137,
+        6.464
+      ]
+    },
+    {
+      "id": "fruit-tower2",
+      "kind": "fruit",
+      "shape": "sphere",
+      "radius": 0.25,
+      "mass": 58.9,
+      "position": [
+        -24.1,
+        -39.235,
+        2.534
+      ]
+    },
+    {
+      "id": "fruit-tower3",
+      "kind": "fruit",
+      "shape": "sphere",
+      "radius": 0.2,
+      "mass": 30.2,
+      "position": [
+        -55.017,
+        -66.783,
+        2.484
+      ]
+    },
+    {
+      "id": "fruit-tower4",
+      "kind": "fruit",
+      "shape": "sphere",
+      "radius": 0.17,
+      "mass": 18.5,
+      "position": [
+        -31.659,
+        -67.878,
+        6.454
+      ]
+    },
+    {
+      "id": "fruit-tower5",
+      "kind": "fruit",
+      "shape": "sphere",
+      "radius": 0.24,
+      "mass": 52.1,
+      "position": [
+        54.17,
+        -11.235,
+        4.024
+      ]
+    },
+    {
+      "id": "fruit-tower6",
+      "kind": "fruit",
+      "shape": "sphere",
+      "radius": 0.21,
+      "mass": 34.9,
+      "position": [
+        68.734,
+        20.723,
+        8.994
+      ]
+    },
+    {
+      "id": "fly-tower0-heavy",
+      "kind": "fly",
+      "fly_type": "drifter",
+      "shape": "sphere",
+      "radius": 1.5,
+      "mass": 100000,
+      "position": [
+        -62.0,
+        -32.0,
+        5.0
+      ]
+    },
+    {
+      "id": "fly-tower0-light",
+      "kind": "fly",
+      "fly_type": "thruster",
+      "shape": "sphere",
+      "radius": 0.1,
+      "mass": 4,
+      "position": [
+        -56.0,
+        -28.0,
+        3.6
+      ]
+    },
+    {
+      "id": "fly-tower0-medium",
+      "kind": "fly",
+      "fly_type": "drifter",
+      "shape": "sphere",
+      "radius": 0.3,
+      "mass": 150,
+      "position": [
+        -69.0,
+        -27.0,
+        3.8
+      ]
+    },
+    {
+      "id": "fly-tower1-light",
+      "kind": "fly",
+      "fly_type": "thruster",
+      "shape": "sphere",
+      "radius": 0.13,
+      "mass": 7,
+      "position": [
+        -37.0,
+        -27.0,
+        3.63
+      ]
+    },
+    {
+      "id": "fly-tower1-medium",
+      "kind": "fly",
+      "fly_type": "drifter",
+      "shape": "sphere",
+      "radius": 0.34,
+      "mass": 210,
+      "position": [
+        -50.0,
+        -26.0,
+        3.84
+      ]
+    },
+    {
+      "id": "fly-tower1-tiny",
+      "kind": "fly",
+      "fly_type": "thruster",
+      "shape": "sphere",
+      "radius": 0.07,
+      "mass": 1.5,
+      "position": [
+        -45.0,
+        -28.0,
+        3.57
+      ]
+    },
+    {
+      "id": "fly-tower2-heavy",
+      "kind": "fly",
+      "fly_type": "drifter",
+      "shape": "sphere",
+      "radius": 1.6,
+      "mass": 120000,
+      "position": [
+        -23.0,
+        -33.0,
+        5.1
+      ]
+    },
+    {
+      "id": "fly-tower2-light",
+      "kind": "fly",
+      "fly_type": "thruster",
+      "shape": "sphere",
+      "radius": 0.16,
+      "mass": 10,
+      "position": [
+        -17.0,
+        -29.0,
+        3.66
+      ]
+    },
+    {
+      "id": "fly-tower2-medium",
+      "kind": "fly",
+      "fly_type": "drifter",
+      "shape": "sphere",
+      "radius": 0.38,
+      "mass": 270,
+      "position": [
+        -30.0,
+        -28.0,
+        3.88
+      ]
+    },
+    {
+      "id": "fly-tower3-light",
+      "kind": "fly",
+      "fly_type": "thruster",
+      "shape": "sphere",
+      "radius": 0.19,
+      "mass": 13,
+      "position": [
+        -60.0,
+        -77.0,
+        4.24
+      ]
+    },
+    {
+      "id": "fly-tower3-medium",
+      "kind": "fly",
+      "fly_type": "drifter",
+      "shape": "sphere",
+      "radius": 0.42,
+      "mass": 330,
+      "position": [
+        -47.0,
+        -78.0,
+        3.933
+      ]
+    },
+    {
+      "id": "fly-tower3-tiny",
+      "kind": "fly",
+      "fly_type": "thruster",
+      "shape": "sphere",
+      "radius": 0.07,
+      "mass": 1.5,
+      "position": [
+        -52.0,
+        -76.0,
+        3.57
+      ]
+    },
+    {
+      "id": "fly-tower4-light",
+      "kind": "fly",
+      "fly_type": "thruster",
+      "shape": "sphere",
+      "radius": 0.22,
+      "mass": 16,
+      "position": [
+        -38.0,
+        -78.0,
+        3.733
+      ]
+    },
+    {
+      "id": "fly-tower4-medium",
+      "kind": "fly",
+      "fly_type": "drifter",
+      "shape": "sphere",
+      "radius": 0.46,
+      "mass": 390,
+      "position": [
+        -25.0,
+        -79.0,
+        4.034
+      ]
+    },
+    {
+      "id": "fly-tower5-heavy",
+      "kind": "fly",
+      "fly_type": "drifter",
+      "shape": "sphere",
+      "radius": 1.8,
+      "mass": 150000,
+      "position": [
+        48.0,
+        -12.0,
+        6.8
+      ]
+    },
+    {
+      "id": "fly-tower5-light",
+      "kind": "fly",
+      "fly_type": "thruster",
+      "shape": "sphere",
+      "radius": 0.25,
+      "mass": 19,
+      "position": [
+        44.0,
+        -6.0,
+        5.25
+      ]
+    },
+    {
+      "id": "fly-tower5-medium",
+      "kind": "fly",
+      "fly_type": "drifter",
+      "shape": "sphere",
+      "radius": 0.5,
+      "mass": 450,
+      "position": [
+        43.0,
+        -19.0,
+        5.5
+      ]
+    },
+    {
+      "id": "fly-tower5-tiny",
+      "kind": "fly",
+      "fly_type": "thruster",
+      "shape": "sphere",
+      "radius": 0.07,
+      "mass": 1.5,
+      "position": [
+        45.0,
+        -14.0,
+        5.07
+      ]
+    },
+    {
+      "id": "fly-tower6-light",
+      "kind": "fly",
+      "fly_type": "thruster",
+      "shape": "sphere",
+      "radius": 0.28,
+      "mass": 22,
+      "position": [
+        76.0,
+        31.0,
+        8.67
+      ]
+    },
+    {
+      "id": "fly-tower6-medium",
+      "kind": "fly",
+      "fly_type": "drifter",
+      "shape": "sphere",
+      "radius": 0.54,
+      "mass": 510,
+      "position": [
+        63.0,
+        32.0,
+        7.506
+      ]
+    },
+    {
+      "id": "apple-rolling",
+      "kind": "fruit",
+      "shape": "sphere",
+      "radius": 0.3,
+      "mass": 90.5,
+      "position": [
+        -46,
+        38.6,
+        8.567
+      ]
+    }
+  ]
 }

@@ -1116,7 +1116,13 @@ by the same intake. A run
 writes about 0.9 GB of water frames per simulated second. The lakebed intake returns actual PBF particles to the river heads.
 Use **Simulate and open in Blender** to inspect the textured terrain and scrub
 the water animation. Headless simulation uses
-`build/dev/fft_sim scenes/four_rivers.json fluid`.
+`build/dev/fft_sim scenes/four_rivers.json all` (`fluid` leaves out the flies and biting).
+
+Each of the seven brick towers has a fruit on a window sill, and flies of very
+different sizes and weights come for it: light thrusters, medium drifters and,
+at three towers, drifters of 100–150 t that break through the sill and bring the
+tower down. A lighter-than-water fruit rolls down the northwestern hillside into
+the lake and floats.
 
 On its first showcase import Blender installs and enables BlenderKit, then
 downloads the requested grass, rock, mud and HDRI into its per-user datafiles

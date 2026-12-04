@@ -9,6 +9,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iomanip>
 #include <map>
 #include <memory>
@@ -320,18 +321,33 @@ json animationJson(const Scene& s, const std::string& module, json frames) {
 }
 
 // Scenes with more bodies than this (the showcase's tower bricks) write sparse animations:
-// after frame 1, a frame lists only the bodies whose state changed since they were last listed.
+// after frame 1, a frame lists only the bodies that moved since they were last listed. Bodies
+// in a resting pile creep by tiny amounts every step; listing those would store most bricks in
+// every frame, so a body counts as moved beyond kSparseMove (m, and quaternion components).
 constexpr size_t kSparseBodies = 2000;
+constexpr double kSparseMove = 1e-3;
 
-json simulate(const Scene& scene, const std::string& module, const std::string& waterFile) {
+static bool movedSince(const json& now, const json& last) {
+  if (last.is_null() || now["radius"] != last["radius"] || now["mass"] != last["mass"]) return true;
+  for (const char* key : {"position", "rotation"})
+    for (size_t k = 0; k < now[key].size(); ++k)
+      if (std::abs(now[key][k].get<double>() - last[key][k].get<double>()) > kSparseMove) return true;
+  return false;
+}
+
+// Simulates frames 1..N and hands each to `emit` as soon as it is made; returns whether the
+// frames are sparse.
+static bool simulateFrames(const Scene& scene, const std::string& module, const std::string& waterFile,
+                           const std::function<void(json)>& emit) {
   Simulation sim(scene, module);
   std::unique_ptr<WaterFrameWriter> water;
   if (sim.water && !waterFile.empty()) water = std::make_unique<WaterFrameWriter>(waterFile);
-  json frames = json::array({snapshot(sim, 1)});  // frame 1 is the start state
+  json first = snapshot(sim, 1);  // frame 1 is the start state
   bool sparse = sim.world.bodies.size() > kSparseBodies;
   std::map<std::string, json> listed;  // sparse: each body as last listed
   if (sparse)
-    for (const json& b : frames[0]["bodies"]) listed[b["id"].get<std::string>()] = b;
+    for (const json& b : first["bodies"]) listed[b["id"].get<std::string>()] = b;
+  emit(std::move(first));
   if (water) water->append(captureWater(*sim.water->solver));
   for (int frame = 2; frame <= sim.world.frames; ++frame) {
     sim.advanceTo((frame - 1.0) / sim.world.fps);  // nearest whole step to the frame's time
@@ -340,19 +356,26 @@ json simulate(const Scene& scene, const std::string& module, const std::string& 
       json changed = json::array();
       for (json& b : j["bodies"]) {
         json& last = listed[b["id"].get<std::string>()];
-        if (b != last) last = b, changed.push_back(std::move(b));
+        if (movedSince(b, last)) last = b, changed.push_back(std::move(b));
       }
       j["bodies"] = std::move(changed);
     }
-    frames.push_back(std::move(j));
+    emit(std::move(j));
     if (water) water->append(captureWater(*sim.water->solver));
   }
-  json animation = animationJson(scene, module, frames);
+  return sparse;
+}
+
+json simulate(const Scene& scene, const std::string& module, const std::string& waterFile) {
+  json frames = json::array();
+  bool sparse = simulateFrames(scene, module, waterFile, [&](json f) { frames.push_back(std::move(f)); });
+  json animation = animationJson(scene, module, std::move(frames));
   if (sparse) animation["sparse"] = true;
   return animation;
 }
 
-void writeRun(const Scene& initial, const json& animation, const std::string& dir) {
+// Everything of a run but its animation.
+static void writeRunInputs(const Scene& initial, const std::string& dir) {
   if (initial.lakeTerrain) {
     LakeTerrain::writeMesh((fs::path(dir) / "terrain.json").string());
     bool physical = std::any_of(initial.bodies.begin(), initial.bodies.end(),
@@ -360,7 +383,30 @@ void writeRun(const Scene& initial, const json& animation, const std::string& di
     if (!physical) TowerTown{}.write((fs::path(dir) / "towers.json").string());  // the static model
   }
   writeText((fs::path(dir) / "scene.json").string(), sceneToJson(initial).dump(2) + "\n");
+}
+
+void writeRun(const Scene& initial, const json& animation, const std::string& dir) {
+  writeRunInputs(initial, dir);
   writeText((fs::path(dir) / "animation.json").string(), animation.dump());
+}
+
+void simulateRun(const Scene& scene, const std::string& module, const std::string& dir) {
+  writeRunInputs(scene, dir);
+  // The animation object with its frames written one by one into "frames"; "sparse" goes after
+  // them, once it is known.
+  std::string head = animationJson(scene, module, json::array()).dump();
+  size_t at = head.find("\"frames\":[]");
+  if (at == std::string::npos) throw std::runtime_error("animation header without frames");
+  std::ofstream out(fs::path(dir) / "animation.json", std::ios::binary);
+  if (!out) throw std::runtime_error("Cannot write animation of run " + dir);
+  out << head.substr(0, at) << "\"frames\":[";
+  bool firstFrame = true;
+  bool sparse = simulateFrames(scene, module, (fs::path(dir) / "water.bin").string(), [&](json f) {
+    out << (firstFrame ? "" : ",") << f.dump();
+    firstFrame = false;
+  });
+  out << "]" << (sparse ? ",\"sparse\":true" : "") << head.substr(at + std::string("\"frames\":[]").size());
+  if (!out) throw std::runtime_error("Cannot write animation of run " + dir);
 }
 
 std::string newRunDir(const std::string& runsDir) {

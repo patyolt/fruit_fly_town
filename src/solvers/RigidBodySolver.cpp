@@ -146,9 +146,10 @@ std::vector<Vec3> contactOffsets(const Body& b) {
   return corners;
 }
 
-// Sphere s against box x: the point of the box closest to the sphere's centre.
+// Sphere s against box x: the point of the box closest to the sphere's centre. The shapes are
+// the parts' (a bonded box's own shape, not its cluster's proxy).
 void sphereBox(std::vector<Contact>& contacts, const std::vector<Solid>& solids, int s, int x) {
-  const Body &sphere = *solids[s].body, &box = *solids[x].body;
+  const Body &sphere = *solids[s].part, &box = *solids[x].part;
   Eigen::Matrix3d R = box.rotation.toRotationMatrix();
   Vec3 local = R.transpose() * (sphere.position - box.position), half = box.size / 2;
   Vec3 closest = local.cwiseMax(-half).cwiseMin(half);

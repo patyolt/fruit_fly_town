@@ -94,5 +94,20 @@ int main() {
     require(std::abs(beam - top - kH) < 2e-3, "The beam rests on the column");
     require(std::abs(s.bodies[4].position.z() - beam) < 2e-3, "The beam stays level");
   }
+
+  // 5. A ball inside a bonded U (a floor row with a column at each end) rests on the floor: a
+  //    sphere touches the parts themselves, not the cluster's proxy box (which encloses it).
+  {
+    fft::Scene s = world(1e9);
+    for (int k = 0; k < 6; ++k) s.bodies.push_back(brick("f" + std::to_string(k), {(k - 2.5) * .46, 0, .075}));
+    for (int side : {-1, 1})
+      for (int k = 1; k <= 6; ++k) s.bodies.push_back(brick("u" + std::to_string(side) + std::to_string(k), {side * 2.5 * .46, 0, .075 + k * kH}));
+    fft::Body ball;
+    ball.id = "ball", ball.radius = .1, ball.mass = 3, ball.position = {0, 0, .15 + .1 + .001};
+    s.bodies.push_back(ball);
+    fft::RigidBodySolver solver;
+    run(solver, s, 1);
+    require(std::abs(s.bodies.back().position.z() - .25) < 2e-3, "A ball rests on a bonded floor");
+  }
   return 0;
 }

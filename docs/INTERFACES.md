@@ -52,7 +52,10 @@ fruit, `soft`: per fruit `id` and `vertices` (x, y, z of every mesh vertex, flat
 boxes (runtime bodies of kind `basin`) are not in the frames. A scene with more than 2000 bodies
 (the showcase towers) gives a **sparse** animation, `"sparse": true`: frame 1 lists every body,
 later frames only the bodies whose entry changed since they were last listed (a reader keeps
-each body's last state).
+each body's last state): a new radius or mass, or a position or rotation component that differs
+by more than 1e-3 (1 mm; so bodies creeping in a resting pile are not listed every frame).
+`fft_sim` writes the animation frame by frame while it simulates (`simulateRun`); the file is
+the same as one written whole.
 
 ## Water of a run (`water.bin`)
 
