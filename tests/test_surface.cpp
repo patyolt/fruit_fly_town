@@ -66,6 +66,22 @@ int main() {
               dropVolume, 4.0 / 3 * M_PI * std::pow(0.75 * spacing, 3));
   require(!drop.triangles.empty() && closedAndConsistent(drop) && dropVolume > 0, "A single drop must stay visible");
 
-  // 3. No particles: no surface.
+  // 3. A wide, shallow pool (about 7 by 5 blocks of the sparse grid) and a drop far away from
+  //    it: the block meshes weld into closed, consistently wound surfaces around the water.
+  std::vector<float> pool;
+  for (int i = 0; i < 100; ++i)
+    for (int j = 0; j < 70; ++j)
+      for (int k = 0; k < 5; ++k)
+        for (int a : {i, j, k}) pool.push_back(float(a * spacing));
+  water = pool.size() / 3 * spacing * spacing * spacing;
+  for (float v : {40.f, -25.f, 3.f}) pool.push_back(v);
+  fft::SurfaceMesh wide = fft::reconstructSurface(pool, spacing);
+  double wideVolume = enclosedVolume(wide);
+  std::printf("pool: %zu particles, %zu triangles, volume %.3f m^3 (water %.3f m^3, %+.0f%%)\n", pool.size() / 3,
+              wide.triangles.size() / 3, wideVolume, water, 100 * (wideVolume / water - 1));
+  require(closedAndConsistent(wide), "Block meshes must weld into a closed surface");
+  require(std::abs(wideVolume / water - 1) < 0.25, "The pool's surface must enclose about the water's volume");
+
+  // 4. No particles: no surface.
   require(fft::reconstructSurface({}, spacing).triangles.empty(), "No water, no surface");
 }

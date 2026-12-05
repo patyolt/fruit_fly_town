@@ -112,30 +112,38 @@ void writeParticles(const std::vector<FluidFrame>& frames, const fs::path& path)
   syncFile(path);
 }
 
-// surface.bin: "FFTS", version, frame count, then one uint64 byte offset per frame; at each
-// offset: vertex count V, triangle count T (uint32), V * (x, y, z) float32, T * (a, b, c)
-// uint32. No normals: renderers smooth-shade from the triangles (a quarter less disk).
-// Frames are reconstructed in parallel batches.
+// Small basin runs: many frames at once in parallel.
 double writeSurfaces(const std::vector<FluidFrame>& frames, double spacing, const fs::path& path, const Progress& progress) {
-  auto start = std::chrono::steady_clock::now();
-  std::ofstream out(path, std::ios::binary);
-  out.write("FFTS", 4);
-  put(out, kVersion);
-  put(out, uint32_t(frames.size()));
-  std::vector<uint64_t> offsets(frames.size(), 0);
-  std::streampos table = out.tellp();
-  putArray(out, offsets);  // filled in at the end
-
   int batch = 8;
 #ifdef _OPENMP
   batch = std::max(2 * omp_get_max_threads(), 8);
 #endif
-  int total = int(frames.size());
+  return writeSurfaceFile(path.string(), int(frames.size()), [&](int k) { return frames[k].particles; }, spacing, batch, progress);
+}
+}  // namespace
+
+// surface.bin: "FFTS", version, frame count, then one uint64 byte offset per frame; at each
+// offset: vertex count V, triangle count T (uint32), V * (x, y, z) float32, T * (a, b, c)
+// uint32. No normals: renderers smooth-shade from the triangles (a quarter less disk).
+double writeSurfaceFile(const std::string& file, int total, const std::function<std::vector<float>(int)>& particles,
+                        double spacing, int batch, const Progress& progress) {
+  auto start = std::chrono::steady_clock::now();
+  fs::path path(file);
+  std::ofstream out(path, std::ios::binary);
+  out.write("FFTS", 4);
+  put(out, kVersion);
+  put(out, uint32_t(total));
+  std::vector<uint64_t> offsets(total, 0);
+  std::streampos table = out.tellp();
+  putArray(out, offsets);  // filled in at the end
+  batch = std::max(batch, 1);
   for (int first = 0; first < total; first += batch) {
     int n = std::min(batch, total - first);
+    std::vector<std::vector<float>> points(n);
+    for (int k = 0; k < n; ++k) points[k] = particles(first + k);
     std::vector<SurfaceMesh> meshes(n);
-#pragma omp parallel for schedule(dynamic)
-    for (int k = 0; k < n; ++k) meshes[k] = reconstructSurface(frames[first + k].particles, spacing);
+#pragma omp parallel for schedule(dynamic) if (n > 1)
+    for (int k = 0; k < n; ++k) meshes[k] = reconstructSurface(points[k], spacing);
     for (int k = 0; k < n; ++k) {
       offsets[first + k] = uint64_t(out.tellp());
       put(out, uint32_t(meshes[k].vertices.size() / 3));
@@ -152,7 +160,6 @@ double writeSurfaces(const std::vector<FluidFrame>& frames, double spacing, cons
   syncFile(path);
   return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 }
-}  // namespace
 
 FluidFrame captureFrame(const FluidSimulation& sim, int frame, double msPerStep) {
   const FluidSolver& s = *sim.solver;

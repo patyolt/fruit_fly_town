@@ -39,6 +39,12 @@ FluidRun makeFluidRun(const FluidSimulation& sim, std::vector<FluidFrame> frames
 using Progress = std::function<void(int done, int total)>;
 void writeFluidRun(FluidRun& run, const std::string& dir, const Progress& progress = {});
 
+// Writes surface.bin (docs/INTERFACES.md) for `frames` frames; particles(k) gives frame k's
+// positions (k = 0 for frame 1). `batch` frames are reconstructed at once, in parallel (1: one
+// frame at a time, parallel over its grid blocks, for big runs). Returns the seconds taken.
+double writeSurfaceFile(const std::string& path, int frames, const std::function<std::vector<float>(int)>& particles,
+                        double spacing, int batch, const Progress& progress = {});
+
 // A new, unused folder name <runsDir>/<YYYY-MM-DD_HH-MM-SS> (_2, _3, ... within one second).
 std::string newRunFolder(const std::string& runsDir);
 

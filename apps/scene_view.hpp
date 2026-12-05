@@ -67,8 +67,24 @@ inline void drawBoxes(const std::string& name, const std::vector<fft::SolidBox>&
   mesh->setTransparency(transparency);
 }
 
-// Register every body as a Polyscope structure (boxes as meshes, spheres as point clouds), and
-// the scene's water: the basin, and (until a simulation runs) the water block it starts with.
+// Bonded boxes (Body::bond_group, e.g. the ~58 000 bricks and timbers of the tower houses) are
+// drawn as one mesh per group: one Polyscope structure per brick takes minutes to register.
+// Per group: its mesh's name and the indices of its bodies in Scene::bodies.
+struct BoxGroup {
+  std::string name;
+  std::vector<size_t> bodies;
+};
+inline std::vector<BoxGroup> boxGroups;
+
+inline Eigen::MatrixXd groupVertices(const fft::Scene& s, const BoxGroup& g) {
+  Eigen::MatrixXd v(8 * g.bodies.size(), 3);
+  for (size_t k = 0; k < g.bodies.size(); ++k) v.middleRows(8 * long(k), 8) = boxVertices(s.bodies[g.bodies[k]]);
+  return v;
+}
+
+// Register every body as a Polyscope structure (boxes as meshes, spheres as point clouds; bonded
+// boxes one mesh per group), and the scene's water: the basin, and (until a simulation runs)
+// the water block it starts with.
 inline void rebuild(const fft::Scene& s) {
   polyscope::removeAllStructures();
   polyscope::removeAllGroups();
@@ -103,7 +119,24 @@ inline void rebuild(const fft::Scene& s) {
   // (show/hide all) instead of listing every body again; bodies are edited in the right panel.
   polyscope::Group* group = polyscope::createGroup("bodies");
   group->setHideDescendantsFromStructureLists(true)->setShowChildDetails(false);
+  boxGroups.clear();
+  for (size_t i = 0; i < s.bodies.size(); ++i) {
+    const fft::Body& b = s.bodies[i];
+    if (b.shape != "box" || b.bond_group.empty()) continue;
+    auto it = std::find_if(boxGroups.begin(), boxGroups.end(), [&](const BoxGroup& g) { return g.name == b.bond_group; });
+    if (it == boxGroups.end()) it = boxGroups.insert(boxGroups.end(), {b.bond_group, {}});
+    it->bodies.push_back(i);
+  }
+  for (const BoxGroup& g : boxGroups) {
+    Eigen::MatrixXi f(12 * g.bodies.size(), 3);
+    Eigen::MatrixXi faces = boxFaces();
+    for (size_t k = 0; k < g.bodies.size(); ++k) f.middleRows(12 * long(k), 12) = faces.array() + int(8 * k);
+    auto* mesh = polyscope::registerSurfaceMesh(g.name, groupVertices(s, g), f);
+    mesh->setSurfaceColor(color(s.bodies[g.bodies[0]]));
+    group->addChildStructure(*mesh);
+  }
   for (const auto& b : s.bodies) {
+    if (b.shape == "box" && !b.bond_group.empty()) continue;  // in its group's mesh
     if (b.shape == "box") {
       auto* mesh = polyscope::registerSurfaceMesh(b.id, boxVertices(b), boxFaces());
       mesh->setSurfaceColor(color(b));
@@ -129,8 +162,10 @@ inline void rebuild(const fft::Scene& s) {
 // The basin's boxes are drawn once (rebuild); a soft fruit is drawn by its mesh (world_view.hpp)
 // once that exists, so its sphere is hidden then.
 inline void update(const fft::Scene& s) {
+  for (const BoxGroup& g : boxGroups) polyscope::getSurfaceMesh(g.name)->updateVertexPositions(groupVertices(s, g));
   for (const auto& b : s.bodies) {
     if (b.kind == "basin") continue;
+    if (b.shape == "box" && !b.bond_group.empty()) continue;  // moved with its group's mesh
     if (b.shape == "box") {
       polyscope::getSurfaceMesh(b.id)->updateVertexPositions(boxVertices(b));
     } else {

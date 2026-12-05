@@ -69,6 +69,8 @@ endif()
 add_executable(fft_sim apps/simulate.cpp)
 target_link_libraries(fft_sim PRIVATE fft_core)
 target_compile_definitions(fft_sim PRIVATE FFT_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+add_executable(fft_surface apps/surface.cpp)  # surface.bin for an fft_sim run (rendering only)
+target_link_libraries(fft_surface PRIVATE fft_core)
 if(FFT_BUILD_VIEWER)
   find_package(glfw3 3.4 REQUIRED)
   # Same Polyscope source snapshot as PBS26. Defining glfw first prevents its older vendored GLFW.

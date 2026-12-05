@@ -422,13 +422,17 @@ def animate_water(path, scene, spacing, add_object, material, frame_count):
             stream.seek(n*14, 1)
         if stream.tell() != end or len(offsets) != frame_count:
             raise ValueError("Incomplete water.bin for this animation")
-    data = bpy.data.meshes.new("PBF samples")
-    obj = add_object("Lake and rivers", data)
     water = material("River water", (.26,.58,.65))
     bsdf = water.node_tree.nodes["Principled BSDF"]
     bsdf.inputs["Transmission Weight"].default_value = .88
     bsdf.inputs["IOR"].default_value = 1.333
     bsdf.inputs["Roughness"].default_value = .09
+    surface_path = path.parent / "surface.bin"
+    if surface_path.exists():
+        animate_surface(surface_path, scene, add_object, water, frame_count)
+        return
+    data = bpy.data.meshes.new("PBF samples")
+    obj = add_object("Lake and rivers", data)
     group = bpy.data.node_groups.new("Surface from PBF samples", "GeometryNodeTree")
     for direction in ("INPUT","OUTPUT"):
         group.interface.new_socket(name="Geometry", in_out=direction, socket_type="NodeSocketGeometry")
@@ -460,6 +464,41 @@ def animate_water(path, scene, spacing, add_object, material, frame_count):
         data.vertices.add(n)
         data.vertices.foreach_set("co", xyz)
         data.update()
+    scene.render.use_lock_interface = True
+    bpy.app.handlers.frame_change_pre.append(update)
+    update(scene)
+
+
+def animate_surface(path, scene, add_object, water, frame_count):
+    """The water surface meshes that fft_surface wrote (surface.bin, docs/INTERFACES.md): each
+    timeline frame only loads its mesh, instead of rebuilding it from the particles."""
+    with path.open("rb") as stream:
+        if stream.read(4) != b"FFTS":
+            raise ValueError("Invalid surface.bin header")
+        version, count = struct.unpack("<II", stream.read(8))
+        offsets = np.fromfile(stream, dtype="<u8", count=count)
+    if version != 1 or count != frame_count:
+        raise ValueError("surface.bin does not match this animation")
+    data = bpy.data.meshes.new("Water surface")
+    data.materials.append(water)
+    add_object("Lake and rivers", data)
+
+    def update(current):
+        index = max(0, min(count-1, current.frame_current-1))
+        with path.open("rb") as stream:
+            stream.seek(int(offsets[index]))
+            v, t = struct.unpack("<II", stream.read(8))
+            xyz = np.fromfile(stream, dtype="<f4", count=3*v)
+            corners = np.fromfile(stream, dtype="<u4", count=3*t)
+        data.clear_geometry()
+        data.vertices.add(v)
+        data.vertices.foreach_set("co", xyz)
+        data.loops.add(3*t)
+        data.loops.foreach_set("vertex_index", corners.astype(np.int32))
+        data.polygons.add(t)
+        data.polygons.foreach_set("loop_start", np.arange(0, 3*t, 3, dtype=np.int32))
+        data.update()
+        data.shade_smooth()
     scene.render.use_lock_interface = True
     bpy.app.handlers.frame_change_pre.append(update)
     update(scene)

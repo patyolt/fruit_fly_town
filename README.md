@@ -932,6 +932,8 @@ Each saved run gets its own folder, named by date and time (`<run>` below, e.g.
 runs/<run>/
   scene.json       exact starting scene used (open it with fft_app or fft_sim to rerun)
   animation.json   the outcome: timestep, and per frame its simulated time and every body's pose, radius and mass
+  water.bin        the water particles per frame (scenes with water)
+  surface.bin      the water surface mesh per frame (after fft_surface, rendering only)
   render/          PNG frames (Blender background render only)
   blender.log      Blender output (after opening the run in Blender)
 ```
@@ -957,6 +959,14 @@ WAYLAND_DISPLAY= ~/.local/bin/blender --factory-startup --gpu-backend opengl \
 ~/.local/bin/blender --background --factory-startup \
   --python scripts/blender_import.py -- runs/<run>/scene.json runs/<run>/animation.json \
   --render runs/<run>/render
+```
+
+The water surface of a run can also be built once beforehand, outside Blender (rendering
+only; the physics of the run is not touched). Blender then only loads it per frame; render
+time per frame stays about the same (see docs/INTERFACES.md):
+
+```bash
+build/dev/fft_surface runs/<run>    # writes runs/<run>/surface.bin; Blender then loads it per frame
 ```
 
 ## 7. VS Code (connected to WSL)
@@ -1063,7 +1073,7 @@ One class per `.hpp/.cpp` pair so people can work in parallel:
 `src/solvers/` RigidBody/Fluid/Deformable solvers; `src/materials/` Rigid/Fluid/Deformable
 materials; `src/agents/` fly control; `src/interactions/` bites; `src/model/` scene and
 simulation loop; `src/io/` JSON; `apps/` executables (`fruit_fly_town.cpp` = editor,
-`simulate.cpp` = terminal `fft_sim`, `fluid_lab.cpp` = `fft_fluid`, `deform_lab.cpp` =
+`simulate.cpp` = terminal `fft_sim`, `surface.cpp` = `fft_surface`, `fluid_lab.cpp` = `fft_fluid`, `deform_lab.cpp` =
 `fft_deform`, `deform_fluid_lab.cpp` = `fft_deform_fluid`, `deform_view.hpp` their shared
 panel and drawing);
 `apps/camera_video.hpp` cameras and video recording (editor replay and labs), `apps/replay_view.hpp` the editor's replay,

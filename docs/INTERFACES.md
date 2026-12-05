@@ -159,7 +159,9 @@ counts as a run once `run.json` exists (written last). All files are fsynced.
 The surface comes from `fft::reconstructSurface` (`src/render/FluidSurface.cpp`): on a grid
 of cell spacing/2, φ(x) = |x − x̄| − 0.75 spacing with x̄ the kernel-weighted mean of the
 particles within 2 spacings (Zhu & Bridson 2005), then marching cubes at φ = 0
-(MarchingCubeCpp, public domain, header-only, from the Polyscope source snapshot).
+(MarchingCubeCpp, public domain, header-only, from the Polyscope source snapshot). The grid is
+sparse: only blocks of 32³ cells near particles are filled, in parallel, and their meshes are
+welded along shared block faces.
 `scripts/blender_fluid.py -- RUN_DIR [--render OUTDIR] [--frames A B]` builds the Blender
 scene; `scripts/blender_import.py` stays the importer for `fft_app` runs.
 
@@ -253,8 +255,13 @@ fixed integer seed. The ellipsoid caps, with rounded buried seams/shoulders,
 are already sculpted into `z` and marked rock in `cover`; render models use
 these transforms without adding separate physics bodies. Older exports may omit
 `rocks`. `LakeTerrain::rocks()` returns the same rows as typed boulders.
-Blender reconstructs the visible water surface
-from the existing `FFTWATR1` samples in `water.bin` on each timeline frame.
+The visible water surface: `fft_surface RUN_DIR` (rendering only, the run's physics is not
+touched) reconstructs every frame of `water.bin` with `fft::reconstructSurface` and writes
+`surface.bin` beside it (format above, spacing = smoothing radius / 2). `blender_import.py`
+then loads one mesh per timeline frame; without `surface.bin` Blender rebuilds the surface
+from the `FFTWATR1` samples on each frame (geometry nodes). Measured on the four-rivers run,
+both take about 30 s per frame: Cycles' sync and BVH build of the ~3 M-triangle water mesh
+and the sampling dominate, not the reconstruction.
 
 Optional top-level `"towers": true` (only with this terrain) adds the seven tower houses of
 `TowerTown` as rigid boxes when the scene is read: ids `tower<t>-b<k>` (bricks, material

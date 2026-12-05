@@ -17,6 +17,8 @@ struct SurfaceMesh {
 //     phi < 0 inside the water. A flat layer of particles gives a flat surface, a lone drop a
 //     small sphere, so thin jets and drops stay visible.
 //  2. Marching cubes extracts the zero level set (MarchingCubeCpp, public domain).
+// The grid is sparse: only blocks of 32^3 cells near particles are filled (in parallel) and
+// their meshes are welded along shared block faces, so a lake hundreds of metres wide works.
 // Normals are the normalised sums of the adjacent triangle normals (smooth shading).
 SurfaceMesh reconstructSurface(const std::vector<float>& particles, double spacing);
 }
