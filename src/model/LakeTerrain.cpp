@@ -1,6 +1,6 @@
 #include "fft/model/LakeTerrain.hpp"
 #include <algorithm>
-#include <array>
+#include <cstdint>
 #include <cmath>
 #include <fstream>
 #include <stdexcept>
@@ -15,6 +15,7 @@ constexpr River rivers[] = {{-1,0,6,1.6,42,.8},
                             {.76,-.6499230723708769,3,1.1,35,1}};
 constexpr double headT = 106.5, lipT = 73.5, poolLevel = .42;
 constexpr double lipLevel = poolLevel + 10;
+constexpr double lipSetback = 4, lipFaceWidth = .75;
 double square(double x) { return x*x; }
 double clamp(double x) { return std::clamp(x,0.,1.); }
 double smooth(double x) { x=clamp(x); return x*x*(3-2*x); }
@@ -118,51 +119,7 @@ double channelBed(double distance, double halfWidth, double depth) {
   return .35*smooth(beyond/.9)+.5*smooth((beyond-.9)/7.1)
        +.36*(rise-3*(1-std::exp(-rise/3)));
 }
-struct Boulder {
-  double x=0, y=0, size=0, height=0, aspect=1, cosine=1, sine=0;
-  double offset[3][4]{};
-};
-const std::array<Boulder,35*35>& boulders() {
-  static const auto stones=[] {
-    std::array<Boulder,35*35> result{};
-    for (int j=-17;j<=17;++j) for (int i=-17;i<=17;++i) {
-      double f=hash(i,j), g=hash(i+43,j-17);
-      double x=i*7+1+5*g, y=j*7+1+5*hash(i-19,j+9), r=std::hypot(x,y);
-      if (r > 106 || meadowWeight(x,y) > 0) continue;
-      double bank=100;
-      for (const River& a : rivers) {
-        double t=x*a.ux+y*a.uy;
-        if (t < a.mouth || t > headT) continue;
-        bank=std::min(bank,std::abs(-x*a.uy+y*a.ux-bend(t))-a.width);
-      }
-      double slope=std::hypot(uplandHeight(x+1,y)-uplandHeight(x-1,y),
-                              uplandHeight(x,y+1)-uplandHeight(x,y-1))/2;
-      double cluster=smooth((noise(x/18+4,y/18-3)+.35)/.9);
-      double ridge=smooth((-x-30)/30)*smooth((y+35)/30)*smooth((r-62)/20);
-      // Talus and banks get clustered stones, with only rare grassland strays.
-      double foot=smooth((slope-.12)/.25)*(1-smooth((slope-.7)/.5));
-      double density=.012+cluster*(.40*foot+.35*ridge+
-                                      .38*smooth((12-bank)/9));
-      if (f < 1-std::min(.8,density)) continue;
-      auto& s=result[(j+17)*35+i+17];
-      s.x=x; s.y=y;
-      s.size=.2+1.5*std::pow(hash(i-72,j+31),3);
-      s.height=s.size*(.38+.22*hash(i+6,j-51));
-      s.aspect=.65+.3*g;
-      double angle=6.283185307179586*hash(i+11,j+23);
-      s.cosine=std::cos(angle); s.sine=std::sin(angle);
-      for (int l=0;l<3;++l) {
-        s.offset[l][0]=l == 0 ? 0 : .5*(hash(i+13*l,j-8)-.5);
-        s.offset[l][1]=l == 0 ? 0 : .5*(hash(i-7,j+19*l)-.5);
-        s.offset[l][2]=l == 0 ? 1 : .7+.4*hash(i+3*l,j-41);
-        s.offset[l][3]=l == 0 ? 1 : .7+.4*hash(i-21,j+5*l);
-      }
-    }
-    return result;
-  }();
-  return stones;
-}
-LakeTerrain::Sample terrainSample(double x, double y) {
+LakeTerrain::Sample baseSample(double x, double y) {
   using Cover=LakeTerrain::Cover;
   constexpr Cover Grass=LakeTerrain::Grass, Mud=LakeTerrain::Mud,
                   Moss=LakeTerrain::Moss, Rock=LakeTerrain::Rock;
@@ -218,9 +175,18 @@ LakeTerrain::Sample terrainSample(double x, double y) {
     double lateral=-x*a.uy+y*a.ux-bend(t);
     double level=riverLevel(a,t), halfWidth=a.width, depth=a.depth;
     Vec3 velocity=downstream(a,t)*a.speed;
-    if (a.ux == -1 && t < lipT) {
-      // Preserve the sheer waterfall, plunge pool and eight-metre outlet.
-      double q=square((t-65)/9)+square(lateral/7);
+    // t grows upstream: recess the middle of the brink, tangent to the banks.
+    // A sub-metre face follows the same horseshoe, opening into the old pool.
+    double brinkT=lipT;
+    if (a.ux == -1)
+      brinkT+=lipSetback*square(std::max(0.,1-square(lateral/a.width)));
+    double face=0, gorgeBed=0;
+    if (a.ux == -1 && t < brinkT) {
+      auto before=s;
+      // Extend the gorge under the recessed lip, leaving the pool and outlet intact.
+      double gorgeT=std::min(t,lipT);
+      if (t >= lipT) level=poolLevel;
+      double q=square((gorgeT-65)/9)+square(lateral/7);
       auto gorgeCarve=[&](double bed) {
         // A rounded join at the top of a cliff avoids a one-cell crease.
         // The pool, outlet and their low banks retain their exact profiles.
@@ -254,8 +220,16 @@ LakeTerrain::Sample terrainSample(double x, double y) {
       else carve(outlet,level,velocity);
       waterClearance=std::min(waterClearance,std::hypot(beyond,std::max(0.,t-58)));
       bankClearance=std::min(bankClearance,beyond);
-      if (t > lipT-LakeTerrain::cell && std::abs(lateral) < a.width+.5) s.cover=Rock;
-      continue;
+      double faceWidth=lipFaceWidth*(1-smooth((std::abs(lateral)-a.width)/.5));
+      if (t > brinkT-2*LakeTerrain::cell && std::abs(lateral) < a.width+.5)
+        s.cover=Rock;
+      if (faceWidth == 0 || t <= brinkT-faceWidth) continue;
+      face=smooth((brinkT-t)/faceWidth);
+      gorgeBed=s.bed;
+      s=before;
+      level=riverLevel(a,std::max(t,lipT));
+      halfWidth=a.width;
+      depth=a.depth;
     }
     // A slightly wider calm reach, narrowing back to the original 12 m lip.
     if (a.ux == -1) halfWidth+=.9*smooth((t-lipT)/5)*
@@ -279,19 +253,7 @@ LakeTerrain::Sample terrainSample(double x, double y) {
       double shoulder=(1-smooth((t-lipT)/8))*smooth((beyond-8)/8);
       if (shoulder > 0) bed=hills+(bed-hills)*(1-shoulder);
     }
-    bool lip=a.ux == -1 && t < lipT+2;
-    if (lip && d < halfWidth) {
-      // Buried, offset boulders make an uneven overflow sill without
-      // periodic teeth or sharp peaks at this heightfield resolution.
-      constexpr double stones[][4]={{-5.1,.15,.55,1.1},{-2.7,.55,.7,1.3},
-                                    {-.1,.25,.5,1.0},{2.2,.65,.65,1.2},
-                                    {5.0,.1,.6,1.4}};
-      double sill=0;
-      for (const auto& stone : stones)
-        sill=std::max(sill,stone[2]*std::exp(-square((t-lipT-stone[1])/.85)
-                                           -square((lateral-stone[0])/stone[3])));
-      bed+=sill;
-    }
+    bool lip=a.ux == -1 && t < brinkT+2;
     // Outside the floodplain, release the valley into the upland over a
     // broad slope. Stagger its shoulders so the edge cannot become a thin
     // concentric sheet. The wet cross-section and its eight-metre banks stay.
@@ -327,7 +289,8 @@ LakeTerrain::Sample terrainSample(double x, double y) {
       double join=clamp(1-std::abs(s.bed-bed)/joinWidth);
       bed=std::min(s.bed,bed)-.25*joinWidth*join*join;
     }
-    carve(bed,level,velocity,lip);
+    if (face > 0) bed+=(gorgeBed-bed)*face;
+    carve(bed,face > 0 ? poolLevel : level,velocity,lip);
     waterClearance=std::min(waterClearance,
         std::hypot(beyond,std::max(0.,t-headT)));
     bankClearance=std::min(bankClearance,beyond);
@@ -350,7 +313,7 @@ LakeTerrain::Sample terrainSample(double x, double y) {
     double profile=ordinary+(terraces-ordinary)*escarpment;
     s.bed=1+(s.bed-1)*profile;
     // Gentle rolling ground and faint hummocks stop six metres from water.
-    // Leave the ridge detail, its boulders, and the flat meadow untouched.
+    // Leave the ridge detail and the flat meadow untouched.
     double ridge=smooth((-x-15)/45)*smooth((y+38)/35);
     double rolls=.65*noise(x/23+12,y/23-6)+.35*noise(x/15-7,y/15+9)
                 +.10*noise(x/3.5+23,y/3.5-17)+.04*noise(x/2-9,y/2+14);
@@ -360,33 +323,6 @@ LakeTerrain::Sample terrainSample(double x, double y) {
     s.bed+=crags*smooth((r-72)/14)*(1-smooth((r-99)/8))*
            smooth((waterClearance-8)/8)*(1-ridge)*(1-clearing);
     if (clearing == 1) s.cover=Grass;
-    int ix=int(std::floor(x/7)), iy=int(std::floor(y/7));
-    double bump=0;
-    for (int j=iy-1;j<=iy+1;++j) for (int i=ix-1;i<=ix+1;++i) {
-      const auto& stone=boulders()[std::clamp(j+17,0,34)*35+std::clamp(i+17,0,34)];
-      if (stone.size == 0) continue;
-      double dx=x-stone.x, dy=y-stone.y;
-      double along=(dx*stone.cosine+dy*stone.sine)/stone.size;
-      double across=(dy*stone.cosine-dx*stone.sine)/(stone.size*stone.aspect);
-      double cap=0;
-      // Three offset buried ellipsoid caps. Squared envelopes give a rounded
-      // shoulder, a flattened crown and a tangent join to the surrounding soil.
-      for (int l=0;l<3;++l) {
-        double q=square((along-stone.offset[l][0])/stone.offset[l][2])
-                +square((across-stone.offset[l][1])/stone.offset[l][3]);
-        double z=clamp(1-q*q);
-        cap+=(l == 0 ? .64 : .18)*z*z;
-      }
-      bump=std::max(bump,stone.height*cap);
-    }
-    // Keep the wet bank softly rounded even where a cluster meets it.
-    // Retain stones at the source banks through the collision cells beside
-    // seeded water; fade the outer upland stones into the continuing slope.
-    double sourceBank=(1-smooth(bankClearance/.75))*(1-smooth((r-107.8)/.5));
-    bump*=(.04+.96*smooth((bankClearance-1.5)/5))*(1-clearing)*
-          (1-smooth((r-100)/7)*(1-sourceBank));
-    if (bump > .04) s.cover=Rock;
-    s.bed+=bump;
     s.surface=s.bed;
     s.velocity=Vec3::Zero();
     if (distance > 1 && distance < 11 && escarpment > .3 &&
@@ -415,7 +351,133 @@ LakeTerrain::Sample terrainSample(double x, double y) {
   }
   return s;
 }
+// Sculpt the same bed consumed by the collision grid, water seeding and export.
+LakeTerrain::Sample terrainSample(double x, double y) {
+  auto s=baseSample(x,y);
+  for (const auto& rock : LakeTerrain::rocks()) {
+    double dx=x-rock.x, dy=y-rock.y;
+    if (std::abs(dx)>rock.a || std::abs(dy)>rock.a) continue;
+    double co=std::cos(rock.yaw), si=std::sin(rock.yaw);
+    double u=(dx*co+dy*si)/rock.a, v=(dy*co-dx*si)/rock.b;
+    double q=u*u+v*v;
+    if (q >= 1) continue;
+    double cap=rock.z0+rock.c*std::sqrt(1-q);
+    double rise=std::max(0.,cap-s.bed);
+    // Round the buried seam and outer shoulder over a fraction of the footprint.
+    // The crown retains the ellipsoid height; no cell can be lowered into a pit.
+    rise*=smooth(rise/.12)*smooth((1-std::sqrt(q))/.35);
+    s.bed+=rise;
+    s.surface=std::max(s.surface,s.bed);
+    if (s.bed == s.surface) s.velocity=Vec3::Zero();
+    s.cover=LakeTerrain::Rock;
+  }
+  return s;
 }
+}
+const std::vector<LakeTerrain::Boulder>& LakeTerrain::rocks() {
+  static const auto stones=[] {
+    std::vector<Boulder> result;
+    // Explicit integer generator and conversion: independent of std::rand and
+    // implementation-defined standard-library distribution algorithms.
+    uint32_t state=0x4b1d39a7u;
+    auto random=[&]() { state=1664525u*state+1013904223u; return double(state)/4294967296.; };
+    constexpr double pi=3.14159265358979323846;
+    // The tower sites of TowerTown (test_towers checks every rock against them).
+    constexpr double towers[][2]={{-60,-38},{-33,-36},{-8,-40},
+                                  {-45,-62},{-20,-63},{59,-12},{70,16}};
+    for (int kind=0;kind<2;++kind) {
+      int count=0;
+      for (int attempt=0;count<(kind == 0 ? 40 : 60) && attempt<100000;++attempt) {
+        Boulder rock{};
+        rock.kind=kind;
+        rock.a=kind == 0 ? .5+.8*random() : .8+1.7*random();
+        rock.b=rock.a*(.6+.4*random());
+        rock.c=kind == 0 ? .35+.45*random() : .5+1.1*random();
+        rock.yaw=2*pi*random();
+        if (kind == 0) {
+          int reach=int(5*random());
+          if (reach == 4) {
+            double angle=2*pi*random();
+            rock.x=40*std::cos(angle); rock.y=28*std::sin(angle);
+            double scale=1.004/lakeEllipse(rock.x,rock.y);
+            rock.x*=scale; rock.y*=scale;
+            rock.yaw=std::atan2(28*std::cos(angle),-40*std::sin(angle));
+          } else {
+            const auto& river=rivers[reach];
+            double start=reach == 0 ? 84 : river.mouth+9;
+            double t=start+(99-start)*random();
+            // Consecutive proposals sometimes share a short bank reach, making
+            // loose pairs/triples without a regularly spaced row of stones.
+            if (count%3 && !result.empty() && random()<.55) {
+              const auto& last=result.back();
+              double along=last.x*river.ux+last.y*river.uy;
+              if (along>start && along<96) t=along+2+2*random();
+            }
+            double width=river.width+(reach == 0 ? .9*(1-smooth((t-lipT-20)/10)) : 0);
+            double lateral=bend(t)+(random()<.5 ? -1 : 1)*(width+.45+.25*random());
+            rock.x=t*river.ux-lateral*river.uy;
+            rock.y=t*river.uy+lateral*river.ux;
+            rock.yaw=std::atan2(river.uy,river.ux)+.25*(random()-.5);
+          }
+        } else {
+          rock.x=208*(random()-.5); rock.y=208*(random()-.5);
+        }
+        double x=rock.x, y=rock.y, margin=rock.a+.5;
+        if (std::hypot(x,y)>=radius-6-margin || meadowWeight(x,y)>0) continue;
+        bool excluded=false;
+        for (const auto& tower : towers)
+          if (std::hypot(x-tower[0],y-tower[1])<30+margin) excluded=true;
+        Vec3 route(33.6,-15.9,0), offset(x+46,y-38.6,0);
+        // Distance to the infinite fruit-route line, including a footprint margin.
+        if (std::abs(offset.x()*route.y()-offset.y()*route.x())/route.norm()<6+margin)
+          excluded=true;
+        if (std::hypot(x,y)<9+margin) excluded=true;
+        for (const auto& river : rivers) {
+          double t=x*river.ux+y*river.uy;
+          double d=std::abs(-x*river.uy+y*river.ux-bend(t));
+          if (t<river.mouth-7) continue;
+          if (river.ux == -1 && t<84+margin && d<13+margin) excluded=true;
+          if (t>100-margin && d<river.width+6+margin) excluded=true;
+          double width=river.width+(river.ux == -1 ? .9*smooth((t-lipT)/5)*
+                                                    (1-smooth((t-lipT-20)/10)) : 0);
+          if (d<width+(kind == 0 ? .4 : 9+margin)) excluded=true;
+          if (kind == 0) {
+            double angle=rock.yaw-std::atan2(river.uy,river.ux);
+            double across=std::hypot(rock.a*std::sin(angle),rock.b*std::cos(angle));
+            // Only the outermost 40 cm of wet bank may meet a footprint;
+            // the full flowing cross-section stays open on the 50 cm grid.
+            if (d-across<width-.4) excluded=true;
+          }
+        }
+        // Reject the whole footprint at meadow edges as well as its centre.
+        for (int k=0;k<16;++k) {
+          double angle=2*pi*k/16;
+          if (meadowWeight(x+margin*std::cos(angle),y+margin*std::sin(angle))>0)
+            excluded=true;
+        }
+        auto ground=baseSample(x,y);
+        if (ground.bed<ground.surface) excluded=true;
+        if (kind == 1) {
+          if (lakeEllipse(x,y)<1+(7+margin)/28) excluded=true;
+          double slope=std::hypot(baseSample(x+.5,y).bed-baseSample(x-.5,y).bed,
+                                  baseSample(x,y+.5).bed-baseSample(x,y-.5).bed);
+          double density=.12+.65*smooth((slope-.12)/.5)+.2*smooth((ground.bed-8)/10);
+          if (random()>density) excluded=true;
+        }
+        for (const auto& other : result)
+          if (std::hypot(x-other.x,y-other.y)<rock.a+other.a+.3) excluded=true;
+        if (excluded) continue;
+        rock.z0=ground.bed-.3*rock.c;
+        result.push_back(rock);
+        ++count;
+      }
+    }
+    if (result.size()!=100) throw std::runtime_error("Cannot place showcase boulders");
+    return result;
+  }();
+  return stones;
+}
+
 LakeTerrain::Sample LakeTerrain::sample(double x, double y) {
   Sample s=terrainSample(x,y);
   if (meadowWeight(x,y) == 1 && s.bed == s.surface) {
@@ -499,8 +561,11 @@ void LakeTerrain::writeMesh(const std::string& path) {
   json cover=json::array();
   for (int j=0;j<width-1;++j)
     for (int i=0;i<width-1;++i) cover.push_back(int(sample((i+.5)*cell-radius,(j+.5)*cell-radius).cover));
+  json stones=json::array();
+  for (const auto& rock : rocks())
+    stones.push_back({rock.x,rock.y,rock.z0,rock.a,rock.b,rock.c,rock.yaw,rock.kind});
   std::ofstream out(path);
-  out << json{{"width",width},{"cell",cell},{"radius",radius},{"z",heights()},{"cover",cover}};
+  out << json{{"width",width},{"cell",cell},{"radius",radius},{"z",heights()},{"cover",cover},{"rocks",stones}};
   if (!out) throw std::runtime_error("Cannot write terrain mesh: "+path);
 }
 }

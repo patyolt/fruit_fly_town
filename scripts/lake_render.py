@@ -10,100 +10,196 @@ from mathutils import Vector
 from lake_blenderkit import load_assets
 
 
+def world_coordinates(tree, metres):
+    """Object coordinates in units of `metres`, slightly warped by a 25 m noise (up to
+    about 1.5 m) so a repeating texture shows no straight rows from a distance."""
+    coords = tree.nodes.new("ShaderNodeTexCoord")
+    warp = tree.nodes.new("ShaderNodeTexNoise")
+    warp.inputs["Scale"].default_value = .04
+    warp.inputs["Detail"].default_value = 2
+    tree.links.new(coords.outputs["Object"], warp.inputs["Vector"])
+    centred = tree.nodes.new("ShaderNodeVectorMath")
+    centred.operation = 'MULTIPLY_ADD'  # (noise - .5) * 3
+    tree.links.new(warp.outputs["Color"], centred.inputs[0])
+    centred.inputs[1].default_value = (3, 3, 3)
+    centred.inputs[2].default_value = (-1.5, -1.5, -1.5)
+    moved = tree.nodes.new("ShaderNodeVectorMath")
+    tree.links.new(coords.outputs["Object"], moved.inputs[0])
+    tree.links.new(centred.outputs["Vector"], moved.inputs[1])
+    scaled = tree.nodes.new("ShaderNodeVectorMath")
+    scaled.operation = 'SCALE'
+    scaled.inputs["Scale"].default_value = 1 / metres
+    tree.links.new(moved.outputs["Vector"], scaled.inputs[0])
+    return scaled.outputs["Vector"]
+
+
 def metric_coordinates(tree, seen=None):
     """Make every texture of a downloaded material repeat in world metres: UV and Generated
-    coordinates (Generated stretches one image over the whole terrain) become Object / 2,
-    the same tiling as the old top-down UVs. Recurses into node groups once each."""
+    coordinates (Generated stretches one image over the whole terrain) become warped
+    Object / 2, the same tiling as the old top-down UVs. Recurses into node groups once each."""
     seen = set() if seen is None else seen
     for node in list(tree.nodes):
         if node.type == 'GROUP' and node.node_tree and node.node_tree.name not in seen:
             seen.add(node.node_tree.name)
             metric_coordinates(node.node_tree, seen)
-        if node.type != 'TEX_COORD':
+        if node.type != 'TEX_COORD' or not (node.outputs["UV"].links or node.outputs["Generated"].links):
             continue
-        scaled = tree.nodes.new("ShaderNodeVectorMath")
-        scaled.operation = 'SCALE'
-        scaled.inputs["Scale"].default_value = .5
-        tree.links.new(node.outputs["Object"], scaled.inputs[0])
+        scaled = world_coordinates(tree, 2)
         for name in ("UV", "Generated"):
             for link in list(node.outputs[name].links):
-                tree.links.new(scaled.outputs["Vector"], link.to_socket)
+                tree.links.new(scaled, link.to_socket)
 
 
-def shader_group(tree, source):
-    """Add the downloaded material's top-level shader group (grass, mud) with its settings."""
+# The BlenderKit grass (two Poliigon grass textures): about 1.2 and 1.7 m per repeat, with
+# its own anti-tiling (random rotation and offset of each repeat) switched on.
+GRASS = {"Texture 1 Scale": 1.6, "Texture 2 Scale": 1.2,
+         "Texture 1 Mosaic Rotation": 1, "Texture 1 Mosaic Noise": .6,
+         "Texture 2 Mosaic Rotation": 1, "Texture 2 Mosaic Noise": .6}
+
+
+def shader_group(tree, source, settings=None):
+    """Add the downloaded material's top-level shader group (grass, mud) with its settings,
+    overridden by `settings` (input name -> value)."""
     original = next(n for n in source.node_tree.nodes if n.type == 'GROUP')
     group = tree.nodes.new("ShaderNodeGroup")
     group.node_tree = original.node_tree
     for socket, value in zip(group.inputs, original.inputs):
         if hasattr(socket, "default_value") and not value.is_linked:
             socket.default_value = value.default_value
+    for name, value in (settings or {}).items():
+        group.inputs[name].default_value = value
     return group.outputs["Shader"]
 
 
-def rock_shader(tree, rock, coords):
-    """The BlenderKit stone images, box-projected in metres (cliffs are not streaked) and
-    darkened from the pale stone towards the grey-brown rock of the concept renders."""
-    images = {n.image.name: n.image for n in rock.node_tree.nodes if n.type == 'TEX_IMAGE' and n.image}
+def images_of(material):
+    """name -> image of every image texture in a material, node groups included."""
+    found = {}
+    def walk(tree):
+        for n in tree.nodes:
+            if n.type == 'TEX_IMAGE' and n.image:
+                found[n.image.name] = n.image
+            elif n.type == 'GROUP' and n.node_tree:
+                walk(n.node_tree)
+    walk(material.node_tree)
+    return found
+
+
+def image_layer(tree, material, maps, metres, tint=None):
+    """Colour, roughness and normal sockets from a downloaded material's images,
+    box-projected in metres (so cliffs are not streaked). `maps`: colour, roughness
+    ('smooth' maps are inverted) and normal image-name suffixes. `tint` multiplies the
+    colour (an RGBA socket). Against visible tiling the colour is a noisy blend of two
+    samplings: the image at `metres` and the image 1.37 times larger, turned by 37 degrees.
+    Layers are blended into one Principled BSDF (blend_layers): a BSDF per layer exceeds
+    Cycles' 64 closures per shader."""
+    images = images_of(material)
     image = lambda suffix: next(img for name, img in images.items() if name.endswith(suffix))
-    scaled = tree.nodes.new("ShaderNodeVectorMath")
-    scaled.operation = 'SCALE'
-    scaled.inputs["Scale"].default_value = .5
-    tree.links.new(coords.outputs["Object"], scaled.inputs[0])
-    def texture(suffix, colour=True):
+    coords = world_coordinates(tree, metres)
+    turned = tree.nodes.new("ShaderNodeVectorRotate")
+    turned.rotation_type, turned.inputs["Angle"].default_value = 'Z_AXIS', .65
+    shrunk = tree.nodes.new("ShaderNodeVectorMath")
+    shrunk.operation = 'SCALE'
+    shrunk.inputs["Scale"].default_value = 1 / 1.37
+    tree.links.new(coords, shrunk.inputs[0])
+    tree.links.new(shrunk.outputs["Vector"], turned.inputs["Vector"])
+    def texture(suffix, colour=True, vector=coords):
         node = tree.nodes.new("ShaderNodeTexImage")
         node.image, node.projection, node.projection_blend = image(suffix), 'BOX', .3
         if not colour:
             node.image.colorspace_settings.name = 'Non-Color'
-        tree.links.new(scaled.outputs["Vector"], node.inputs["Vector"])
+        tree.links.new(vector, node.inputs["Vector"])
         return node.outputs["Color"]
-    bsdf = tree.nodes.new("ShaderNodeBsdfPrincipled")
-    tint = tree.nodes.new("ShaderNodeMix")
-    tint.data_type, tint.blend_type = 'RGBA', 'MULTIPLY'
-    tint.inputs["Factor"].default_value = 1
-    # Large-scale tint variation (weathered grey-brown to darker bands) over 5-20 m.
-    patches = tree.nodes.new("ShaderNodeTexNoise")
-    patches.inputs["Scale"].default_value = .12
-    patches.inputs["Detail"].default_value = 4
-    tree.links.new(coords.outputs["Object"], patches.inputs["Vector"])
-    shade = tree.nodes.new("ShaderNodeValToRGB")
-    shade.color_ramp.elements[0].color = (.17, .155, .135, 1)
-    shade.color_ramp.elements[1].color = (.34, .31, .26, 1)
-    tree.links.new(patches.outputs["Fac"], shade.inputs["Fac"])
-    tree.links.new(shade.outputs["Color"], tint.inputs["B"])
-    tree.links.new(texture("_diffuse.jpg"), tint.inputs["A"])
-    tree.links.new(tint.outputs["Result"], bsdf.inputs["Base Color"])
-    tree.links.new(texture("_smooth.jpg", False), bsdf.inputs["Roughness"])
+    blend = tree.nodes.new("ShaderNodeTexNoise")
+    blend.inputs["Scale"].default_value = 1 / (3 * metres)
+    tree.links.new(coords, blend.inputs["Vector"])
+    both = tree.nodes.new("ShaderNodeMix")
+    both.data_type = 'RGBA'
+    steep = tree.nodes.new("ShaderNodeMapRange")
+    steep.inputs["From Min"].default_value, steep.inputs["From Max"].default_value = .4, .6
+    tree.links.new(blend.outputs["Fac"], steep.inputs["Value"])
+    tree.links.new(steep.outputs["Result"], both.inputs["Factor"])
+    tree.links.new(texture(maps["colour"]), both.inputs["A"])
+    tree.links.new(texture(maps["colour"], vector=turned.outputs["Vector"]), both.inputs["B"])
+    colour = both.outputs["Result"]
+    if tint is not None:
+        mix = tree.nodes.new("ShaderNodeMix")
+        mix.data_type, mix.blend_type = 'RGBA', 'MULTIPLY'
+        mix.inputs["Factor"].default_value = 1
+        tree.links.new(colour, mix.inputs["A"])
+        tree.links.new(tint, mix.inputs["B"])
+        colour = mix.outputs["Result"]
+    rough = texture(maps["roughness"], False)
+    if "smooth" in maps["roughness"]:
+        invert = tree.nodes.new("ShaderNodeInvert")
+        tree.links.new(rough, invert.inputs["Color"])
+        rough = invert.outputs["Color"]
     normal = tree.nodes.new("ShaderNodeNormalMap")
-    tree.links.new(texture("_diffuse_normals.jpg", False), normal.inputs["Color"])
-    tree.links.new(normal.outputs["Normal"], bsdf.inputs["Normal"])
+    tree.links.new(texture(maps["normal"], False), normal.inputs["Color"])
+    return colour, rough, normal.outputs["Normal"]
+
+
+def blend_layers(tree, under, over, factor):
+    """Layer `over` on `under` (colour, roughness, normal) by the `factor` socket."""
+    out = []
+    for kind, a, b in zip(('RGBA', 'RGBA', 'VECTOR'), under, over):
+        mix = tree.nodes.new("ShaderNodeMix")
+        mix.data_type = kind
+        tree.links.new(factor, mix.inputs["Factor"])
+        tree.links.new(a, mix.inputs["A"] if kind == 'RGBA' else mix.inputs[4])
+        tree.links.new(b, mix.inputs["B"] if kind == 'RGBA' else mix.inputs[5])
+        out.append(mix.outputs["Result"] if kind == 'RGBA' else mix.outputs[1])
+    return out
+
+
+def layer_shader(tree, layer):
+    """One Principled BSDF from a layer's colour, roughness and normal."""
+    bsdf = tree.nodes.new("ShaderNodeBsdfPrincipled")
+    for socket, name in zip(layer, ("Base Color", "Roughness", "Normal")):
+        tree.links.new(socket, bsdf.inputs[name])
     return bsdf.outputs["BSDF"]
 
 
-def moss_shader(tree, coords):
-    """Light, slightly mottled moss (procedural: no moss asset was requested)."""
+def patches(tree, scale, dark, light):
+    """A colour that varies between `dark` and `light` over patches of about 1/scale m."""
+    coords = tree.nodes.new("ShaderNodeTexCoord")
     noise = tree.nodes.new("ShaderNodeTexNoise")
-    noise.inputs["Scale"].default_value = 6
-    noise.inputs["Detail"].default_value = 8
+    noise.inputs["Scale"].default_value = scale
+    noise.inputs["Detail"].default_value = 4
     tree.links.new(coords.outputs["Object"], noise.inputs["Vector"])
     ramp = tree.nodes.new("ShaderNodeValToRGB")
-    ramp.color_ramp.elements[0].color = (.035, .07, .012, 1)  # linear: dark olive
-    ramp.color_ramp.elements[1].color = (.12, .2, .04, 1)     # to light moss
+    ramp.color_ramp.elements[0].color = dark
+    ramp.color_ramp.elements[1].color = light
     tree.links.new(noise.outputs["Fac"], ramp.inputs["Fac"])
-    bump = tree.nodes.new("ShaderNodeBump")
-    bump.inputs["Strength"].default_value = .4
-    tree.links.new(noise.outputs["Fac"], bump.inputs["Height"])
-    bsdf = tree.nodes.new("ShaderNodeBsdfPrincipled")
-    bsdf.inputs["Roughness"].default_value = .85
-    tree.links.new(ramp.outputs["Color"], bsdf.inputs["Base Color"])
-    tree.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
-    return bsdf.outputs["BSDF"]
+    return ramp.outputs["Color"]
+
+
+def rock_shader(tree, rock):
+    """The BlenderKit rock (cliffs, rock outcrops, the waterfall lip): 4 m per repeat,
+    weathered from grey to grey-brown over 10-20 m."""
+    tint = patches(tree, .08, (.28, .26, .23, 1), (.5, .46, .4, 1))
+    return image_layer(tree, rock, {"colour": "_diffuse.jpg", "roughness": "_smooth.jpg",
+                                     "normal": "_diffuse_normals.jpg"}, 4, tint)
+
+
+def stone_shader(tree, stone):
+    """The BlenderKit stone, for the stones on the river banks: 1.5 m per repeat."""
+    return image_layer(tree, stone, {"colour": "stone-137_diffuse.jpg", "roughness": "_roughness.jpg",
+                                      "normal": "stone-137_normal.jpg"}, 1.5)
+
+
+def moss_shader(tree, grass):
+    """Light moss on the river banks: the grass images, 0.8 m per repeat, lighter and
+    yellower, mottled olive to light green over about 0.7 m (no moss asset was requested)."""
+    tint = patches(tree, 1.5, (.75, .95, .35, 1), (1.55, 1.65, .6, 1))
+    return image_layer(tree, grass, {"colour": "Grass_09_baseColor.jpg", "roughness": "Grass_09_roughness.jpg",
+                                      "normal": "Grass_09_normal.jpg"}, .8, tint)
 
 
 def terrain_material(assets):
     """One material for the whole catchment: grass, moss, mud and rock blended by the
     per-vertex cover weights (attribute "cover": r mud, g moss, b rock), with a noisy
-    smoothstep so boundaries fade over a few metres instead of following the cells."""
+    smoothstep so boundaries fade over a few metres instead of following the cells.
+    Stones are scattered through the moss of the banks."""
     for role in ("grass", "mud"):
         metric_coordinates(assets[role].node_tree)
     mat = bpy.data.materials.new("Catchment ground")
@@ -119,31 +215,119 @@ def terrain_material(assets):
     noise.inputs["Scale"].default_value = .4
     noise.inputs["Detail"].default_value = 6
     tree.links.new(coords.outputs["Object"], noise.inputs["Vector"])
-    def weight(channel):
+    def weight(channel, low=.3, high=.7, jitter_size=.7):
         jitter = tree.nodes.new("ShaderNodeMath")
-        jitter.operation = 'MULTIPLY_ADD'  # w + (noise - .5) * .7
+        jitter.operation = 'MULTIPLY_ADD'  # w + (noise - .5) * jitter_size
         tree.links.new(noise.outputs["Fac"], jitter.inputs[0])
-        jitter.inputs[1].default_value = .7
-        jitter.inputs[2].default_value = -.35
+        jitter.inputs[1].default_value = jitter_size
+        jitter.inputs[2].default_value = -jitter_size / 2
         add = tree.nodes.new("ShaderNodeMath")
         tree.links.new(split.outputs[channel], add.inputs[0])
         tree.links.new(jitter.outputs["Value"], add.inputs[1])
         edge = tree.nodes.new("ShaderNodeMapRange")
         edge.interpolation_type = 'SMOOTHSTEP'
-        edge.inputs["From Min"].default_value, edge.inputs["From Max"].default_value = .3, .7
+        edge.inputs["From Min"].default_value, edge.inputs["From Max"].default_value = low, high
         tree.links.new(add.outputs["Value"], edge.inputs["Value"])
         return edge.outputs["Result"]
-    shader = shader_group(tree, assets["grass"])
-    for channel, layer in (("Green", moss_shader(tree, coords)),
-                           ("Red", shader_group(tree, assets["mud"])),
-                           ("Blue", rock_shader(tree, assets["rock"], coords))):
-        mix = tree.nodes.new("ShaderNodeMixShader")
-        tree.links.new(weight(channel), mix.inputs["Fac"])
-        tree.links.new(shader, mix.inputs[1])
-        tree.links.new(layer, mix.inputs[2])
-        shader = mix.outputs["Shader"]
-    tree.links.new(shader, tree.nodes["Material Output"].inputs["Surface"])
+    # Banks: light moss with irregular stones of 0.2-0.8 m (Voronoi cells, their outline
+    # roughened by a fine noise) in about a fifth of it.
+    rough = tree.nodes.new("ShaderNodeTexNoise")
+    rough.inputs["Scale"].default_value = 3
+    rough.inputs["Detail"].default_value = 3
+    tree.links.new(coords.outputs["Object"], rough.inputs["Vector"])
+    bent = tree.nodes.new("ShaderNodeVectorMath")
+    bent.operation = 'MULTIPLY_ADD'
+    tree.links.new(rough.outputs["Color"], bent.inputs[0])
+    bent.inputs[1].default_value = (.35, .35, .35)
+    tree.links.new(coords.outputs["Object"], bent.inputs[2])
+    spots = tree.nodes.new("ShaderNodeTexVoronoi")
+    spots.inputs["Scale"].default_value = 1.6
+    spots.inputs["Randomness"].default_value = 1
+    tree.links.new(bent.outputs["Vector"], spots.inputs["Vector"])
+    size = tree.nodes.new("ShaderNodeMath")  # each cell its own stone size, some none
+    size.operation = 'MULTIPLY_ADD'
+    tree.links.new(spots.outputs["Color"], size.inputs[0])
+    size.inputs[1].default_value, size.inputs[2].default_value = .5, -.18
+    edge = tree.nodes.new("ShaderNodeMath")
+    edge.operation = 'SUBTRACT'
+    tree.links.new(size.outputs["Value"], edge.inputs[0])
+    tree.links.new(spots.outputs["Distance"], edge.inputs[1])
+    stones = tree.nodes.new("ShaderNodeMapRange")
+    stones.inputs["Value"].default_value = 0
+    tree.links.new(edge.outputs["Value"], stones.inputs["Value"])
+    stones.inputs["From Min"].default_value, stones.inputs["From Max"].default_value = 0, .04
+    moss_w, mud_w, rock_w = weight("Green", .3, .7, .7), weight("Red", .12, .3, .2), weight("Blue", .3, .7, .7)
+    road_w = cover.outputs["Alpha"]  # roads between the houses (the cover's alpha)
+    # Image layers in one BSDF: moss with stones, rock over them, the BlenderKit concrete
+    # pavement (grass in its joints, 2.5 m per repeat) over everything on the roads.
+    ground = blend_layers(tree, moss_shader(tree, assets["grass"]), stone_shader(tree, assets["stone"]),
+                          stones.outputs["Result"])
+    ground = blend_layers(tree, ground, rock_shader(tree, assets["rock"]), rock_w)
+    ground = blend_layers(tree, ground, image_layer(tree, assets["pavement"], {
+        "colour": "_Albedo.jpg", "roughness": "_Roughness.jpg", "normal": "_Normal.jpg"}, 2.5), road_w)
+    # Mud reaches about a metre past the wet bed, so a muddy strip shows at the waterline
+    # between the water and the moss (a lower threshold, with less jitter so no mud
+    # appears away from the rivers); rock and roads lie over the mud, moss under it.
+    dry = tree.nodes.new("ShaderNodeMath")  # 1 - mud
+    dry.operation = 'SUBTRACT'
+    dry.inputs[0].default_value = 1
+    tree.links.new(mud_w, dry.inputs[1])
+    moss_dry = tree.nodes.new("ShaderNodeMath")  # moss * (1 - mud)
+    moss_dry.operation = 'MULTIPLY'
+    tree.links.new(moss_w, moss_dry.inputs[0])
+    tree.links.new(dry.outputs["Value"], moss_dry.inputs[1])
+    cover_w = moss_dry.outputs["Value"]
+    for w in (rock_w, road_w):
+        top = tree.nodes.new("ShaderNodeMath")
+        top.operation = 'MAXIMUM'
+        tree.links.new(cover_w, top.inputs[0])
+        tree.links.new(w, top.inputs[1])
+        cover_w = top.outputs["Value"]
+    muddy = tree.nodes.new("ShaderNodeMixShader")
+    tree.links.new(mud_w, muddy.inputs["Fac"])
+    tree.links.new(shader_group(tree, assets["grass"], GRASS), muddy.inputs[1])
+    tree.links.new(shader_group(tree, assets["mud"]), muddy.inputs[2])
+    final = tree.nodes.new("ShaderNodeMixShader")
+    tree.links.new(cover_w, final.inputs["Fac"])
+    tree.links.new(muddy.outputs["Shader"], final.inputs[1])
+    tree.links.new(layer_shader(tree, ground), final.inputs[2])
+    tree.links.new(final.outputs["Shader"], tree.nodes["Material Output"].inputs["Surface"])
     return mat
+
+
+def road_weights(scene_data, points, width=3.5):
+    """Per-point road weight (1 on a road, 0 off it, a 0.5 m soft edge): roads of `width`
+    along the shortest network joining the houses on the meadow (towers west of x = 0)."""
+    centres = {}
+    for b in scene_data.get("bodies", []) if scene_data else []:
+        if b.get("bond_group", "").startswith("tower"):
+            centres.setdefault(b["bond_group"], []).append(b["position"][:2])
+    houses = [np.mean(v, axis=0) for v in centres.values()]
+    houses = [h for h in houses if h[0] < 0]
+    weight = np.zeros(len(points), np.float32)
+    if len(houses) < 2:
+        return weight
+    linked, segments = [0], []  # Prim's minimum spanning tree
+    while len(linked) < len(houses):
+        a, b = min(((a, b) for a in linked for b in range(len(houses)) if b not in linked),
+                   key=lambda ab: np.linalg.norm(houses[ab[0]] - houses[ab[1]]))
+        linked.append(b)
+        segments.append((houses[a], houses[b]))
+    for a, b in segments:
+        d = b - a
+        t = np.clip(((points - a) @ d) / (d @ d), 0, 1)
+        distance = np.linalg.norm(points - (a + t[:, None] * d), axis=1)
+        weight = np.maximum(weight, np.clip((width / 2 + .25 - distance) / .5, 0, 1))
+    return weight
+
+
+def bilinear(grid, u, v):
+    """grid[v, u] interpolated at fractional indices (clamped to the grid)."""
+    n = grid.shape[0]
+    u, v = min(max(u, 0), n - 1.001), min(max(v, 0), n - 1.001)
+    i, j = int(u), int(v)
+    a, b = u - i, v - j
+    return float((1-a)*(1-b)*grid[j, i] + a*(1-b)*grid[j, i+1] + (1-a)*b*grid[j+1, i] + a*b*grid[j+1, i+1])
 
 
 def cover_weights(cover, n):
@@ -161,36 +345,48 @@ def cover_weights(cover, n):
     return out.reshape(-1, 4)
 
 
-def build_terrain(run, scene, add_object, material):
-    assets = load_assets()
+def build_terrain(run, scene, add_object, material, scene_data=None):
+    assets = load_assets(("grass", "mud", "rock", "stone", "pavement", "hdri"))
     with (run / "terrain.json").open() as file:
         terrain = json.load(file)
     n, cell, radius = terrain["width"], terrain["cell"], terrain["radius"]
-    vertices, triangles = [], []
+    heights = np.asarray(terrain["z"], np.float64).reshape(n, n)
+    vertices, quads = [], []
     for k, z in enumerate(terrain["z"]):
         j, i = divmod(k, n)
         x, y = i * cell - radius, j * cell - radius
         vertices.append((x, y, z))
         if i+1 == n or j+1 == n or (x+cell/2)**2 + (y+cell/2)**2 > (radius-cell)**2:
             continue
-        triangles.extend(((k, k+1, k+n+1), (k, k+n+1, k+n)))
+        quads.append((k, k+1, k+n+1, k+n))
     # Cells are kept by their centre, so the outline is a staircase: pull the outermost
-    # vertices radially onto one circle for a clean disc edge (elevations unchanged).
+    # vertices radially onto one circle for a clean disc edge, with the height of the
+    # terrain where they land (keeping their own heights left a sawtooth rim on slopes).
     edge = radius - cell
     for k, (x, y, z) in enumerate(vertices):
         r = (x*x + y*y) ** .5
         if r > edge:
-            vertices[k] = (x*edge/r, y*edge/r, z)
+            x, y = x*edge/r, y*edge/r
+            vertices[k] = (x, y, bilinear(heights, (x + radius) / cell, (y + radius) / cell))
     data = bpy.data.meshes.new("Catchment")
-    data.from_pydata(vertices, [], triangles)
+    data.from_pydata(vertices, [], quads)
     data.materials.append(terrain_material(assets))
-    data.polygons.foreach_set("use_smooth", np.ones(len(triangles), dtype=bool))
+    data.polygons.foreach_set("use_smooth", np.ones(len(quads), dtype=bool))
     weights = data.color_attributes.new("cover", 'FLOAT_COLOR', 'POINT')
-    weights.data.foreach_set("color", cover_weights(terrain["cover"], n).ravel())
+    colours = cover_weights(terrain["cover"], n)
+    colours[:, 3] = road_weights(scene_data, np.asarray(vertices)[:, :2])
+    weights.data.foreach_set("color", colours.ravel())
     uv = data.uv_layers.new(name="Terrain metres")
     uv_coords = np.asarray(vertices, dtype=np.float32)[:, :2] / 2
-    uv.data.foreach_set("uv", uv_coords[np.asarray(triangles).ravel()].ravel())
-    add_object("Four rivers terrain", data)
+    uv.data.foreach_set("uv", uv_coords[np.asarray(quads).ravel()].ravel())
+    terrain_object = add_object("Four rivers terrain", data)
+    # Smooth surface for rendering only: one Catmull-Clark level rounds the 0.5 m facets
+    # (heights move by a few centimetres; the simulation keeps the heightfield).
+    build_grass(terrain_object, terrain, scene_data, colours[:, 3], scene)
+    build_rocks(terrain, scene)
+    smooth = terrain_object.modifiers.new("Smooth", 'SUBSURF')
+    smooth.levels, smooth.render_levels = 0, 1
+    smooth.boundary_smooth = 'PRESERVE_CORNERS'
     # The HDRI lights the scene but is not seen: camera rays get a plain light backdrop.
     scene.world.use_nodes = True
     world = scene.world.node_tree
@@ -439,3 +635,227 @@ def build_towers(run, add_object, scene_data=None, cache=None, scene=None):
     data = box_mesh('Tower timber', timber[:, :3], timber[:, 3:6], rotation)
     data.materials.append(wood_material(load_assets(('wood',))))
     add_object('Tower timber', data)
+
+
+def model_parts(role):
+    """A downloaded model as a collection to instance, without its own ground disc, and its
+    rendered objects' bounds (min, max). Mesh objects instanced by its geometry nodes (and
+    nothing else) stay as sources but are not drawn themselves."""
+    model = load_assets((role,))[role]
+    for obj in model.objects:
+        if obj.type != 'MESH':
+            continue
+        ground = [i for i, m in enumerate(obj.data.materials) if m and m.name == 'ground']
+        if ground:
+            import bmesh
+            bm = bmesh.new()
+            bm.from_mesh(obj.data)
+            bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.material_index == ground[0]], context='FACES')
+            bm.to_mesh(obj.data)
+            bm.free()
+    drawn = [o for o in model.objects if o.type == 'MESH' and not o.hide_render]
+    corners = np.array([o.matrix_world @ Vector(c) for o in drawn for c in o.bound_box])
+    return model, corners.min(axis=0), corners.max(axis=0)
+
+
+def build_trees(run, scene_data, cache, scene):
+    """The pines: fixed rigid bodies of the scene with ids tree-* (their box is the trunk,
+    from the ground to where the crown starts, 45% of the tree's height). The model is scaled
+    to that height, turned like the body and stood on the trunk's base."""
+    trees = [b for b in scene_data['bodies'] if b['id'].startswith('tree-')]
+    if not trees:
+        return
+    model, low, high = model_parts('tree')
+    for obj in model.objects:
+        if obj.type == 'MESH' and obj.name.lower().startswith(('pine_needle', 'dead_needle')):
+            obj.hide_render = True  # needle sources, instanced by the pine's geometry nodes
+    height = high[2] - low[2]
+    for b in trees:
+        tree = bpy.data.objects.new(f"Pine {b['id']}", None)
+        tree.instance_type, tree.instance_collection = 'COLLECTION', model
+        x, y, z = b['position']
+        tree.location = (x, y, z - b['size'][2] / 2 - low[2])
+        tree.rotation_mode = 'QUATERNION'
+        tree.rotation_quaternion = b['rotation']
+        tree.scale = (b['size'][2] / .45 / height,) * 3
+        scene.collection.objects.link(tree)
+    print("FFT: trees", len(trees))
+
+
+def grass_fields(terrain, scene_data, roads):
+    """Per-vertex weights for the 3D grass (render only): 'lawn' is 1 on open grass at least
+    ~8 m from any river, bank, rock or road and ~32 m from the houses, falling to 0 at those
+    edges; 'edge' marks the 0.5-8 m band next to them, where the wild grass clumps grow."""
+    n, cell, radius = terrain["width"], terrain["cell"], terrain["radius"]
+    bare = np.asarray(terrain["cover"], np.int32).reshape(n - 1, n - 1) != 0
+    bare = np.pad(bare, 1, mode='edge')
+    bare = bare[:-1, :-1] | bare[1:, :-1] | bare[:-1, 1:] | bare[1:, 1:]   # vertex grid
+    bare |= roads.reshape(n, n) > .05
+    distance = np.where(bare, 0., 99.)
+    grown = bare.copy()
+    for k in range(1, 25):  # distance to bare ground in cells (8-neighbour dilation), up to 12 m
+        p = np.pad(grown, 1)
+        grown = grown | p[:-2, 1:-1] | p[2:, 1:-1] | p[1:-1, :-2] | p[1:-1, 2:] | p[:-2, :-2] | p[2:, 2:] | p[:-2, 2:] | p[2:, :-2]
+        distance[grown & (distance == 99.)] = k * cell
+    j, i = np.mgrid[0:n, 0:n]
+    x, y = i * cell - radius, j * cell - radius
+    houses = {}
+    for b in scene_data.get("bodies", []) if scene_data else []:
+        if b.get("bond_group", "").startswith("tower"):
+            houses.setdefault(b["bond_group"], []).append(b["position"][:2])
+    town = np.full((n, n), 99.)
+    for v in houses.values():
+        c = np.mean(v, axis=0)
+        town = np.minimum(town, np.hypot(x - c[0], y - c[1]))
+    smooth = lambda v: np.clip(v, 0, 1) ** 2 * (3 - 2 * np.clip(v, 0, 1))
+    away = smooth((town - 22) / 10) * (np.hypot(x, y) < radius - 2)
+    lawn = smooth((distance - 1) / 7) * away
+    edge = smooth((distance - .5) / 1.5) * (1 - smooth((distance - 6) / 3)) * smooth((town - 18) / 6)
+    return lawn.ravel().astype(np.float32), edge.ravel().astype(np.float32), distance.ravel()
+
+
+def lawn_node_group(clusters):
+    """Geometry nodes: blade clusters of the BlenderKit garden grass scattered over the faces
+    by the 'lawn' weight (up to 10 per m2), patchy where the weight is low (a 2-6 m noise must
+    beat 1 - lawn), turned at random and scaled 2-3 times (about 20-30 cm tall)."""
+    g = bpy.data.node_groups.new("Lawn scatter", 'GeometryNodeTree')
+    g.interface.new_socket("Geometry", in_out='INPUT', socket_type='NodeSocketGeometry')
+    g.interface.new_socket("Geometry", in_out='OUTPUT', socket_type='NodeSocketGeometry')
+    nodes, links = g.nodes, g.links
+    gin, gout = nodes.new("NodeGroupInput"), nodes.new("NodeGroupOutput")
+    weight = nodes.new("GeometryNodeInputNamedAttribute")
+    weight.data_type = 'FLOAT'
+    weight.inputs["Name"].default_value = "lawn"
+    noise = nodes.new("ShaderNodeTexNoise")
+    noise.inputs["Scale"].default_value = .25
+    noise.inputs["Detail"].default_value = 3
+    gap = nodes.new("ShaderNodeMath")  # noise - (1 - lawn) * .8
+    gap.operation = 'MULTIPLY_ADD'
+    links.new(weight.outputs["Attribute"], gap.inputs[0])
+    gap.inputs[1].default_value, gap.inputs[2].default_value = .8, -.8
+    patchy = nodes.new("ShaderNodeMath")
+    patchy.operation = 'ADD'
+    links.new(noise.outputs["Fac"], patchy.inputs[0])
+    links.new(gap.outputs["Value"], patchy.inputs[1])
+    edge = nodes.new("ShaderNodeMapRange")
+    edge.inputs["From Min"].default_value, edge.inputs["From Max"].default_value = .45, .55
+    edge.inputs["To Max"].default_value = 10
+    links.new(patchy.outputs["Value"], edge.inputs["Value"])
+    density = nodes.new("ShaderNodeMath")
+    density.operation = 'MULTIPLY'
+    links.new(edge.outputs["Result"], density.inputs[0])
+    links.new(weight.outputs["Attribute"], density.inputs[1])
+    scatter = nodes.new("GeometryNodeDistributePointsOnFaces")
+    scatter.distribute_method = 'RANDOM'
+    links.new(gin.outputs[0], scatter.inputs["Mesh"])
+    links.new(density.outputs["Value"], scatter.inputs["Density"])
+    info = nodes.new("GeometryNodeCollectionInfo")
+    info.inputs["Collection"].default_value = clusters
+    info.inputs["Separate Children"].default_value = True
+    info.inputs["Reset Children"].default_value = True
+    pick = nodes.new("FunctionNodeRandomValue")
+    pick.data_type = 'INT'
+    pick.inputs["Min"].default_value, pick.inputs["Max"].default_value = 0, len(clusters.objects) - 1
+    turn = nodes.new("FunctionNodeRandomValue")
+    turn.data_type = 'FLOAT'
+    turn.inputs["Min"].default_value, turn.inputs["Max"].default_value = 0, 6.283
+    turn.inputs["Seed"].default_value = 1
+    angle = nodes.new("ShaderNodeCombineXYZ")
+    links.new(turn.outputs["Value"], angle.inputs["Z"])
+    size = nodes.new("FunctionNodeRandomValue")
+    size.data_type = 'FLOAT'
+    size.inputs["Min"].default_value, size.inputs["Max"].default_value = 2, 3
+    size.inputs["Seed"].default_value = 2
+    place = nodes.new("GeometryNodeInstanceOnPoints")
+    links.new(scatter.outputs["Points"], place.inputs["Points"])
+    links.new(info.outputs[0], place.inputs["Instance"])
+    place.inputs["Pick Instance"].default_value = True
+    links.new(pick.outputs["Value"], place.inputs["Instance Index"])
+    links.new(angle.outputs["Vector"], place.inputs["Rotation"])
+    links.new(size.outputs["Value"], place.inputs["Scale"])
+    links.new(place.outputs["Instances"], gout.inputs[0])
+    return g
+
+
+def build_grass(terrain_object, terrain, scene_data, roads, scene, seed=5):
+    """The 3D grass, rendering only (it has no effect on the simulation): the garden-grass
+    blade clusters scattered by geometry nodes on open grass away from the houses, and wild
+    grass clumps in the band where the grass thins out towards water, rock and roads."""
+    lawn, edge, distance = grass_fields(terrain, scene_data, roads)
+    data = terrain_object.data
+    for name, values in (("lawn", lawn), ("edge", edge)):
+        a = data.attributes.new(name, 'FLOAT', 'POINT')
+        a.data.foreach_set("value", values)
+    plant = load_assets(("plant",))["plant"]
+    clusters = bpy.data.collections.new("Lawn clusters")
+    for obj in plant.objects:
+        # The cluster makers: an empty mesh whose geometry nodes grow a tuft of blades.
+        if obj.name.startswith("Garden Grass") and obj.name != "Garden Grass Free" and \
+                any(m.type == 'NODES' for m in obj.modifiers):
+            clusters.objects.link(obj)
+    # The blades' olive and straw tones read as dead grass from afar: fresher greens.
+    leaf = bpy.data.materials.get("Grass_Leaf")
+    if leaf:
+        for node in leaf.node_tree.nodes:
+            if node.type == 'VALTORGB' and node.name in ("Color Ramp", "Color Ramp.001"):
+                for e, c in zip(node.color_ramp.elements, ((.08, .22, .03, 1), (.16, .34, .05, 1), (.12, .3, .04, 1))):
+                    e.color = c
+    lawn_object = bpy.data.objects.new("Lawn", data)
+    lawn_object.modifiers.new("Lawn", 'NODES').node_group = lawn_node_group(clusters)
+    scene.collection.objects.link(lawn_object)
+    # Wild grass clumps: a few per 100 m2 in the edge band, rarely out on the open grass.
+    patch, low, high = model_parts("grass_patch")
+    n, cell, radius = terrain["width"], terrain["cell"], terrain["radius"]
+    heights = np.asarray(terrain["z"], np.float64).reshape(n, n)
+    rng = np.random.default_rng(seed)
+    count = 0
+    for _ in range(60000):
+        p = rng.uniform(-radius, radius, 2)
+        k = int(round((p[1] + radius) / cell)) * n + int(round((p[0] + radius) / cell))
+        if np.hypot(*p) > radius - 3 or not 0 <= k < n * n or rng.random() > .04 * edge[k] + .004 * lawn[k]:
+            continue
+        clump = bpy.data.objects.new(f"Wild grass {count}", None)
+        clump.instance_type, clump.instance_collection = 'COLLECTION', patch
+        clump.location = (p[0], p[1], bilinear(heights, (p[0] + radius) / cell, (p[1] + radius) / cell) - .05)
+        clump.rotation_euler = (0, 0, rng.uniform(0, 2 * np.pi))
+        clump.scale = (rng.uniform(.7, 1.3),) * 3
+        scene.collection.objects.link(clump)
+        count += 1
+    print("FFT: grass clumps", count, "lawn vertices", int((lawn > .01).sum()))
+
+
+def build_rocks(terrain, scene, seed=3):
+    """The boulders sculpted into the terrain (terrain.json 'rocks': x, y, z0, a, b, c, yaw,
+    kind; the heightfield already carries them, so every solver collides with them): a rock
+    model drawn over each ellipsoid bump, its longer side along a, from z0 to just above
+    z0 + c. Kind 0 (waterside) uses the mossy rock set, kind 1 (hillside) the two other sets."""
+    rocks = terrain.get("rocks", [])
+    if not rocks:
+        return
+    sets = {0: ["rock_water"], 1: ["rock_hill_a", "rock_hill_b"]}
+    meshes = {}
+    for kind, roles in sets.items():
+        meshes[kind] = []
+        for role in roles:
+            for obj in load_assets((role,))[role].objects:
+                if obj.type == 'MESH' and len(obj.data.polygons):
+                    v = np.array([p.co for p in obj.data.vertices])
+                    meshes[kind].append((obj.data, v.min(axis=0), v.max(axis=0)))
+    rng = np.random.default_rng(seed)
+    for k, (x, y, z0, a, b, c, yaw, kind) in enumerate(rocks):
+        data, low, high = meshes[int(kind)][rng.integers(len(meshes[int(kind)]))]
+        size = high - low
+        turn = yaw + (np.pi / 2 if size[1] > size[0] else 0)  # the model's longer side along a
+        sx, sy = (size[0], size[1]) if size[0] >= size[1] else (size[1], size[0])
+        scale = (2.1 * a / sx, 2.1 * b / sy, 1.08 * c / size[2])
+        if size[1] > size[0]:
+            scale = (scale[1], scale[0], scale[2])
+        rock = bpy.data.objects.new(f"Rock {k}", data)
+        rock.scale = scale
+        rock.rotation_euler = (0, 0, turn + rng.choice([0, np.pi]))
+        # Centre of the model's footprint over (x, y), its bottom at z0.
+        centre = Vector(((low[0] + high[0]) / 2 * scale[0], (low[1] + high[1]) / 2 * scale[1], low[2] * scale[2]))
+        centre.rotate(rock.rotation_euler)
+        rock.location = Vector((x, y, z0)) - centre
+        scene.collection.objects.link(rock)
+    print("FFT: rocks", len(rocks))

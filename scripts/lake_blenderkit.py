@@ -19,7 +19,15 @@ ASSETS = {
     "stone": "2bf4075b-15ee-49d5-b9b9-d43aa3fb1c9a",
     "hdri": "d7116c15-2dfe-420f-beca-451dddfe4f54",
     "brick": "5155acdb-f4fb-43ea-8fcb-f32a02a0cf03",
+    # Models: each loaded as a collection.
+    "tree": "f2fe9692-6902-46ce-91a2-ce88934aad42",
+    "plant": "a459e09d-fc97-4cea-ad69-1dc3e1903b81",
+    "grass_patch": "be15a574-a12c-4e1b-abf9-c57be20a8898",
+    "rock_water": "a7094891-62b0-4a55-801e-c9c41f69ac16",
+    "rock_hill_a": "b2f6f8b2-72d3-4444-9bcf-da74d10e0417",
+    "rock_hill_b": "11e7b11c-87ac-4aa0-b2da-aa3b00ced7ad",
 }
+MODELS = {"tree", "plant", "grass_patch", "rock_water", "rock_hill_a", "rock_hill_b"}
 VERSION = "v3.21.9.261203"
 ARCHIVE = f"blenderkit-{VERSION}.zip"
 CACHE = Path(bpy.utils.user_resource('DATAFILES')) / "fft-blenderkit"
@@ -78,6 +86,16 @@ def load_assets(roles=("grass", "mud", "rock", "hdri")):
             download(grant["filePath"], path)
         if role == "hdri":
             result[role] = bpy.data.images.load(str(path), check_existing=True)
+        elif role in MODELS:
+            # Every object of the model, in one collection that is not linked to the scene
+            # (the caller instances it).
+            with bpy.data.libraries.load(str(path), link=False) as (available, requested):
+                requested.objects = list(available.objects)
+            collection = bpy.data.collections.new(role)
+            for obj in requested.objects:
+                if obj is not None and obj.type in ('MESH', 'EMPTY'):
+                    collection.objects.link(obj)
+            result[role] = collection
         else:
             with bpy.data.libraries.load(str(path), link=False) as (available, requested):
                 names = [n for n in available.materials if not n.startswith(".")]

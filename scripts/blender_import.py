@@ -51,10 +51,11 @@ def add_object(name, data):
 
 
 # One object per body: unit sphere (scaled by the cached radius) or unit cube (scaled by size).
-# The showcase's tower bricks (bond group tower*) are drawn as whole meshes by lake_render.
+# The showcase's tower bricks (bond group tower*) are drawn as whole meshes by lake_render,
+# its trees (fixed bodies tree-*, the trunks) as the BlenderKit pine.
 objects = {}
 for b in scene_data['bodies']:
-    if b.get('bond_group', '').startswith('tower'):
+    if b.get('bond_group', '').startswith('tower') or b['id'].startswith('tree-'):
         continue
     if b['shape'] == 'sphere':
         data = mesh(b['id'], lambda bm: bmesh.ops.create_uvsphere(bm, u_segments=32, v_segments=16, radius=1))
@@ -113,8 +114,9 @@ if showcase:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import lake_render
     run = Path(args[1]).resolve().parent
-    lake_render.build_terrain(run, scene, add_object, material)
+    lake_render.build_terrain(run, scene, add_object, material, scene_data)
     lake_render.build_towers(run, add_object, scene_data, cache, scene)
+    lake_render.build_trees(run, scene_data, cache, scene)
     if scene_data.get('water') and cache.get('module', 'all') in ('fluid', 'all'):
         spacing = scene_data['water']['material']['smoothing_radius'] / 2
         lake_render.animate_water(run / 'water.bin', scene, spacing, add_object, material, len(cache['frames']))

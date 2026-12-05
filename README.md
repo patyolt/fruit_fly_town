@@ -1102,9 +1102,14 @@ Open `build/dev/fft_app scenes/four_rivers.json` and press **Play**. The
 catchment is 220 m across, rising from a flat southwestern meadow (reserved
 for the towers) to a 26–30 m rocky ridge in the west and northwest. Rivers run
 nearly level with their banks. The 12 m wide west river slows on an almost flat
-reach, falls 10 m from a rock lip into an 18 × 14 m plunge pool, then passes
+reach, falls 10 m from a horseshoe rock lip into an 18 × 14 m plunge pool, then passes
 through an 8 m outlet into the central 80 × 56 m lake (7 m deep, with a 10 m
-drain pit at the centre). Three 6 m wide rivers enter from the north, northeast
+drain pit at the centre). The brink curves 4 m upstream at its centre, with a
+steep rock face over a 0.75 m horizontal transition into the plunge gorge.
+Forty waterside rocks and sixty hillside boulders are bedded into the terrain,
+so rigid bodies and PBF water collide with them. Their ellipsoid transforms are
+exported in `terrain.json` for rock models; tower sites and the fruit route stay clear.
+Three 6 m wide rivers enter from the north, northeast
 and southeast. At 0.2 m particle spacing the scene holds about 2 million PBF
 particles; rectangular river heads span each channel's cross-section, and the
 terrain applies the water's ground friction, so the rivers stay full. The
@@ -1122,11 +1127,20 @@ Each of the seven brick towers has a fruit on a window sill, and flies of very
 different sizes and weights come for it: light thrusters, medium drifters and,
 at three towers, drifters of 100–150 t that break through the sill and bring the
 tower down. A lighter-than-water fruit rolls down the northwestern hillside into
-the lake and floats.
+the lake and floats. The five meadow houses stand in a zigzag across the meadow.
+About 25 pines on the open hills are fixed rigid bodies (`tree-<k>`: a box trunk
+from the ground to the crown; the crowns have no collider), well away from the
+houses, the flies' approaches and the fruit's path.
 
 On its first showcase import Blender installs and enables BlenderKit, then
-downloads the requested grass, rock, mud and HDRI into its per-user datafiles
+downloads the requested materials, models and HDRI into its per-user datafiles
 cache. Internet access is needed for uncached assets. An existing installation
 is reused. To supply the installer locally set `FFT_BLENDERKIT_ZIP` to the full
-path of the official add-on ZIP visible to Blender. Light moss uses a local
-material. The wood, stone, pavement and brick IDs are reserved for the town.
+path of the official add-on ZIP visible to Blender. The ground blends the
+BlenderKit grass (its anti-tiling on), mud (also a strip at the waterline), rock
+and, on the banks, light moss (the grass images, lightened) with BlenderKit
+stones; pavement roads join the meadow houses. Rock models are drawn over the
+terrain's boulders, the pine over every `tree-*` body. Rendering only (no effect
+on the simulation): pavement roads, 3D grass (BlenderKit garden-grass tufts
+scattered by geometry nodes on open grass away from the houses, patchier towards
+water, rock and roads) and wild grass clumps where the grass thins out.

@@ -14,6 +14,11 @@ class LakeTerrain {
     Vec3 velocity;
     Cover cover;
   };
+  struct Boulder {
+    double x, y, z0, a, b, c, yaw;
+    int kind;  // 0 waterside, 1 hillside; yaw in radians, lengths in metres.
+  };
+  static const std::vector<Boulder>& rocks();
   static Sample sample(double x, double y);
   static const std::vector<float>& heights();
   // Height of the collision mesh (the triangles of heights(), southwest-northeast diagonals)

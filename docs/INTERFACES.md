@@ -244,7 +244,16 @@ A saved showcase run includes `terrain.json`, generated in C++ for Blender.
 It stores `width` samples per axis, `cell` in metres, `radius` in metres,
 row-major vertex elevations `z` (x fastest, origin at -radius on both axes),
 and one `cover` per cell (0 grass, 1 mud, 2 moss, 3 rock). Each cell uses the
-southwest-to-northeast diagonal. Blender reconstructs the visible water surface
+southwest-to-northeast diagonal. `rocks` is an array of
+`[x, y, z0, a, b, c, yaw, kind]` rows: metres, yaw in radians about +Z,
+with horizontal half-axes `a >= b` along/across yaw and vertical half-axis `c`.
+`z0` is the original bed at the centre minus `0.3*c`; the crown is `z0+c`.
+Kind 0 is waterside (40 rocks), kind 1 hillside (60 boulders). Placement uses a
+fixed integer seed. The ellipsoid caps, with rounded buried seams/shoulders,
+are already sculpted into `z` and marked rock in `cover`; render models use
+these transforms without adding separate physics bodies. Older exports may omit
+`rocks`. `LakeTerrain::rocks()` returns the same rows as typed boulders.
+Blender reconstructs the visible water surface
 from the existing `FFTWATR1` samples in `water.bin` on each timeline frame.
 
 Optional top-level `"towers": true` (only with this terrain) adds the seven tower houses of
@@ -254,6 +263,9 @@ Optional top-level `"towers": true` (only with this terrain) adds the seven towe
 `bond_strength` > 0 each tower is a mortar-bonded cluster (docs/RIGID_BODY.md 10). About
 60 000 bodies; a saved `scene.json` lists them as ordinary bodies (and no `towers` key).
 Blender draws bodies of a `tower*` bond group as two meshes (bricks, timber) moved per frame.
+In the showcase, fixed rigid box bodies with ids `tree-<k>` are tree trunks: Blender draws
+the BlenderKit pine on each instead of the box, standing on the box's base, turned by its
+rotation and scaled so that the box height is 45% of the tree's height.
 
 A showcase run whose towers are not physical includes `towers.json` from `TowerTown` (seven tower houses,
 five on the southwest meadow, two on the east bank): `towers` (centre `x`, `y`,

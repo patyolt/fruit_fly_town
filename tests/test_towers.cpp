@@ -95,6 +95,104 @@ int main(int argc, char** argv) {
               "Tower footprints overlap");
     }
   }
+  // Boulders are terrain geometry, with the same public list used by Blender.
+  int rockCounts[2]={0,0};
+  const auto& stones=LakeTerrain::rocks();
+  for (const auto& rock : stones) {
+    require(rock.kind==0 || rock.kind==1,"Unknown rock kind");
+    ++rockCounts[rock.kind];
+    require(rock.a>= (rock.kind==0 ? .5 : .8) && rock.a<= (rock.kind==0 ? 1.3 : 2.5) &&
+            rock.b>=.6*rock.a && rock.b<=rock.a &&
+            rock.c>= (rock.kind==0 ? .35 : .5) && rock.c<= (rock.kind==0 ? .8 : 1.6),
+            "Rock axes outside contract");
+    auto crown=LakeTerrain::sample(rock.x,rock.y);
+    require(near(crown.bed,rock.z0+rock.c,1e-8),"Rock crown must raise the ground");
+    require(crown.cover==LakeTerrain::Rock,"Rock footprint cover");
+    require(std::hypot(rock.x,rock.y)<LakeTerrain::radius-6,"Rock outside inner disc");
+    for (const auto& tower : town.towers)
+      require(std::hypot(rock.x-tower.x,rock.y-tower.y)>=30,"Rock near tower");
+    double routeDistance=std::abs((rock.x+46)*(-15.9)-(rock.y-38.6)*33.6)/std::hypot(33.6,15.9);
+    require(routeDistance>=6,"Rock on rolling fruit route");
+    require(std::hypot(rock.x,rock.y)>9,"Rock in lake drain");
+    // Check every nearby collision vertex against its analytic bed and neighbours.
+    int cx=int(std::round((rock.x+110)/.5)), cy=int(std::round((rock.y+110)/.5));
+    int reach=int(std::ceil(rock.a/.5))+2;
+    const auto& grid=LakeTerrain::heights();
+    for (int j=cy-reach;j<=cy+reach;++j) for (int i=cx-reach;i<=cx+reach;++i) {
+      int n=j*LakeTerrain::width+i;
+      double h=grid[n], x=i*.5-110, y=j*.5-110;
+      require(near(h,LakeTerrain::sample(x,y).bed,2e-6),"Collision grid omitted rock geometry");
+      double low=1e9,high=-1e9;
+      for (int delta : {-1,1,-LakeTerrain::width,LakeTerrain::width}) {
+        low=std::min(low,double(grid[n+delta])); high=std::max(high,double(grid[n+delta]));
+      }
+      require(h-high<.45 && low-h<.45,"One-cell spike or pit near rock");
+    }
+  }
+  require(rockCounts[0]==40 && rockCounts[1]==60,"Expected waterside/hillside rock counts");
+  std::cout << "Boulders: " << rockCounts[0] << " waterside, " << rockCounts[1] << " hillside\n";
+  constexpr double channels[][5]={{-1,0,6,42,1.6},{-.2,.9797958971132712,3,30,1.1},
+      {.64,.7683749084919419,3,33,1.1},{.76,-.6499230723708769,3,35,1.1}};
+  for (const auto& river : channels) {
+    for (const auto& rock : stones) {
+      double t=rock.x*river[0]+rock.y*river[1];
+      double lateral=std::abs(-rock.x*river[1]+rock.y*river[0]-1.5*std::sin((t-42)*.075));
+      if (t<river[3]-7) continue;
+      require(lateral>=river[2],"Rock centre in wet channel");
+      if (river[0]==-1 && t<84)
+        require(lateral>=13,"Rock in waterfall lip, gorge, pool or outlet");
+      if (t>100) require(lateral>river[2]+6,"Rock at river head");
+      if (rock.kind==1) require(lateral>river[2]+9,"Hillside boulder on river bank");
+    }
+    // Core wet width remains open, including the inlet cross-section. Use the
+    // triangle normal offset used by seed(), not only the analytic terrain bed.
+    for (double t=river[3];t<=106.5;t+=.5) {
+      if (river[0]==-1 && t>72 && t<79) continue; // the deliberate waterfall face
+      double bend=1.5*std::sin((t-42)*.075);
+      double wetWidth=river[0]==-1 && t<73.5 ? 4 : river[2];
+      for (double across=-wetWidth+1;across<=wetWidth-1;across+=.5) {
+        double x=t*river[0]-(bend+across)*river[1];
+        double y=t*river[1]+(bend+across)*river[0];
+        auto wet=LakeTerrain::sample(x,y);
+        Vec3 normal;
+        double floor=LakeTerrain::surfaceAt(x,y,normal);
+        require(wet.surface-floor>.1/normal.z(),"Rock blocks river seeding clearance");
+      }
+    }
+  }
+  for (double y=-25;y<=25;y+=.5) for (double x=-37;x<=37;x+=.5) {
+    if (std::hypot(x/40,y/28)>.9) continue;
+    auto wet=LakeTerrain::sample(x,y);
+    Vec3 normal;
+    double floor=LakeTerrain::surfaceAt(x,y,normal);
+    require(wet.surface-floor>.1/normal.z(),"Rock blocks lake seeding clearance");
+  }
+  for (const auto& inlet : LakeTerrain::inlets()) {
+    Vec3 sideways(-inlet.direction.y(),inlet.direction.x(),0), normal;
+    for (double across=-inlet.halfWidth;across<=inlet.halfWidth;across+=.25) {
+      Vec3 p=inlet.nozzle+across*sideways;
+      double floor=LakeTerrain::surfaceAt(p.x(),p.y(),normal);
+      // The buried source shoulders already meet the outer nozzle corners.
+      // Rocks must leave every nozzle collision cell unchanged, including those
+      // shoulders; the flat nozzle core retains its original ~10 cm clearance.
+      for (const auto& rock : stones)
+        require(std::hypot(p.x()-rock.x,p.y()-rock.y)>rock.a+std::sqrt(2.)*LakeTerrain::cell,
+                "Rock affects an inlet collision cell");
+      if (std::abs(across)<=1)
+        require(p.z()-inlet.radius-floor>.08/normal.z(),"Rock blocks inlet core");
+    }
+  }
+  auto terrainFile=std::filesystem::temp_directory_path()/"fft_test_terrain_rocks.json";
+  LakeTerrain::writeMesh(terrainFile.string());
+  nlohmann::json terrainData;
+  { std::ifstream in(terrainFile); in>>terrainData; }
+  require(terrainData["rocks"].size()==stones.size(),"Missing exported rocks");
+  for (size_t i=0;i<stones.size();++i) {
+    const auto& r=stones[i];
+    require(terrainData["rocks"][i]==nlohmann::json::array({r.x,r.y,r.z0,r.a,r.b,r.c,r.yaw,r.kind}),
+            "Rock export differs from terrain accessor");
+  }
+  std::filesystem::remove(terrainFile);
   // Check every box, including timber/timber contacts, in tower coordinates.
   // All bearing faces are horizontal; yaw is removed before testing plan overlap.
   constexpr double slop=1e-4, eps=1e-8;
@@ -189,7 +287,8 @@ int main(int argc, char** argv) {
   }
   // Terrain contact: a box dropped on the showcase terrain comes to rest on its collision mesh,
   // on a tower pad and on a 20 degree slope (placed along the slope; static friction holds it).
-  for (Vec3 at : {Vec3(-62,-43,0), Vec3(-43,55,0)}) {
+  // Use the clear slope at y=57; the old y=55 fixture now meets a sculpted boulder.
+  for (Vec3 at : {Vec3(-60,-38,0), Vec3(-43,57,0)}) {
     Scene s;
     s.lakeTerrain=true, s.timestep=1./240, s.solver_iterations=10;
     Vec3 n;
