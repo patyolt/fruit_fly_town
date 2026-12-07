@@ -1,6 +1,15 @@
 """Build a Blender scene from one saved run (scene.json + animation.json). Started by fft_app.
 
 blender --factory-startup --python scripts/blender_import.py -- scene.json animation.json [--render OUTDIR]
+    [--frames A B] [--camera X Y Z TX TY TZ] [--samples N] [--cpu] [--sky] [--river-water]
+
+--frames renders only frames A..B; --camera places a perspective camera at X Y Z looking at
+TX TY TZ (the showcase otherwise uses its orthographic overview); --samples sets Cycles' samples;
+--cpu renders with Cycles on the CPU. Showcase water is the clear water of blender_fluid.py
+(blender_look.py; --river-water keeps lake_render's teal material); --sky uses blender_fluid.py's
+sun and physical sky instead of the HDRI, so water, spray and mist look as in the fluid runs.
+A showcase run whose water.bin holds spray parcels (FFTWATR2) also gets droplets and mist
+(blender_spray.py, with the tuned defaults of blender_fluid.py).
 
 Blender only renders here; the scene is authored and simulated in C++. Objects are created
 through bpy.data rather than bpy.ops, so the script works both with a Blender window and in
@@ -20,6 +29,9 @@ with open(args[0]) as f:
 with open(args[1]) as f:
     cache = json.load(f)
 render_dir = args[args.index('--render') + 1] if '--render' in args else None
+frame_range = (int(args[args.index('--frames') + 1]), int(args[args.index('--frames') + 2])) if '--frames' in args else None
+camera_args = [float(a) for a in args[args.index('--camera') + 1:args.index('--camera') + 7]] if '--camera' in args else None
+samples = int(args[args.index('--samples') + 1]) if '--samples' in args else 32
 
 COLORS = {'fruit': (.8, .08, .025), 'fly': (.08, .12, .18), 'rigid': (.36, .15, .045)}
 
@@ -120,11 +132,37 @@ if showcase:
     if scene_data.get('water') and cache.get('module', 'all') in ('fluid', 'all'):
         spacing = scene_data['water']['material']['smoothing_radius'] / 2
         lake_render.animate_water(run / 'water.bin', scene, spacing, add_object, material, len(cache['frames']))
+        import blender_look
+        if '--river-water' not in args:  # the clear water of blender_fluid.py, not the teal tint
+            for m in bpy.data.materials:
+                if m.name.startswith('River water'):
+                    blender_look.make_clear(m)
+            for name in ('Lake and rivers', 'Water surface'):  # as in blender_fluid.py: the water
+                if name in bpy.data.objects:                    # casts no shadow, light reaches the bed
+                    bpy.data.objects[name].visible_shadow = False
+        with open(run / 'water.bin', 'rb') as f:
+            has_spray = f.read(8) == b'FFTWATR2'
+        if has_spray:
+            import blender_spray
+            spray = blender_spray.Spray(run / 'water.bin', scene, add_object, str(run / 'mist'), spacing,
+                                        spread=2.0, anisotropy=.5, density_scale=.02)
+            bpy.app.handlers.frame_change_pre.append(spray.handler)
+    if '--sky' in args:  # blender_fluid.py's sun and physical sky instead of the HDRI
+        sun.data.angle = .05
+        sun.rotation_euler = (.75, .15, .9)
+        import blender_look
+        blender_look.physical_sky(scene, sun)
+    if camera_args:  # replaces lake_render's orthographic overview
+        scene.camera.data.type = 'PERSP'
+        scene.camera.data.lens = 32
+        scene.camera.data.clip_end = 2000
+        scene.camera.location = camera_args[:3]
+        scene.camera.rotation_euler = (Vector(camera_args[3:]) - scene.camera.location).to_track_quat('-Z', 'Y').to_euler()
 
 # Timeline and output size.
 scene.render.fps = cache['fps']
-scene.frame_start, scene.frame_end = 1, cache['frames'][-1]['frame']
-scene.frame_set(1)
+scene.frame_start, scene.frame_end = frame_range or (1, cache['frames'][-1]['frame'])
+scene.frame_set(scene.frame_start)
 scene.render.resolution_x, scene.render.resolution_y = 1280, 720
 
 # Render engine: Cycles on the NVIDIA GPU when available, otherwise EEVEE.
@@ -132,7 +170,12 @@ scene.render.resolution_x, scene.render.resolution_y = 1280, 720
 engines = {e.identifier for e in bpy.types.RenderSettings.bl_rna.properties['engine'].enum_items}
 scene.render.engine = 'BLENDER_EEVEE_NEXT' if 'BLENDER_EEVEE_NEXT' in engines else 'BLENDER_EEVEE'
 prefs = bpy.context.preferences.addons['cycles'].preferences
-for backend in ('CUDA', 'OPTIX'):
+if '--cpu' in args:  # Cycles on the CPU, e.g. while a simulation holds the GPU's memory
+    scene.render.engine = 'CYCLES'
+    scene.cycles.device = 'CPU'
+    scene.cycles.samples = samples
+    scene.cycles.volume_bounces = 16
+for backend in (() if '--cpu' in args else ('CUDA', 'OPTIX')):
     try:
         prefs.compute_device_type = backend
         prefs.refresh_devices()
@@ -141,7 +184,8 @@ for backend in ('CUDA', 'OPTIX'):
                 d.use = d.type == backend
             scene.render.engine = 'CYCLES'
             scene.cycles.device = 'GPU'
-            scene.cycles.samples = 32
+            scene.cycles.samples = samples
+            scene.cycles.volume_bounces = 16  # spray clouds are optically thick (as in blender_fluid.py)
             print('FFT: Cycles on', backend)
             break
     except (TypeError, RuntimeError):

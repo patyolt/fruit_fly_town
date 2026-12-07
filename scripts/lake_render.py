@@ -413,13 +413,17 @@ def animate_water(path, scene, spacing, add_object, material, frame_count):
     # Index the existing water.bin stream once. Only the displayed frame lives in Blender.
     offsets = []
     with path.open("rb") as stream:
-        if stream.read(8) != b"FFTWATR1":
+        magic = stream.read(8)
+        if magic not in (b"FFTWATR1", b"FFTWATR2"):
             raise ValueError("Invalid water.bin header")
         end = path.stat().st_size
         while stream.tell() < end:
             n, = struct.unpack("<I", stream.read(4))
             offsets.append((stream.tell(), n))
             stream.seek(n*14, 1)
+            if magic == b"FFTWATR2":  # then the spray parcels of the frame, 22 bytes each
+                k, = struct.unpack("<I", stream.read(4))
+                stream.seek(k*22, 1)
         if stream.tell() != end or len(offsets) != frame_count:
             raise ValueError("Incomplete water.bin for this animation")
     water = material("River water", (.26,.58,.65))

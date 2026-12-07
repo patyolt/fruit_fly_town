@@ -8,13 +8,14 @@ namespace {
 // 45 degrees up towards the centre, arcing in to land near it. The nozzles sit about 0.4 m
 // below the settled lake surface (about -0.45 m); like the river heads they are fed by the
 // lakebed intake.
-std::vector<Fountain> lakeFountains() {
+// `scale` multiplies both speeds (the scene's "lake_jet_scale").
+std::vector<Fountain> lakeFountains(double scale) {
   constexpr double nozzleZ = -.85;
   std::vector<Fountain> out;
   Fountain centre;
   centre.nozzle = Vec3(0, 0, nozzleZ);
   centre.direction = Vec3::UnitZ();
-  centre.speed = 17;  // v^2 / 2g = 14.7 m
+  centre.speed = 17 * scale;  // v^2 / 2g = 14.7 m
   centre.radius = .5;
   out.push_back(centre);
   constexpr double pi = 3.14159265358979323846;
@@ -23,7 +24,7 @@ std::vector<Fountain> lakeFountains() {
     Fountain f;
     f.nozzle = Vec3(13 * std::cos(a), 13 * std::sin(a), nozzleZ);
     f.direction = Vec3(-std::cos(a), -std::sin(a), 1).normalized();
-    f.speed = 11;  // range v^2 / g = 12.3 m, apex 3.1 m
+    f.speed = 11 * scale;  // range v^2 / g = 12.3 m, apex 3.1 m
     f.radius = .3;
     out.push_back(f);
   }
@@ -90,7 +91,7 @@ SceneWater::SceneWater(const Scene& scene, SoftFruits* fruits) : setup(*scene.wa
     solver->setHeightfield(LakeTerrain::heights(), LakeTerrain::width, -LakeTerrain::radius, LakeTerrain::cell);
     LakeTerrain::seed(*solver);
     for (const Fountain& f : LakeTerrain::inlets()) inlets.emplace_back(f,s);
-    for (const Fountain& f : lakeFountains()) inlets.emplace_back(f,s);
+    for (const Fountain& f : lakeFountains(setup.lakeJetScale)) inlets.emplace_back(f,s);
   } else for (double x = setup.waterMin.x() + s / 2; x < setup.waterMax.x(); x += s)
     for (double y = setup.waterMin.y() + s / 2; y < setup.waterMax.y(); y += s)
       for (double z = setup.waterMin.z() + s / 2; z < setup.waterMax.z(); z += s) {
@@ -107,6 +108,9 @@ SceneWater::SceneWater(const Scene& scene, SoftFruits* fruits) : setup(*scene.wa
         }
         if (free) solver->addParticle(p);
       }
+  // Breakup into spray and mist, as in fft_fluid_render: free slots after the water.
+  solver->spray = setup.spray;
+  if (setup.spray.enabled) solver->addFreeSlots(setup.spraySlots >= 0 ? size_t(setup.spraySlots) : solver->size());
   if (fruits)
     for (auto* mesh : fruits->meshes()) solver->addDeformable(*mesh);
   fountain = std::make_unique<FountainEmitter>(setup.fountain, s);

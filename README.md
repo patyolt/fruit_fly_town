@@ -678,6 +678,96 @@ every resolution; the current toward the drain carries it there at the finest on
 it rides on the grate. Reconstructing the surfaces takes longer than simulating at the
 finest resolution, and the runs are large (particles + meshes for 301 frames).
 
+### Spray and mist (breakup model)
+
+With `"spray": {"enabled": true}` in a fluid scene (docs/INTERFACES.md lists all constants),
+coherent water can break into droplets, spray and mist, conserving mass and momentum exactly.
+Every particle carries a mass, a droplet diameter d, a reservoir of breakup energy E_b and a
+class: liquid (a PBF particle), or a spray parcel that stands for w equal drops of diameter d.
+Parcels use pre-allocated free particle slots (`spray.slots`). The PBF constraint is mass
+weighted, so light liquid particles move more.
+
+- **Surface.** The exposed area of a liquid particle is A = c |∇c| m/ρ₀, with c the colour
+  field (walls count as liquid). c is calibrated on a flat surface, so A is independent of
+  resolution (a ball's area within 7% at h = 0.1 and 0.05 m). Surface tension σ = 0.072 N/m
+  is CSF: F = σ κ A n.
+- **Energy.** dE_b/dt = η_a (1 − We_c/We)₊ · drag power − E_b / t_relax, plus η_c of the
+  impact energy when water lands on water or a solid. For bulk liquid that is the kinetic
+  energy the PBF step actually removed from the particle (less the step's ½m|g dt|²). Drag uses Schiller–Naumann C_D in still
+  (or moving) air, a = −(3ρ_a C_D / (8ρ_w r))|U|U with r the radius of one droplet. Drag is
+  integrated in substeps, exactly for a frozen rate, with a predictor–corrector. Parcels move by
+  ∫U dt, so mist travels its stopping distance. The drag power is the kinetic energy the drag
+  actually removed. Below We_c it feeds nothing: surface tension holds the load elastically.
+  η_a = 0.01 comes from Pilch–Erdman breakup times. The audit and validation, which found that
+  the liquid–liquid impact input drives the mist (not the drag), are in
+  `docs/validation/spray_drag/README.md` (`fft_spray_study`).
+- **Breakup.** Exposed (thin or stretched) liquid sheds mass when We_a > 12 or the splash
+  parameter K = We·Oh^-0.4 > 657. Mundo et al. give Oh·Re^1.25 > 57.7, which is the same as
+  K > 57.7^1.6. The target size is d_stable = We_c σ/(ρ_a U²), or, for parcels hitting liquid or
+  a solid, the impact size d (K_crit/K)^(1/1.2). Bulk liquid uses only d_stable: a PBF particle
+  is not a drop, so K with its diameter has no meaning. The mass shed is limited by the energy:
+  each kg costs 6σ/(ρ d) of new surface, plus the kinetic energy of the parent–child velocity
+  split. A parcel splits into N ≤ min((d/d_target)³, max_children) drops (not rounded up), one numerical
+  split at a time with Δv = L Δx (L the velocity gradient), and only if the surface and
+  kinetic energy fit the budget. Drops never get smaller than `min_diameter` (10 µm).
+  They never get larger than d_max either (next point).
+  Detached water leaves with the local liquid velocity (kernel average over the neighbours),
+  not with the particle's own. A single PBF particle can carry a brief correction spike, for
+  example where the pump inserts water. A droplet keeping that spike flew at 11 m/s from a
+  4 m/s fountain. The spike's momentum stays in the liquid.
+- **Largest droplet.** A falling drop is stable up to about d_max = 3 l_c ≈ 8.1 mm, with
+  l_c = √(σ/((ρ_w − ρ_a) g)) = 2.71 mm the capillary length. At terminal velocity drag
+  balances weight, ½ρ_a U² C_D πd²/4 = (ρ_w − ρ_a) g πd³/6, so We = ρ_a U² d/σ =
+  (4/3) d²/(C_D l_c²), and We = We_c gives d_max = l_c √(3 We_c C_D / 4). With We_c = 12
+  (diameter based, as above) and C_D ≈ 1 (an 8 mm drop falls at about 9.2 m/s,
+  Gunn–Kinzer) that is 3 l_c. The literature agrees: capillary-gravity wave stability gives
+  about 8.5 mm (Komabayasi et al.); drops up to about 10 mm survive in the lab only briefly;
+  Villermaux & Bossa (2009) find that drops of 6 mm and more shatter, about the largest
+  raindrops observed. Radius-based papers quote We_c ≈ 4–6; this is the same criterion. A
+  parcel whose d exceeds d_max (from coalescence, a whole particle detaching, or a splash)
+  becomes w' = w (d/d_max)³ drops of d_max, with the same mass and velocity, and the shedding
+  and splash target sizes are capped at d_max. The new surface, at most 6σ/(ρ d_max) ≈
+  0.054 J/kg, is not charged to E_b. d_max follows `weber_critical` and the scene's gravity
+  unless `max_diameter` (m) is set; without gravity there is no limit. Before this limit the
+  four-rivers scene carried several tonnes of water in "drops" larger than 5 cm.
+- **Solids.** Droplets that touch a solid or the ground wet it and stop sliding along it (they
+  keep only their motion normal to the surface). Without this, small parcels slid metres
+  across the ground.
+- **Reintegration.** A parcel deposits its mass and momentum into the liquid near it (spread
+  over the neighbours' kernel weights) when it touches the liquid or enters dense water and is
+  not receding. Above the splash threshold, part of it bounces back. Dense, calm spray
+  becomes liquid again, and so does a film on a solid that holds at least half a particle.
+  Parcels coalesce in pairs (O'Rourke, K = π(r_i + r_j)²|Δv|E).
+- **Output.** `water.bin` (`FFTWATR2`) holds the liquid and the parcels; run.json has the
+  mass budget per frame (liquid, droplets, mist, drained: the sum stays constant).
+  `blender_fluid.py` renders the liquid as the refractive mesh, drops ≥ 1 mm as refractive
+  spheres, and the rest as a white scattering volume. Its extinction is σ_ext = 2 Σ w πd²/4
+  per volume, written as OpenVDB per frame. The rendered density is 2% of that by default
+  (`--mist-density`), because each parcel packs its drops within a few centimetres and at
+  the physical value it renders as an opaque cloud hiding the jet. Spread, anisotropy and
+  density were tuned by eye on the spray fountain. `--sky` adds a physical sky for
+  reflections. Example:
+  `blender --background --python scripts/blender_fluid.py -- RUN --render OUT --sky`.
+
+Tests (`tests/test_spray.cpp`, CPU and GPU): a still pool does not fragment; a drop falling
+in vacuum does not break up; 4 mm drops break up at 30 m/s and not at 5 m/s; a stretched jet
+forms drops; a jet into a pool splashes; d_max is 3 l_c = 8.13 mm and a 5 cm parcel splits
+into d_max drops with its mass and velocity unchanged (no limit without gravity); drops returning to a pool rejoin it with their exact
+mass; a closed fountain keeps its mass. Single droplets from 10 µm to 4 mm decay and travel as
+the drag law says (within 2%). A 1 mm drop reaches its Schiller–Naumann terminal velocity. Drag
+work and impulse equal the kinetic energy and momentum lost. Vacuum and subcritical drops gather
+no aerodynamic energy. The reservoir ledger closes in a jet hitting a pool. Test scenes: `scenes/fountain_spray.json` (4 m/s jet)
+and `scenes/waterfall_spray.json` (a 1.4 m waterfall into a small pool). 4 s at h = 0.1 m,
+about 2.1 ms/step on the GPU; the total mass stays constant (760.565 / 713.030 kg).
+
+Bulk liquid no longer uses K_crit; parcels hitting surfaces still do. In the fountain study
+(`fft_spray_study fountain`, 3 s, h = 0.1) the spray fraction is 0.08 / 0.03 (CPU / GPU) at
+3 m/s and 0.33–0.46 at 6 m/s, with d32 1.5–3.7 mm and no mist below 50 µm. Before the impact
+correction it was 0.33–0.41 with mist. See `docs/validation/spray_drag/README.md`.
+Sheets and jets thinner than ~5 particles follow the PBF cohesion's dt scaling ([sticky
+water](#sticky-water-and-cohesion)), not the spray model: a 3 × 3 stretched jet gives 1.0 spray
+at dt = 1/240 and 0.39 at 1/480, while 5 × 5 and 7 × 7 jets give 0–6 % at any dt.
+
 ## 5. The deformable labs: `fft_deform` and `fft_deform_fluid`
 
 Two standalone apps for the deformable-fruit solvers, the test benches of soft fruit (which
@@ -1132,6 +1222,24 @@ writes about 0.9 GB of water frames per simulated second. The lakebed intake ret
 Use **Simulate and open in Blender** to inspect the textured terrain and scrub
 the water animation. Headless simulation uses
 `build/dev/fft_sim scenes/four_rivers.json all` (`fluid` leaves out the flies and biting).
+`FFT_RUNS_DIR=/mnt/d/fft_runs build/dev/fft_sim ...` writes the run folder there instead of
+`runs/` (a run of this scene is large). The scene's `water` section can add `"spray"`
+(breakup into droplets and mist, see "Spray and mist") and `"lake_jet_scale"` (factor on the
+lake jets' speeds); top-level `"terrain_options": {"waterfall_drop": 15}` changes the west
+waterfall's 10 m drop (docs/INTERFACES.md).
+
+The two spray runs of the report are water-only variants of this scene (no bodies, towers or
+flies; 241 frames = 8 s): `scenes/four_rivers_spray_coarse.json` (h = 0.4 m, 400k spray
+slots; 2.0 M particles, ~5 min on an RTX GPU, 6.5 GB `water.bin`) and
+`scenes/four_rivers_spray_fine.json` (h = 0.3 m, epsilon 1500 (0.1/h)^2, 120 steps/s,
+900k slots, 15 m waterfall, lake jets x1.25; 4.8 M particles, ~19 min, 16 GB `water.bin`).
+Simulate with `FFT_RUNS_DIR=<big disk> build/dev/fft_sim scenes/four_rivers_spray_fine.json fluid`.
+The run still contains `towers.json` (the static tower model); rename it so the water-only
+render does not draw towers. Then render frames with
+`blender --background --factory-startup --python scripts/blender_import.py -- <run>/scene.json
+<run>/animation.json --render <run>/video --frames A B --camera 40 -70 40 -25 0 3 --sky --samples 48`.
+Blender's memory grows by ~0.3 GB per frame here (spray points and mist volume), so render
+in chunks of about 10 frames.
 
 Each of the seven brick towers has a fruit on a window sill, and flies of very
 different sizes and weights come for it: light thrusters, medium drifters and,

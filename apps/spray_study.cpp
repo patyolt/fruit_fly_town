@@ -1,0 +1,509 @@
+// Quantitative study of the spray model's drag, fragmentation and energy budget (no rendering).
+// Prints markdown tables. Usage: fft_spray_study [experiment ...] [--gpu]
+// Experiments: decay terminal breakup vacuum timestep shielding jet pool fountain resolution sizes
+// (default: all). docs/validation/spray_drag/README.md describes them and keeps the results.
+#include "fft/model/FountainEmitter.hpp"
+#include "fft/solvers/FluidSolver.hpp"
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+using fft::FluidSolver;
+using fft::Vec3;
+namespace L = fft::pbf;
+
+namespace {
+constexpr double kRhoW = 1000, kRhoA = 1.2, kMuA = 1.8e-5, kSigma = .072;
+const Vec3 kGravity(0, 0, -9.81);
+bool gpu = false;
+
+// ------------------------------------------------------------------ reference physics (double)
+double dragFactor(double re) { return re < 1000 ? 1 + .15 * std::pow(re, .687) : .44 / 24 * re; }
+// k = |a| / |U| for one sphere: 18 mu f / (rho_w d^2) = (3 rho_a C_D / (4 rho_w d)) |U|
+double dragRate(double u, double d) { return 18 * kMuA * dragFactor(kRhoA * u * d / kMuA) / (kRhoW * d * d); }
+double dragC(double u, double d) {  // C in a = -(C / r) |U| U
+  double re = kRhoA * u * d / kMuA, cd = 24 / re * dragFactor(re);
+  return 3 * kRhoA * cd / (8 * kRhoW);
+}
+// Speed and distance after time T from U0 (no gravity), RK4 with steps far below 1/k.
+std::pair<double, double> referenceDecay(double d, double u0, double T) {
+  double u = u0, x = 0, t = 0;
+  auto f = [&](double s) { return -dragRate(s, d) * s; };
+  while (t < T) {
+    double h = std::min(T - t, .01 / dragRate(u, d));
+    double k1 = f(u), k2 = f(u + .5 * h * k1), k3 = f(u + .5 * h * k2), k4 = f(u + h * k3);
+    x += h * (u + h * (k1 + k2 + k3) / 6);  // third-order accurate distance, enough here
+    u += h * (k1 + 2 * k2 + 2 * k3 + k4) / 6;
+    t += h;
+  }
+  return {u, x};
+}
+double terminalSpeed(double d) {  // k(U) U = g (1 - rho_a / rho_w)
+  double lo = 0, hi = 50, g = 9.81 * (1 - kRhoA / kRhoW);
+  for (int it = 0; it < 200; ++it) {
+    double mid = .5 * (lo + hi);
+    (dragRate(mid, d) * mid < g ? lo : hi) = mid;
+  }
+  return .5 * (lo + hi);
+}
+double splashSize(double u) {  // K = We Oh^-0.4 = 657 at impact speed u
+  double lo = 1e-7, hi = 1;
+  for (int it = 0; it < 200; ++it) {
+    double d = std::sqrt(lo * hi), we = kRhoW * u * u * d / kSigma, oh = 1e-3 / std::sqrt(kRhoW * kSigma * d);
+    (we * std::pow(oh, -.4) > 657 ? hi : lo) = d;
+  }
+  return std::sqrt(lo * hi);
+}
+
+// ------------------------------------------------------------------ helpers
+std::unique_ptr<FluidSolver> makeSolver(double h = .1) {
+  fft::FluidMaterial m;
+  m.smoothing_radius = h;
+  auto s = std::make_unique<FluidSolver>(m, gpu ? FluidSolver::Device::Gpu : FluidSolver::Device::Cpu);
+  s->spray.enabled = true;
+  s->spray.ledger = true;
+  return s;
+}
+void noBreakup(FluidSolver& s) { s.spray.weberCritical = 1e30, s.spray.splashCritical = 1e30; }
+
+
+struct Spray {
+  double mass = 0, liquid = 0, droplets = 0, d32 = 0, dMin = 1e9, dMax = 0, area = 0, kinetic = 0, mist = 0;
+  size_t parcels = 0;
+  Vec3 momentum = Vec3::Zero(), meanVelocity = Vec3::Zero(), meanPosition = Vec3::Zero();
+  std::vector<double> bins;  // spray mass per size bin
+};
+const std::vector<double> kEdges = {0, 10e-6, 20e-6, 50e-6, 100e-6, 200e-6, 500e-6, 1e-3, 2e-3, 5e-3, 1};
+Spray collect(const FluidSolver& s) {
+  Spray r;
+  r.bins.assign(kEdges.size() - 1, 0);
+  double d3 = 0, d2 = 0;
+  for (size_t i = 0; i < s.size(); ++i) {
+    double m = s.masses()[i];
+    Vec3 v = s.velocities()[i];
+    if (s.isActive(i)) {
+      r.liquid += m, r.momentum += m * v, r.kinetic += .5 * m * v.squaredNorm();
+      continue;
+    }
+    if (!s.isSpray(i)) continue;
+    double d = s.diameters()[i], n = m / (kRhoW * M_PI / 6 * d * d * d);
+    r.mass += m, ++r.parcels, r.momentum += m * v, r.kinetic += .5 * m * v.squaredNorm();
+    r.meanVelocity += m * v, r.meanPosition += m * s.positions()[i];
+    r.droplets += n, d3 += n * d * d * d, d2 += n * d * d, r.area += n * M_PI * d * d;
+    r.dMin = std::min(r.dMin, d), r.dMax = std::max(r.dMax, d);
+    if (s.isMist(i)) r.mist += m;
+    for (size_t b = 0; b + 1 < kEdges.size(); ++b)
+      if (d >= kEdges[b] && d < kEdges[b + 1]) r.bins[b] += m;
+  }
+  if (r.mass > 0) r.meanVelocity /= r.mass, r.meanPosition /= r.mass;
+  r.d32 = d2 > 0 ? d3 / d2 : 0;
+  return r;
+}
+double ledger(const FluidSolver& s, int k) { return s.sprayLedger().empty() ? 0 : s.sprayLedger()[k]; }
+Vec3 ledger3(const FluidSolver& s, int k) { return {ledger(s, k), ledger(s, k + 1), ledger(s, k + 2)}; }
+double reservoir(const FluidSolver& s) {
+  double e = 0;
+  for (size_t i = 0; i < s.size(); ++i)
+    if (s.isActive(i) || s.isSpray(i)) e += s.reservoirs()[i];
+  return e;
+}
+// Reservoir closure: change of sum E_b minus the booked flows, relative to the inputs.
+double closure(const FluidSolver& s, double e0) {
+  double in = ledger(s, L::kAeroInput) + ledger(s, L::kLiquidImpactInput) + ledger(s, L::kSolidImpactInput) + ledger(s, L::kSplashInput);
+  double out = ledger(s, L::kRelaxed) + ledger(s, L::kSurfaceSpent) + ledger(s, L::kKineticSpent) + ledger(s, L::kReservoirRemoved);
+  return (reservoir(s) - e0 - (in - out)) / std::max(in, 1e-30);
+}
+std::string histogram(const Spray& r) {
+  std::string out;
+  char buffer[32];
+  for (double b : r.bins) {
+    std::snprintf(buffer, sizeof buffer, "%s%.0f", out.empty() ? "" : "/", r.mass > 0 ? 100 * b / r.mass : 0.0);
+    out += buffer;
+  }
+  return out;
+}
+void ledgerTable(const char* title, const std::vector<std::pair<std::string, const FluidSolver*>>& runs,
+                 const std::vector<double>& e0) {
+  std::printf("\n%s (J unless noted)\n\n| quantity |", title);
+  for (auto& r : runs) std::printf(" %s |", r.first.c_str());
+  std::printf("\n|---|");
+  for (size_t k = 0; k < runs.size(); ++k) std::printf("---|");
+  std::printf("\n");
+  const std::pair<const char*, int> rows[] = {
+      {"drag work", L::kDragWork}, {"aero input (eta_a)", L::kAeroInput}, {"liquid impact input", L::kLiquidImpactInput},
+      {"solid impact input", L::kSolidImpactInput}, {"splash input", L::kSplashInput}, {"relaxed", L::kRelaxed},
+      {"surface spent", L::kSurfaceSpent}, {"child kinetic spent", L::kKineticSpent}, {"reservoir removed", L::kReservoirRemoved},
+      {"surface uncharged (d_max)", L::kSurfaceUncharged}, {"surface freed", L::kSurfaceFreed},
+      {"velocity reassignment KE", L::kReassignKinetic}, {"shed mass, air target (kg)", L::kShedAeroMass},
+      {"shed mass, impact target (kg)", L::kShedImpactMass}, {"whole detachments (kg)", L::kDetachMass},
+      {"parcel breakups by air (count)", L::kBreakAeroCount}, {"parcel breakups by impact (count)", L::kBreakImpactCount},
+      {"breakups at min_diameter (count)", L::kFloorCount}, {"liquid KE change by PBF/solids/XSPH", L::kPbfKinetic},
+      {"liquid KE lost by PBF/solids/XSPH (losers only)", L::kPbfLoss}};
+  for (auto [name, k] : rows) {
+    std::printf("| %s |", name);
+    for (auto& r : runs) std::printf(" %.4g |", ledger(*r.second, k));
+    std::printf("\n");
+  }
+  std::printf("| reservoir now |");
+  for (auto& r : runs) std::printf(" %.4g |", reservoir(*r.second));
+  std::printf("\n| closure residual (rel. to inputs) |");
+  for (size_t k = 0; k < runs.size(); ++k) std::printf(" %.1e |", closure(*runs[k].second, e0[k]));
+  std::printf("\n");
+}
+
+// ------------------------------------------------------------------ experiments
+// 1. Velocity decay of single droplets (no gravity, no breakup) against the quadrature of
+//    dU/dt = -k(U) U; with C_D = 0.44 (Re > 1000) also against U0 / (1 + a U0 t).
+void decay() {
+  std::printf("\n## Velocity decay (no gravity, breakup off, dt = 1/240 s)\n\n");
+  std::printf("| d | U0 | Re0 | C (a = C/r U^2) | k0 dt | t | U sim | U ref | rel. err | x sim | x ref |\n|---|---|---|---|---|---|---|---|---|---|---|\n");
+  for (double d : {10e-6, 50e-6, 200e-6, 1e-3, 4e-3})
+    for (double u0 : {1.0, 10.0, 30.0}) {
+      auto s = makeSolver();
+      noBreakup(*s);
+      s->addParcel({0, 0, 100}, {u0, 0, 0}, 1e-6, d);
+      double dt = 1.0 / 240, t = 0;
+      for (double T : {.05, .25, 1.0}) {
+        while (t < T - 1e-9) s->step(dt, Vec3::Zero()), t += dt;
+        Spray r = collect(*s);
+        auto [u, x] = referenceDecay(d, u0, T);
+        double us = r.meanVelocity.x(), xs = r.meanPosition.x();
+        std::printf("| %.0f um | %.0f | %.3g | %.3g | %.3g | %.2f | %.5g | %.5g | %.1e | %.4g | %.4g |\n", d * 1e6, u0,
+                    kRhoA * u0 * d / kMuA, dragC(u0, d), dragRate(u0, d) * dt, T, us, u, (us - u) / std::max(u, 1e-12), xs, x);
+      }
+    }
+  // Newton regime check of the reference itself
+  double d = 4e-3, u0 = 30, a = 3 * kRhoA * .44 / (4 * kRhoW * d), T = .25;
+  std::printf("\nNewton check (4 mm, 30 m/s, C_D = 0.44 while Re > 1000): U0/(1+a U0 T) = %.4f, quadrature %.4f m/s\n",
+              u0 / (1 + a * u0 * T), referenceDecay(d, u0, T).first);
+}
+
+// 2. Terminal velocity from rest under gravity vs Schiller-Naumann and Gunn & Kinzer (1949).
+void terminal() {
+  std::printf("\n## Terminal velocity (gravity, breakup on, 5 s)\n\n| d | sim | Schiller-Naumann | Gunn-Kinzer | We at v_t |\n|---|---|---|---|---|\n");
+  std::vector<std::pair<double, double>> gk = {{.1e-3, .27}, {.5e-3, 2.06}, {1e-3, 4.03}, {2e-3, 6.49}, {3e-3, 8.06}, {5e-3, 9.09}};
+  for (auto [d, measured] : gk) {
+    auto s = makeSolver();
+    s->addFreeSlots(16);
+    s->addParcel({0, 0, 500}, Vec3::Zero(), 1e-6, d);
+    for (int n = 0; n < 1200; ++n) s->step(1.0 / 240, kGravity);
+    Spray r = collect(*s);
+    double vt = terminalSpeed(d);
+    std::printf("| %.1f mm | %.3f | %.3f | %.2f | %.2f |\n", d * 1e3, -r.meanVelocity.z(), vt, measured, kRhoA * vt * vt * d / kSigma);
+  }
+}
+
+// 3. Aerodynamic breakup in isolation: one parcel moving through still air, no gravity, no solids.
+struct BreakupResult {
+  Spray end;
+  double d32At[4];
+  double dropletsAt[4];
+  double uAt[4];
+};
+void breakupRun(FluidSolver& s, double d0, double u0, double mass, double dt, double T, BreakupResult& out) {
+  s.addFreeSlots(1024);
+  s.addParcel({0, 0, 100}, {u0, 0, 0}, mass, d0);
+  const double marks[4] = {.01, .05, .2, T};
+  double t = 0;
+  for (int k = 0; k < 4; ++k) {
+    while (t < marks[k] - 1e-9) s.step(dt, Vec3::Zero()), t += dt;
+    Spray r = collect(s);
+    out.d32At[k] = r.d32, out.dropletsAt[k] = r.droplets, out.uAt[k] = r.meanVelocity.norm();
+  }
+  out.end = collect(s);
+}
+void breakup() {
+  std::printf("\n## Aerodynamic breakup in isolation (no gravity, still air, dt = 1/240 s, 1 s)\n\n");
+  std::printf("d_stable(U) = We_c sigma / (rho_a U^2); Pilch-Erdman t_b = 5 d sqrt(rho_w/rho_a) / U.\n\n");
+  std::printf("| parcel | d0 | U0 | We0 | d_st(U0) | t_b | d32 @10ms | @50ms | @200ms | @1s | U @1s | d_st(U@1s) | droplets 0 -> 1s | d_min | parcels | size bins %% (<10,20,50,100,200,500um,1,2,5,>5mm) | drag work / KE0 | aero input / KE0 | surface spent / KE0 |\n");
+  std::printf("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n");
+  std::vector<std::pair<std::string, std::unique_ptr<FluidSolver>>> keep;
+  for (double mass : {1e-4, .5})
+    for (double d0 : {2e-3, 4e-3, 8e-3})
+      for (double u0 : {10.0, 20.0, 30.0, 50.0}) {
+        auto s = makeSolver();
+        BreakupResult r;
+        breakupRun(*s, d0, u0, mass, 1.0 / 240, 1, r);
+        double we = kRhoA * u0 * u0 * d0 / kSigma, ke = .5 * mass * u0 * u0, n0 = mass / (kRhoW * M_PI / 6 * d0 * d0 * d0);
+        std::printf("| %s | %.0f mm | %.0f | %.0f | %.2f mm | %.2f ms | %.3g mm | %.3g mm | %.3g mm | %.3g mm | %.2f | %.2f mm | %.3g -> %.3g | %.3g um | %zu | %s | %.3f | %.2e | %.2e |\n",
+                    mass > .01 ? "dense 0.5 kg" : "dilute 0.1 g", d0 * 1e3, u0, we, 12 * kSigma / (kRhoA * u0 * u0) * 1e3,
+                    5 * d0 * std::sqrt(kRhoW / kRhoA) / u0 * 1e3, r.d32At[0] * 1e3, r.d32At[1] * 1e3, r.d32At[2] * 1e3,
+                    r.d32At[3] * 1e3, r.uAt[3], 12 * kSigma / (kRhoA * r.uAt[3] * r.uAt[3]) * 1e3, n0, r.dropletsAt[3],
+                    r.end.dMin * 1e6, r.end.parcels, histogram(r.end).c_str(), ledger(*s, L::kDragWork) / ke,
+                    ledger(*s, L::kAeroInput) / ke, ledger(*s, L::kSurfaceSpent) / ke);
+        if (d0 == 4e-3 && u0 == 30) keep.push_back({mass > .01 ? "dense 4mm 30m/s" : "dilute 4mm 30m/s", std::move(s)});
+      }
+  std::vector<std::pair<std::string, const FluidSolver*>> runs;
+  for (auto& k : keep) runs.push_back({k.first, k.second.get()});
+  ledgerTable("Energy ledger, 4 mm at 30 m/s", runs, {0, 0});
+  // momentum: total change = drag impulse (no gravity)
+  for (auto& k : keep) {
+    Spray r = collect(*k.second);
+    double m = k.first[0] == 'd' && k.first[1] == 'e' ? .5 : 1e-4;
+    Vec3 dp = r.momentum - m * Vec3(30, 0, 0), impulse = ledger3(*k.second, L::kDragImpulse);
+    std::printf("%s: mass %.9g kg (start %.9g), momentum change %.6g N s, booked drag impulse %.6g N s, residual %.1e\n",
+                k.first.c_str(), r.mass + r.liquid, m, dp.x(), impulse.x(), (dp - impulse).norm() / std::max(impulse.norm(), 1e-30));
+    double surface = kSigma * r.area, surface0 = kSigma * 6 * m / (kRhoW * 4e-3);
+    std::printf("   surface energy %.5g J (start %.5g): change %.5g vs spent %.5g + uncharged %.5g - freed %.5g = %.5g\n", surface,
+                surface0, surface - surface0, ledger(*k.second, L::kSurfaceSpent), ledger(*k.second, L::kSurfaceUncharged),
+                ledger(*k.second, L::kSurfaceFreed),
+                ledger(*k.second, L::kSurfaceSpent) + ledger(*k.second, L::kSurfaceUncharged) - ledger(*k.second, L::kSurfaceFreed));
+  }
+}
+
+// 4. Vacuum: no air, so no drag and no aerodynamic energy.
+void vacuum() {
+  auto s = makeSolver();
+  s->spray.airDensity = 0, s->spray.airViscosity = 0;
+  BreakupResult r;
+  breakupRun(*s, 4e-3, 30, 1e-4, 1.0 / 240, 1, r);
+  std::printf("\n## Vacuum (4 mm, 30 m/s, 1 s): d32 %.3g mm, parcels %zu, speed %.4f m/s, drag work %.3g J, aero input %.3g J, breakups %g\n",
+              r.end.d32 * 1e3, r.end.parcels, r.uAt[3], ledger(*s, L::kDragWork), ledger(*s, L::kAeroInput),
+              ledger(*s, L::kBreakAeroCount) + ledger(*s, L::kBreakImpactCount));
+}
+
+// 5. Timestep sensitivity of the isolated breakup.
+void timestep() {
+  std::printf("\n## Timestep sensitivity (4 mm, 30 m/s, 1 s)\n\n| parcel | dt | d32 @10ms | @50ms | @200ms | @1s | U @1s | droplets @1s | aero input / KE0 |\n|---|---|---|---|---|---|---|---|---|\n");
+  for (double mass : {1e-4, .5})
+    for (double steps : {120.0, 240.0, 480.0, 960.0}) {
+      auto s = makeSolver();
+      BreakupResult r;
+      breakupRun(*s, 4e-3, 30, mass, 1 / steps, 1, r);
+      std::printf("| %s | 1/%.0f | %.3g mm | %.3g mm | %.3g mm | %.3g mm | %.2f | %.4g | %.2e |\n", mass > .01 ? "dense" : "dilute", steps,
+                  r.d32At[0] * 1e3, r.d32At[1] * 1e3, r.d32At[2] * 1e3, r.d32At[3] * 1e3, r.uAt[3], r.dropletsAt[3],
+                  ledger(*s, L::kAeroInput) / (.5 * mass * 900));
+    }
+}
+
+// 6. Dense parcel vs the same mass spread over parcels far apart: drag work and deceleration.
+void shielding() {
+  std::printf("\n## Dense parcel vs dilute parcels (1 mm droplets, 10 m/s, breakup off, 0.2 s)\n\n");
+  std::printf("| layout | alpha_w (kernel) | mass loading rho_w alpha / rho_a | U @0.2s | U single droplet ref | drag work / KE0 |\n|---|---|---|---|---|---|\n");
+  for (double mass : {1e-5, 1e-3, .05, .5}) {
+    auto s = makeSolver();
+    noBreakup(*s);
+    s->addParcel({0, 0, 100}, {10, 0, 0}, mass, 1e-3);
+    s->step(1.0 / 240, Vec3::Zero());
+    double alpha = s->densities()[0] / kRhoW;  // spray density = all water around it (kernel)
+    for (int n = 1; n < 48; ++n) s->step(1.0 / 240, Vec3::Zero());
+    Spray r = collect(*s);
+    std::printf("| one parcel %.0e kg | %.3g | %.3g | %.4f | %.4f | %.4f |\n", mass, alpha, kRhoW * alpha / kRhoA, r.meanVelocity.x(),
+                referenceDecay(1e-3, 10, .2).first, ledger(*s, L::kDragWork) / (.5 * mass * 100));
+  }
+}
+
+// Dense parcels: every droplet of a parcel sees the free air. How dense is the spray actually?
+// alpha = kernel volume fraction of all water at the parcel, phi = rho_w alpha / (rho_a (1 - alpha))
+// the mass loading of its air, X = 3/4 C_D alpha / (1 - alpha) h / d the drag optical depth of a
+// cloud of size h (X > 1: the droplets inside shield each other and drag their air along, as far
+// as their momentum allows: the cloud air reaches at most phi / (1 + phi) of their speed).
+void cloudReport(const char* name, const FluidSolver& s, double h) {
+  std::vector<std::pair<double, double>> X, A;  // (value, mass)
+  double total = 0, above1 = 0, above10 = 0, loaded = 0;
+  for (size_t i = 0; i < s.size(); ++i) {
+    if (!s.isSpray(i)) continue;
+    double m = s.masses()[i], d = s.diameters()[i], u = s.velocities()[i].norm();
+    double alpha = std::min(s.densities()[i] / kRhoW, .9), re = std::max(kRhoA * u * d / kMuA, 1e-3);
+    double cd = 24 / re * dragFactor(re), x = .75 * cd * alpha / (1 - alpha) * h / d, phi = kRhoW * alpha / (kRhoA * (1 - alpha));
+    X.push_back({x, m}), A.push_back({alpha, m});
+    total += m, above1 += x > 1 ? m : 0, above10 += x > 10 ? m : 0, loaded += phi > 1 ? m : 0;
+  }
+  if (total <= 0) return;
+  auto quantile = [&](std::vector<std::pair<double, double>> v, double q) {
+    std::sort(v.begin(), v.end());
+    double acc = 0;
+    for (auto& e : v)
+      if ((acc += e.second) >= q * total) return e.first;
+    return v.back().first;
+  };
+  std::printf("| %s | %.3g / %.3g / %.3g | %.3g / %.3g / %.3g | %.2f | %.2f | %.2f |\n", name, quantile(A, .1), quantile(A, .5),
+              quantile(A, .9), quantile(X, .1), quantile(X, .5), quantile(X, .9), loaded / total, above1 / total, above10 / total);
+}
+const char* kCloudHeader =
+    "\n| run | alpha_w 10/50/90% (by mass) | X 10/50/90% | mass with phi > 1 | mass with X > 1 | mass with X > 10 |\n|---|---|---|---|---|---|\n";
+
+// Liquid scenes: report conversion, sizes and the ledger.
+void liquidReport(const char* name, FluidSolver& s, double before, double e0) {
+  Spray r = collect(s);
+  std::printf("| %s | %.4g | %.3g | %.3g | %.3g | %.3g mm | %.3g um | %zu | %s | %.4g | %.4g | %.4g | %.4g | %.1e | %.1e |\n", name,
+              r.liquid + r.mass, (r.mass) / (r.liquid + r.mass), r.mist / std::max(r.mass, 1e-30), r.droplets, r.d32 * 1e3,
+              r.dMin * 1e6, r.parcels, histogram(r).c_str(), ledger(s, L::kShedAeroMass), ledger(s, L::kShedImpactMass),
+              ledger(s, L::kDetachMass), ledger(s, L::kBreakAeroCount) + ledger(s, L::kBreakImpactCount),
+              (s.sprayStats().total() - before) / before, closure(s, e0));
+}
+const char* kLiquidHeader =
+    "| run | total kg | spray mass fraction | mist / spray | droplets | d32 | d_min | parcels | size bins % (<10,20,50,100,200,500um,1,2,5,>5mm) | shed kg (air target) | shed kg (impact target) | whole detach kg | parcel breakups | mass drift | reservoir closure |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n";
+
+// A column of n x n particles stretched by a velocity ramp. 3 x 3 (one particle around the axis)
+// is below what PBF resolves: whether it beads or dilutes is decided by the cohesion term, which
+// is scaled with (dt / dt_ref)^3 (FluidSolver::Tuning), so its spray depends strongly on dt; wider
+// columns do not (docs/validation/spray_drag/README.md, "Stretched jet").
+void jet() {
+  std::printf("\n## Stretched jet in still air (8-16 m/s, no gravity, 0.2 s)\n\n%s", kLiquidHeader);
+  for (int half : {1, 2, 3})
+    for (double steps : {240.0, 480.0, 960.0}) {
+      auto s = makeSolver(.1);
+      s->addFreeSlots(20000);
+      double sp = s->particleSpacing();
+      for (double x = 0; x < 1; x += sp)
+        for (int y = -half; y <= half; ++y)
+          for (int z = -half; z <= half; ++z) s->addParticle({x, y * sp, 50 + z * sp}, {8 + 8 * x, 0, 0});
+      double before = s->sprayStats().total();
+      for (int n = 0; n < int(.2 * steps + .5); ++n) s->step(1 / steps, Vec3::Zero());
+      char name[64];
+      std::snprintf(name, sizeof name, "%dx%d jet h=0.1 dt=1/%.0f", 2 * half + 1, 2 * half + 1, steps);
+      liquidReport(name, *s, before, 0);
+    }
+}
+void addPool(FluidSolver& s, double depth) {
+  s.setGround(0);
+  s.addSolid({{-0.4, -0.4, 0}, {0.4, 0.4, 0.15}});
+  s.addSolid({{-0.4, -0.4, 0.15}, {-0.25, 0.4, 0.8}});
+  s.addSolid({{0.25, -0.4, 0.15}, {0.4, 0.4, 0.8}});
+  s.addSolid({{-0.25, -0.4, 0.15}, {0.25, -0.25, 0.8}});
+  s.addSolid({{-0.25, 0.25, 0.15}, {0.25, 0.4, 0.8}});
+  double sp = s.particleSpacing();
+  for (double x = -0.25 + sp / 2; x < 0.25; x += sp)
+    for (double y = -0.25 + sp / 2; y < 0.25; y += sp)
+      for (double z = 0.15 + sp / 2; z < 0.15 + depth; z += sp) s.addParticle({x, y, z});
+}
+void pool() {
+  std::printf("\n## Jet into a pool (5 m/s down, 1 s, h = 0.1)\n\n%s", kLiquidHeader);
+  for (double speed : {5.0, 10.0}) {
+    auto s = makeSolver();
+    addPool(*s, .1);
+    s->addFreeSlots(4000);
+    double before = 0, sp = s->particleSpacing();
+    for (int n = 0; n < 240; ++n) {
+      if (n < 60 && n % 2 == 0)
+        for (double x = -.05; x <= .05; x += sp)
+          for (double y = -.05; y <= .05; y += sp) s->addParticle({x, y, .7}, {0, 0, -speed});
+      if (n == 59) before = s->sprayStats().total();
+      s->step(1.0 / 240, kGravity);
+    }
+    char name[64];
+    std::snprintf(name, sizeof name, "%s, %.0f m/s jet", gpu ? "GPU" : "CPU", speed);
+    liquidReport(name, *s, before, 0);
+    if (speed == 10) {
+      ledgerTable("Energy ledger, jet into a pool at 10 m/s", {{name, s.get()}}, {0});
+      std::printf("%s", kCloudHeader);
+      cloudReport(name, *s, .1);
+      std::printf("\n%s", kLiquidHeader);
+    }
+  }
+}
+// Closed fountain (drain + pump) at h = 0.1 and 0.05, 3 s.
+void fountain(bool resolution) {
+  std::printf("\n## Closed fountain (3 s)\n\n%s", kLiquidHeader);
+  std::vector<double> hs = resolution ? std::vector<double>{.1, .05} : std::vector<double>{.1};
+  for (double h : hs)
+    for (double speed : {3.0, 6.0}) {
+      auto s = makeSolver(h);
+      s->setGround(0);
+      s->addSolid({{-0.4, -0.4, 0}, {-0.05, 0.4, 0.15}});
+      s->addSolid({{0.05, -0.4, 0}, {0.4, 0.4, 0.15}});
+      s->addSolid({{-0.4, -0.4, 0.15}, {-0.25, 0.4, 0.8}});
+      s->addSolid({{0.25, -0.4, 0.15}, {0.4, 0.4, 0.8}});
+      s->addSolid({{-0.25, -0.4, 0.15}, {0.25, -0.25, 0.8}});
+      s->addSolid({{-0.25, 0.25, 0.15}, {0.25, 0.4, 0.8}});
+      s->setDrain({{-0.05, -0.4, -1}, {0.05, 0.4, 0.1}});
+      double sp = s->particleSpacing();
+      for (double x = -0.25 + sp / 2; x < 0.25; x += sp)
+        for (double y = -0.25 + sp / 2; y < 0.25; y += sp)
+          for (double z = 0.15 + sp / 2; z < 0.3; z += sp) s->addParticle({x, y, z});
+      s->addFreeSlots(size_t(4000 * std::pow(.1 / h, 3)));
+      double before = s->sprayStats().total();
+      fft::Fountain jet;
+      jet.nozzle = {0, 0, .45}, jet.speed = speed, jet.radius = .05;
+      fft::FountainEmitter pump(jet, sp);
+      for (int n = 0; n < 720; ++n) {
+        pump.update(*s, 1.0 / 240);
+        s->step(1.0 / 240, kGravity);
+      }
+      char name[64];
+      std::snprintf(name, sizeof name, "%s h=%.2f %.0f m/s", gpu ? "GPU" : "CPU", h, speed);
+      liquidReport(name, *s, before, 0);
+      if (h == .1 && speed == 6) ledgerTable("Energy ledger, closed fountain h = 0.1, 6 m/s, 3 s", {{name, s.get()}}, {0});
+      if (speed == 6) {
+        std::printf("%s", kCloudHeader);
+        cloudReport(name, *s, h);
+        std::printf("\n%s", kLiquidHeader);
+      }
+    }
+}
+
+// 8. Which pathway makes the spray: the same jet into a pool with the impact energy (eta_c) and/or
+//    the impact-sized targets (K_crit) switched off. Diagnostic only, not a calibration.
+void cause() {
+  std::printf("\n## Cause: jet into a pool with pathways switched off (1 s, h = 0.1)\n\n%s", kLiquidHeader);
+  for (double speed : {6.0, 15.0})
+    for (int variant = 0; variant < 4; ++variant) {
+      auto s = makeSolver();
+      if (variant & 1) s->spray.collisionEfficiency = 0;
+      if (variant & 2) s->spray.splashCritical = 1e30;
+      addPool(*s, .1);
+      s->addFreeSlots(4000);
+      double before = 0, sp = s->particleSpacing();
+      for (int n = 0; n < 240; ++n) {
+        if (n < 60 && n % 2 == 0)
+          for (double x = -.05; x <= .05; x += sp)
+            for (double y = -.05; y <= .05; y += sp) s->addParticle({x, y, .7}, {0, 0, -speed});
+        if (n == 59) before = s->sprayStats().total();
+        s->step(1.0 / 240, kGravity);
+      }
+      const char* names[] = {"all on", "eta_c = 0", "no impact targets", "eta_c = 0, no impact targets"};
+      char name[96];
+      std::snprintf(name, sizeof name, "%s %.0f m/s, %s", gpu ? "GPU" : "CPU", speed, names[variant]);
+      liquidReport(name, *s, before, 0);
+    }
+}
+
+// 7. Size scales at the speeds of our scenes (analytic, from the model's own closures).
+void sizes() {
+  std::printf("\n## Droplet size scales vs relative / impact speed\n\n");
+  std::printf("| U m/s | d_stable (We_c=12) | t_b of d_max drop (PE, T=5) | d_energy, eta_a of 1/2 U^2 | d_splash (K=657) | d_energy, eta_c of 1/2 U^2 | tau_p(d_splash) | stop dist. d_splash | tau_p(20um) | stop dist. 20um |\n|---|---|---|---|---|---|---|---|---|---|\n");
+  for (double u : {2.0, 5.0, 10.0, 15.0, 20.0, 30.0}) {
+    double dst = 12 * kSigma / (kRhoA * u * u), dsp = splashSize(u);
+    double de = 6 * kSigma / (kRhoW * .01 * .5 * u * u), dc = 6 * kSigma / (kRhoW * .05 * .5 * u * u);
+    auto tau = [](double d) { return kRhoW * d * d / (18 * kMuA); };
+    double stopSplash = referenceDecay(dsp, u, 5).second, stop20 = referenceDecay(20e-6, u, 5).second;
+    std::printf("| %.0f | %.3g mm | %.3g ms | %.3g mm | %.3g um | %.3g um | %.3g ms | %.3g m | %.3g ms | %.3g m |\n", u, dst * 1e3,
+                5 * 8.1e-3 * std::sqrt(kRhoW / kRhoA) / u * 1e3, de * 1e3, dsp * 1e6, dc * 1e6, tau(dsp) * 1e3, stopSplash,
+                tau(20e-6) * 1e3, stop20);
+  }
+}
+}  // namespace
+
+int main(int argc, char** argv) {
+  std::setvbuf(stdout, nullptr, _IONBF, 0);
+  std::vector<std::string> wanted;
+  for (int k = 1; k < argc; ++k) {
+    if (!std::strcmp(argv[k], "--gpu")) gpu = true;
+    else wanted.push_back(argv[k]);
+  }
+  if (gpu && !FluidSolver::gpuAvailable()) {
+    std::printf("No GPU\n");
+    return 1;
+  }
+  auto run = [&](const char* name) { return wanted.empty() || std::find(wanted.begin(), wanted.end(), name) != wanted.end(); };
+  std::printf("# Spray study (%s)\n", gpu ? "GPU" : "CPU");
+  if (run("sizes")) sizes();
+  if (run("decay")) decay();
+  if (run("terminal")) terminal();
+  if (run("vacuum")) vacuum();
+  if (run("breakup")) breakup();
+  if (run("timestep")) timestep();
+  if (run("shielding")) shielding();
+  if (run("jet")) jet();
+  if (run("pool")) pool();
+  if (run("fountain")) fountain(false);
+  if (run("resolution")) fountain(true);
+  if (run("cause")) cause();
+  return 0;
+}

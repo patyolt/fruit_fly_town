@@ -10,6 +10,21 @@ using json = nlohmann::json;
 namespace {
 Vec3 readVec3(const json& j) { return {j.at(0).get<double>(), j.at(1).get<double>(), j.at(2).get<double>()}; }
 
+// The "spray" section (FluidSolver::Spray): every number by its JSON key.
+template <class Visit>
+void sprayFields(FluidSolver::Spray& p, Visit visit) {
+  visit("surface_tension", p.surfaceTension), visit("air_density", p.airDensity), visit("air_viscosity", p.airViscosity);
+  visit("water_viscosity", p.waterViscosity), visit("aero_efficiency", p.aeroEfficiency);
+  visit("collision_efficiency", p.collisionEfficiency), visit("relax_time", p.relaxTime);
+  visit("weber_critical", p.weberCritical), visit("splash_critical", p.splashCritical);
+  visit("split_density", p.splitDensity), visit("split_exposure", p.splitExposure), visit("contact_density", p.contactDensity);
+  visit("merge_density", p.mergeDensity), visit("merge_energy", p.mergeEnergy), visit("merge_time", p.mergeTime);
+  visit("min_parcel_fraction", p.minParcelFraction), visit("min_diameter", p.minDiameter), visit("max_shed", p.maxShed);
+  visit("max_diameter", p.maxDiameter);
+  visit("eject_fraction", p.ejectFraction), visit("restitution", p.restitution);
+  visit("coalescence_efficiency", p.coalescenceEfficiency), visit("merge_distance", p.mergeDistance), visit("mist_time", p.mistTime);
+}
+
 json readJson(const fs::path& path) {
   std::ifstream file(path);
   if (!file) throw std::runtime_error("Cannot read " + path.string());
@@ -84,6 +99,19 @@ FluidScene parseFluidScene(const json& j, const fs::path& directory, const std::
   if (f.contains("direction")) s.fountain.direction = readVec3(f["direction"]).normalized();
   s.fountain.speed = f.value("speed", s.fountain.speed);
   s.fountain.radius = f.value("radius", s.fountain.radius);
+  s.fountain.halfWidth = f.value("half_width", s.fountain.halfWidth);
+  s.lakeJetScale = j.value("lake_jet_scale", s.lakeJetScale);
+  if (!(s.lakeJetScale > 0)) throw std::runtime_error("\"lake_jet_scale\" must be > 0 in " + path.string());
+
+  // Optional breakup into spray and mist (FluidSolver::Spray; README, "Spray and mist").
+  json spray = j.value("spray", json::object());
+  s.spray.enabled = spray.value("enabled", false);
+  s.spraySlots = spray.value("slots", s.spraySlots);
+  s.spray.maxChildren = spray.value("max_children", s.spray.maxChildren);
+  if (spray.contains("air_velocity")) s.spray.airVelocity = readVec3(spray["air_velocity"]);
+  sprayFields(s.spray, [&](const char* key, double& value) { value = spray.value(key, value); });
+  if (!(s.spray.surfaceTension >= 0 && s.spray.relaxTime > 0 && s.spray.minDiameter > 0 && s.spray.maxChildren >= 2))
+    throw std::runtime_error("Invalid \"spray\" section in " + path.string());
 
   // Rigid spheres: mass from "density" (kg/m^3) unless "mass" is given.
   for (const auto& b : j.value("bodies", json::array())) {
@@ -134,7 +162,15 @@ json fluidSceneToJson(const FluidScene& s) {
             {"drain", "open"},
             {"water_block", {{"min", vec(s.waterMin)}, {"max", vec(s.waterMax)}}},
             {"fountain", {{"enabled", s.fountain.enabled}, {"nozzle", vec(s.fountain.nozzle)},
-                          {"direction", vec(s.fountain.direction)}, {"speed", s.fountain.speed}, {"radius", s.fountain.radius}}}};
+                          {"direction", vec(s.fountain.direction)}, {"speed", s.fountain.speed}, {"radius", s.fountain.radius},
+                          {"half_width", s.fountain.halfWidth}}}};
+  if (s.lakeJetScale != 1) j["lake_jet_scale"] = s.lakeJetScale;
+  if (s.spray.enabled) {
+    FluidSolver::Spray p = s.spray;
+    json spray = {{"enabled", true}, {"slots", s.spraySlots}, {"max_children", p.maxChildren}, {"air_velocity", vec(p.airVelocity)}};
+    sprayFields(p, [&](const char* key, double& value) { spray[key] = value; });
+    j["spray"] = spray;
+  }
   return j;
 }
 }

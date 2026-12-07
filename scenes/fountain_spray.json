@@ -1,0 +1,50 @@
+{
+  "description": "Spray test for the breakup model: the fountain basin with a 4 m/s jet (about 0.8 m high) falling back into the pool; water leaving through the drain is pumped back, so the amount of water never changes. Paths are relative to this file.",
+  "settings": {
+    "fps": 30,
+    "timestep": 0.004166666666666667,
+    "gravity": [
+      0,
+      0,
+      -9.81
+    ],
+    "ground_z": 0
+  },
+  "material": {
+    "density": 1000,
+    "viscosity": 0.01,
+    "smoothing_radius": 0.1,
+    "iterations": 4
+  },
+  "basin": "../scripts/assets/basin/basin.json",
+  "water_block": {
+    "min": [
+      -0.8,
+      -0.8,
+      0.15
+    ],
+    "max": [
+      0.8,
+      0.8,
+      0.45
+    ]
+  },
+  "fountain": {
+    "enabled": true,
+    "nozzle": [
+      0,
+      0,
+      0.55
+    ],
+    "direction": [
+      0,
+      0,
+      1
+    ],
+    "speed": 4.0,
+    "radius": 0.06
+  },
+  "spray": {
+    "enabled": true
+  }
+}

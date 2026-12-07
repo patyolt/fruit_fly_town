@@ -1,4 +1,5 @@
 #pragma once
+#include "fft/io/WaterFrames.hpp"
 #include "fft/model/FluidSimulation.hpp"
 #include "fft/render/FluidSurface.hpp"
 #include <functional>
@@ -16,6 +17,10 @@ struct FluidFrame {
   std::vector<Vec3> bodyForces;  // the water's force on each body during the last step, N
   double meanDensityError = 0, worstDensityError = 0;  // rho / rho0 - 1 over the particles shown
   double msPerStep = 0;          // wall-clock time per step since the previous frame
+  // With spray: liquid and parcels (water.bin) and the mass and energy budget of the frame.
+  bool hasSpray = false;
+  WaterFrame water;
+  FluidSolver::SprayStats spray;
 };
 
 FluidFrame captureFrame(const FluidSimulation& sim, int frame, double msPerStep);
@@ -25,6 +30,7 @@ FluidFrame captureFrame(const FluidSimulation& sim, int frame, double msPerStep)
 //   run.json                settings, timings and per frame: time, density error, bodies
 //   particles.bin           per frame the particle positions (replay)
 //   surface.bin             per frame the reconstructed water surface mesh (Blender)
+//   water.bin               with spray: per frame liquid and spray parcels (FFTWATR2, Blender)
 struct FluidRun {
   nlohmann::json scene, basin;  // input files
   nlohmann::json info;          // run.json without "frames"

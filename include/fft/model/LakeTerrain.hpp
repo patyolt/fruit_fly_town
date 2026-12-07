@@ -18,6 +18,10 @@ class LakeTerrain {
     double x, y, z0, a, b, c, yaw;
     int kind;  // 0 waterside, 1 hillside; yaw in radians, lengths in metres.
   };
+  // Configure once, before sampling or requesting inlets/cached geometry.
+  // A different value after first use throws std::logic_error; range: 6..20 m.
+  static void setWaterfallDrop(double metres);
+  static double waterfallDrop();
   static const std::vector<Boulder>& rocks();
   static Sample sample(double x, double y);
   static const std::vector<float>& heights();

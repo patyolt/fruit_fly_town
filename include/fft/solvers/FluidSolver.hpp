@@ -70,6 +70,62 @@ class FluidSolver {
     double cohesionExponent = 3;
     double cohesionReferenceTimestep = 1.0 / 240;  // where the tuning above was found
   };
+  // Breakup of the liquid into spray and mist and its return (SprayKernels.hpp; README, "Spray
+  // and mist"). Off by default: then every particle keeps the same mass and the solver is plain
+  // PBF. Physical constants in SI units; the closure parameters (eta_a, eta_c, t_relax, the
+  // thresholds) are phenomenological and still being calibrated.
+  struct Spray {
+    bool enabled = false;
+    double surfaceTension = .072;  // sigma, N/m
+    double airDensity = 1.2, airViscosity = 1.8e-5, waterViscosity = 1e-3;  // kg/m^3, Pa s
+    Vec3 airVelocity = Vec3::Zero();  // still air (an air grid is a later stage)
+    // eta_a: share of the drag work that goes to the reservoir. 0.01 reproduces the Pilch-Erdman
+    // breakup time t U sqrt(rho_a / rho_w) / d = T = 5 of a drop at high Re: shedding all its mass
+    // into stable droplets takes 8 d / (eta_a We_crit C_D U), so eta_a = 8 / (We_crit C_D T sqrt(rho_w / rho_a)).
+    double aeroEfficiency = .01;      // eta_a: share of the drag's work that goes to the reservoir
+    double collisionEfficiency = .05; // eta_c: share of impact energy that goes to the reservoir
+    double relaxTime = .1;            // t_relax, s
+    double weberCritical = 12;        // We_a above which droplets break in the air
+    // K = We Oh^-0.4 above which an impact splashes. Mundo et al. (1995) give K_M = Oh Re^1.25
+    // > 57.7; with Oh = sqrt(We) / Re, K = K_M^1.6, so the same threshold is 57.7^1.6 = 657.
+    double splashCritical = 657;
+    double splitDensity = .5;         // liquid detaches only where rho / rho_0 is below this
+    double splitExposure = .5;        // ... or where its exposed area exceeds this share of pi d^2
+    double contactDensity = .6;       // spray deposits where the liquid's rho / rho_0 exceeds this
+    double mergeDensity = .8;         // a spray cloud denser than this (alpha_w) ...
+    double mergeEnergy = .01;         // ... and calmer than this (k_rel, J/kg) ...
+    double mergeTime = .05;           // ... for this long (s) becomes liquid again
+    double minParcelFraction = 1.0 / 64;  // smallest parcel that still splits in space, of a liquid mass
+    double minDiameter = 10e-6;       // m, droplets never break below this
+    // d_max, m: no droplet is larger (a bigger drop breaks within its fall). < 0: from gravity,
+    // the largest drop still stable at its terminal velocity: drag = weight gives
+    // We = (4/3) d^2 / (C_D l_c^2) with the capillary length l_c = sqrt(sigma / ((rho_w - rho_a) g)),
+    // so We = We_crit at d_max = l_c sqrt(3 We_crit C_D / 4) = 3 l_c = 8.1 mm (C_D = 1 for the
+    // flattened large drop, We_crit = 12); observed limit 6-10 mm (README, "Largest droplet").
+    double maxDiameter = -1;
+    int maxChildren = 8;              // droplets one droplet may break into per step
+    double maxShed = .5;              // share of a liquid particle that may shed in one step
+    double ejectFraction = .3;        // largest share of a splashing parcel's mass thrown back up
+    double restitution = .3;          // normal speed kept by the splash
+    double coalescenceEfficiency = 1; // E in the collision kernel
+    double mergeDistance = .5;        // spacings: parcels closer than this may merge numerically
+    double mistTime = .01;            // s: parcels with tau_p = rho_w d^2 / (18 mu_a) below this are mist (output)
+    // Diagnostics: keep running sums of the energy, mass and momentum flows (sprayLedger()). Off
+    // by default: on the GPU every particle adds to the same few sums (atomics).
+    bool ledger = false;
+  };
+  // Mass and energy budget of the water (computed on the host).
+  struct SprayStats {
+    double liquidMass = 0, dropletMass = 0, mistMass = 0;  // kg
+    double drainedMass = 0;                                 // kg parked in the drain, waiting for the pump
+    size_t liquid = 0, droplets = 0, mist = 0, free = 0;  // particles / parcels / unused slots
+    Vec3 momentum = Vec3::Zero();                          // kg m/s of liquid and spray
+    double reservoir = 0;      // J in the fragmentation reservoirs
+    double sprayArea = 0;      // m^2 of droplet surface (sum w pi d^2)
+    double sauterDiameter = 0; // m, d32 of the spray
+    size_t newParcels = 0;     // parcels created so far (shedding and splits: free slots taken)
+    double total() const { return liquidMass + dropletMass + mistMass + drainedMass; }
+  };
   enum class Device { Cpu, Gpu };
 
   explicit FluidSolver(FluidMaterial material = {}, Device device = Device::Cpu);
@@ -106,6 +162,12 @@ class FluidSolver {
   // deformables in this order (the mesh must stay the same, the state may change).
   size_t addDeformable(const DeformableBody& body);
   Tuning tuning;
+  Spray spray;
+  // Unused slots (state free) that splitting parcels and heavy liquid particles take; with
+  // spray, add them before the first step (they are never created later).
+  void addFreeSlots(size_t count);
+  // A spray parcel of `mass` kg made of droplets of `diameter` m (tests, emitters).
+  void addParcel(const Vec3& position, const Vec3& velocity, double mass, double diameter);
 
   // One PBF step of exactly dt seconds, without rigid bodies.
   void step(double dt, const Vec3& gravity);
@@ -133,7 +195,22 @@ class FluidSolver {
 
   // Read access (copied from the GPU when needed). Parked particles keep their last values.
   size_t size() const { return x.size(); }  // all particles, including parked ones
-  bool isActive(size_t i) const { return state[i] == pbf::kActive; }
+  bool isActive(size_t i) const { return state[i] == pbf::kActive; }  // liquid
+  bool isSpray(size_t i) const { return state[i] == pbf::kSpray; }
+  bool isFree(size_t i) const { return state[i] == pbf::kFree; }  // unused slot (addFreeSlots)
+  bool isMist(size_t i) const;  // spray whose droplets follow the air (tau_p < Spray::mistTime)
+  const std::vector<float>& masses() const;     // kg per particle or parcel
+  const std::vector<float>& diameters() const;  // m: liquid: equivalent sphere; spray: one droplet
+  const std::vector<float>& reservoirs() const; // J, fragmentation energy E_b
+  const std::vector<float>& exposedAreas() const; // m^2 of liquid surface per particle (last step, spray on)
+  const std::vector<float>& impactSpeeds() const; // m^2/s^2: squared impact speed of the last step (spray on)
+  SprayStats sprayStats() const;
+  // Running sums since the start (Spray::ledger), indexed by pbf::Ledger (FluidKernels.hpp).
+  const std::vector<double>& sprayLedger() const { return ledgerSums; }
+  // d_max under gravity g (m/s^2): Spray::maxDiameter, or from the capillary length if that is < 0
+  // (no limit, 1e30 m, without gravity).
+  double maxDropletDiameter(double g) const;
+  double surfaceAreaScale() const { return areaScale; }
   const std::vector<Vec3>& positions() const;
   const std::vector<Vec3>& velocities() const;
   const std::vector<double>& densities() const;  // from the last step
@@ -196,7 +273,18 @@ class FluidSolver {
   mutable std::vector<pbf::F3> x, v, p, dp, vNew;
   mutable std::vector<float> lambda, density;
   mutable std::vector<uint8_t> state;
+  // Spray (SprayKernels.hpp); mass is used by every step
+  mutable std::vector<float> particleMasses, diameter, energy, area, impact, denseTime;
+  mutable std::vector<pbf::F3> normal, tension;
+  mutable std::vector<int> partner;
+  mutable std::vector<long long> deposit;
+  std::vector<int> freeSlots;  // CPU: free slots of the current step
+  int freeTaken = 0;
+  size_t newParcels = 0;  // slots taken by spray since the start (SprayStats::newParcels)
+  uint32_t stepIndex = 0;
+  double areaScale = 1;  // see Params::areaScale (set in the constructor)
   std::vector<size_t> parked;  // particles waiting in the drain
+  mutable std::vector<double> ledgerSums;  // Spray::ledger (pbf::Ledger)
 
   // Grid and neighbour lists
   uint32_t tableSize = 0;

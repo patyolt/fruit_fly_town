@@ -59,10 +59,20 @@ the same as one written whole.
 
 ## Water of a run (`water.bin`)
 
-Beside `animation.json` when the scene has water (`fft::WaterFrames`): 8 bytes `FFTWATR1`, then
-per output frame: uint32 n, n × 3 float32 positions, n uint8 speeds (0–8 m/s, step 8/255), n int8
-density errors ρ/ρ₀ − 1 (−0.127…0.127, step 0.001). Only particles in the pool and the jet
-(not those waiting in the drain); particle order may change between frames.
+Beside `animation.json` when the scene has water (`fft::WaterFrames`), and in fluid runs with
+spray: 8 bytes `FFTWATR2`, then per output frame:
+
+- uint32 n, n × 3 float32 positions, n uint8 speeds (0–8 m/s, step 8/255), n int8 density
+  errors ρ/ρ₀ − 1 (−0.127…0.127, step 0.001) of the liquid particles. Only particles in the
+  pool and the jet (not those waiting in the drain); order may change between frames.
+- uint32 k, then the k spray parcels (22 bytes each, stored as arrays): k × 3 float32
+  positions, k float32 droplet diameters d (m), k float32 droplet counts w (parcel mass /
+  (ρ₀ π d³/6); below 1 for a light parcel), k uint8 speeds (0–25.5 m/s, step 0.1) and k uint8
+  kinds (1 droplets, 2 mist: drops that relax to the air within `spray.mist_time`). k = 0
+  without spray.
+
+`FFTWATR1` (older runs) is the same without the parcel block; `WaterFrameReader`,
+`blender_spray.py` and `lake_render.py` read both. A frame cut off at the end is not counted.
 
 ## Time stepping
 
@@ -116,6 +126,22 @@ Optional:
 - `drain`: `"open"` (default) or `"plugged"`. Plugged adds the basin's `drain_plug` box as a
   solid, so the pool keeps its water while the fountain is off (the fountain then has no
   water to pump).
+- `fountain.half_width`: m; when set, the outlet is a rectangle 2 × half_width wide across the
+  flow (horizontal) and 2 × radius tall instead of a disc (`scenes/waterfall_spray.json`).
+- `spray`: the breakup model (README "Spray and mist", `FluidSolver::Spray`). `enabled`
+  (default false), `slots` (free particle slots for parcels; default -1 = as many as water
+  particles), and the model constants, all optional (defaults in brackets): `surface_tension`
+  (0.072 N/m), `air_density` (1.2), `air_viscosity` (1.8e-5 Pa s; 0 = vacuum: no drag, no
+  aerodynamic breakup), `water_viscosity` (1e-3), `air_velocity` ([0, 0, 0] m/s),
+  `aero_efficiency` η_a (0.01), `collision_efficiency` η_c (0.05), `relax_time` (0.1 s, decay
+  of E_b), `weber_critical` (12), `splash_critical` (657, K = We Oh^-0.4; Mundo's Oh Re^1.25 > 57.7 is K > 57.7^1.6 = 657), `split_density`
+  (0.5 ρ₀), `split_exposure` (0.5 πd²), `contact_density` (0.6 ρ₀), `merge_density` (0.8 ρ₀),
+  `merge_energy` (0.01 J/kg), `merge_time` (0.05 s), `min_parcel_fraction` (1/64 of a
+  particle's mass), `min_diameter` (10 µm), `max_diameter` (d_max, m; default -1 = 3 capillary lengths
+√(σ/((ρ₀ − ρ_a) g)) ≈ 8.1 mm from `weber_critical` and gravity, none without gravity),
+`max_children` (8), `max_shed` (0.5 of a particle
+  per step), `eject_fraction` (0.3), `restitution` (0.3), `coalescence_efficiency` (1),
+  `merge_distance` (0.5 spacings), `mist_time` (0.01 s).
 - `bodies`: rigid spheres coupled two-way with the water (`scenes/float.json`,
   `scenes/splash.json`). Each has `id`, `radius` (m, at least one particle spacing),
   `position`, optional `velocity`, `density` (kg/m³, mass = density × volume; default 500)
@@ -149,6 +175,19 @@ counts as a run once `run.json` exists (written last). All files are fsynced.
   `frame` (1 = start), `time`, `particles` (in the pool and jet), `density_error_mean`,
   `density_error_worst`, `ms_per_step`, `bodies` (`id`, `position`, `rotation` w,x,y,z,
   `velocity`, `angular_velocity`, `water_force`).
+  With spray, each frame also has `spray`: `liquid_kg`, `droplet_kg`, `mist_kg`, `drained_kg`
+  (parked in the drain; the four add up to the constant total), `liquid`, `droplet_parcels`,
+  `mist_parcels`, `free_slots`, `reservoir_j` (Σ E_b), `spray_area_m2` (Σ w π d²),
+  `sauter_diameter_m` (d32 of the spray),  (parcels created since the start:
+  free slots taken by shedding and splits).
+- `water.bin` (only with spray): liquid and spray parcels per frame, `FFTWATR2` (above).
+  `blender_fluid.py` draws droplets of d ≥ 1 mm as refractive spheres (up to 32 per parcel)
+  and the rest as a white scattering volume (`blender_spray.py`; sparse OpenVDB files cached
+  in the run's `mist/`, named after the spread and the sphere cut). The volume's density is
+  the droplets' extinction times `--mist-density` (default 0.02). At the physical value the
+  spray of a 0.1 m resolution run is an opaque cloud, because each parcel's drops sit within
+  a few centimetres. `--spray water` draws every parcel as one sphere of its liquid volume
+  with the water material instead.
 - `particles.bin` (replay), little-endian: `"FFTP"`, uint32 version 1, uint32 frame count;
   per frame uint32 n and n × (x, y, z) float32.
 - `surface.bin` (Blender), little-endian: `"FFTS"`, uint32 version 1, uint32 frame count,
@@ -162,8 +201,15 @@ particles within 2 spacings (Zhu & Bridson 2005), then marching cubes at φ = 0
 (MarchingCubeCpp, public domain, header-only, from the Polyscope source snapshot). The grid is
 sparse: only blocks of 32³ cells near particles are filled, in parallel, and their meshes are
 welded along shared block faces.
-`scripts/blender_fluid.py -- RUN_DIR [--render OUTDIR] [--frames A B]` builds the Blender
-scene; `scripts/blender_import.py` stays the importer for `fft_app` runs.
+`scripts/blender_fluid.py -- RUN_DIR [--render OUTDIR] [--frames A B] [--camera X Y Z TX TY TZ]
+[--samples N] [--spray mist|water] [--mist-spread S] [--mist-anisotropy G] [--mist-density F]
+[--drop-diameter D] [--sky] [--sun W] [--sky-strength F]` builds the Blender
+scene; `scripts/blender_import.py -- scene.json animation.json [--render OUTDIR] [--frames A B]
+[--camera X Y Z TX TY TZ] [--samples N] [--cpu] [--sky] [--river-water]` stays the importer for `fft_app` runs (`--camera`
+replaces the showcase's orthographic overview with a perspective camera; samples default 32;
+`--cpu` renders on the CPU, e.g. while a simulation holds the GPU; the water is the clear
+material of `blender_fluid.py` (`scripts/blender_look.py`) unless `--river-water` keeps the
+showcase's tinted river material; `--sky` adds the same physical sky).
 
 ## Fluid–rigid coupling
 
@@ -195,6 +241,16 @@ water's reaction on each body is summed with atomic adds on 64-bit fixed-point i
 `FluidSolver` keeps host copies; with `Device::Gpu`, `FluidGpu` (CUDA, built only when
 CMake finds `nvcc`) owns the particles and the host reads the particle states after each
 step and the positions only when they are read.
+
+Spray (`include/fft/solvers/SprayKernels.hpp`, the same CPU/GPU scheme): particles carry a
+mass, a diameter, a breakup reservoir E_b and a state. Parcels (`kSpray`) live in the same
+arrays as the liquid (`kActive`) and take pre-allocated `kFree` slots (`addFreeSlots`; the
+free list is rebuilt every step and slots are claimed with an atomic counter). The PBF
+constraint is mass weighted. After the PBF iterations come: surface normals and exposed area;
+surface tension and impact energy; liquid shedding; parcel gather and update (breakup,
+deposits, rejoining); partner choice and pair merging or coalescence; and finally the liquid
+takes up the deposits (64-bit fixed-point sums of mass and momentum, like the body
+reactions).
 
 ## Deformable bodies (`fft_deform`, `fft_deform_fluid`)
 
@@ -242,6 +298,17 @@ ground. Only bodies over water (1 m grid of the preset's water, grown by 3 m) an
 1 m above its surface are coupled with the water.
 The finite pump inventory is replenished only at the lakebed intake.
 
+Optional top-level `"terrain_options": {"waterfall_drop": 10}` (only with this terrain):
+the west waterfall's drop in metres (6–20, default 10). The lip, the upper west river, its
+head and the ridge around it move with it; the plunge pool, the outlet, the lake and the
+other rivers do not, and the rocks keep their places. The setting is global to the process
+(`LakeTerrain::setWaterfallDrop`, set before the terrain is first sampled): opening a scene
+with another drop needs a new process. A saved `scene.json` repeats it when it is not 10.
+In the scene's `water` section, optional `"lake_jet_scale"` (default 1) multiplies the
+nozzle speeds of the lake's centre jet (17 m/s) and ring jets (11 m/s), and `"spray"`
+(format as in fluid scenes) turns on the breakup model; parcels then go to `water.bin`
+(FFTWATR2) and `blender_import.py` draws them as droplets and mist like `blender_fluid.py`.
+
 A saved showcase run includes `terrain.json`, generated in C++ for Blender.
 It stores `width` samples per axis, `cell` in metres, `radius` in metres,
 row-major vertex elevations `z` (x fastest, origin at -radius on both axes),
@@ -259,7 +326,7 @@ The visible water surface: `fft_surface RUN_DIR` (rendering only, the run's phys
 touched) reconstructs every frame of `water.bin` with `fft::reconstructSurface` and writes
 `surface.bin` beside it (format above, spacing = smoothing radius / 2). `blender_import.py`
 then loads one mesh per timeline frame; without `surface.bin` Blender rebuilds the surface
-from the `FFTWATR1` samples on each frame (geometry nodes). Measured on the four-rivers run,
+from the liquid samples of `water.bin` on each frame (geometry nodes). Measured on the four-rivers run,
 both take about 30 s per frame: Cycles' sync and BVH build of the ~3 M-triangle water mesh
 and the sampling dominate, not the reconstruction.
 

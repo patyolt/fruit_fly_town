@@ -1,0 +1,351 @@
+# Spray drag, fragmentation and energy budget: audit and validation
+
+Question: does too little aerodynamic deceleration of small droplets cause the excessive
+fragmentation into fine mist, and is the breakup model's energy accounting consistent?
+
+Short answer: **no, and mostly yes.** The drag law was already the requested one and decelerated
+small droplets too *strongly*, not too weakly. The reservoir bookkeeping closes to 1e-8. Pure
+aerodynamic breakup already limited itself in the original code. The mist comes from the
+**impact pathway of bulk liquid**. That pathway's energy input is estimated from neighbour
+approach speeds rather than taken from kinetic energy that was actually lost. Its target size is
+set by K_crit at that speed, which is independent of the parcel size and reaches mist sizes
+above ~13 m/s. This iteration fixed the drag integration and the aerodynamic reservoir input. The
+second iteration corrected the impact pathway (section "Impact corrections"): no mist remains.
+
+Everything here is reproducible with `build/dev/fft_spray_study [experiment ...] [--gpu]`
+(`apps/spray_study.cpp`, no rendering). Raw outputs:
+`baseline_cpu.md`, `baseline_gpu.md`, `baseline_cause.md` (original model plus diagnostics only),
+`corrected_cpu.md`, `corrected_gpu.md` (drag fixed), `impact_corrected_cpu.md`,
+`impact_corrected_gpu.md` (impact pathway fixed). `tests/test_spray.cpp` checks 11–12
+keep the main results as regression tests.
+
+## Method
+
+The baseline is the original solver with diagnostics added and no physics changed. The only
+exception is the drained-water reservoir fix in finding 6, which is negligible here. The
+diagnostics are an optional ledger, `FluidSolver::Spray::ledger` / `sprayLedger()`, indexed by
+`pbf::Ledger` in `FluidKernels.hpp`. It books every reservoir change where it happens:
+
+- inputs: aerodynamic, liquid–liquid impact, solid impact, splash;
+- spending: relaxation, surface, child kinetic energy, removal with water;
+- surface: uncharged (d_max) and freed (coalescence);
+- kinetic energy from velocity reassignment;
+- mass shed per trigger, breakups per trigger and breakups at `min_diameter`;
+- the drag and body impulses;
+- the liquid kinetic-energy change made by the PBF constraints, solids and XSPH.
+
+The reservoir closure is `ΔΣE_b − (inputs − spending)`. In every run it is below 3e-8 of the
+inputs (column *reservoir closure*).
+
+## 1. Drag law and multiplicity (no change needed)
+
+`FluidKernels.hpp`, `sphereDragRate`: k = 18 μ_a f(Re) / (ρ_w d²), with f = 1 + 0.15 Re^0.687
+below Re = 1000 and f = 0.44 Re / 24 above (Schiller–Naumann). The acceleration is −k U.
+Rewritten, a = −(3 ρ_a C_D / (4 ρ_w d)) |U| U = −(C/r)|U| U with C = 3 ρ_a C_D(Re) / (8 ρ_w).
+`d = w.diameter` is the diameter of **one** droplet of the parcel. A parcel of w droplets has w×
+the drag and w× the mass, so its rate is the droplet's: multiplicity is consistent. Drag is
+applied once, in `predict`, so nothing is counted twice. The study prints C per case. At Re > 1000
+the quadrature reference reproduces U₀/(1 + aU₀t) exactly (4 mm, 30 m/s: 17.2166 m/s).
+
+## 2. Drag integration (fixed)
+
+Original: k frozen at the step's start speed, exact exponential over dt, then p = x + dt·v_end,
+and later v = (p − x)/dt. It is unconditionally stable (10 µm droplets have k·dt = 15–29), but:
+
+| problem | example (dt = 1/240) | original | corrected | reference |
+|---|---|---|---|---|
+| position advanced with the end velocity | 10 µm from 10 m/s: distance | **0.00 mm** | 2.37 mm | 2.36 mm |
+| | 50 µm from 30 m/s: distance | 19.6 mm | 84.6 mm | 84.2 mm |
+| frozen k (quadratic drag decays as 1/(1+kt)) | 50 µm from 30 m/s: U at 50 ms | −45 % | +0.25 % | |
+| | 200 µm from 30 m/s: U at 50 ms | −6.4 % | +0.2 % | |
+| v = (p − x)/dt in float far from the origin | 1 mm terminal velocity at z ≈ 500 m | 3.655 m/s (−5.6 %) | 3.871 m/s | 3.873 m/s (S–N) |
+
+Corrected scheme (`predict`):
+- Substeps keep k·τ·(d ln k / d ln U) ≤ 0.2, at most 64 per step.
+- Within each substep a predictor–corrector evaluates k at the substep's mean speed |∫U|/τ.
+- U' = −kU + g is integrated exactly: U₁ = e^{−kτ}U₀ + τφ₁g and ∫U = τφ₁U₀ + τ²φ₂g.
+- A parcel moves by ∫U. Its end velocity is kept (stored prediction in `dp`; `updateVelocity`
+  only adds what a solid did to p).
+- Liquid keeps p = x + dt·v (PBF).
+
+Terminal velocities now match Schiller–Naumann to 0.05 %. Against Gunn & Kinzer the sphere law
+is 4–8 % low below 1 mm and 7–22 % high from 2 mm up (drops flatten). Stopping distances of mist
+are now right: 20 µm stops within 2–19 mm at 2–30 m/s, with τ_p = 1.2 ms. Momentum change equals
+the booked drag impulse to 3e-8 (originally 1.6e-6).
+
+## 3. Energy taken by the drag (fixed)
+
+Drag work per substep, W = m (g·∫U − ½(|U₁|² − |U₀|²)) ≥ 0. Without gravity this is
+½m(U₀² − U₁²); gravity's work g·∫U is separate. Test 11 checks W against ½mΔU² to 1e-3. The
+original used ½m(|U₀ + g dt|² − |U_end|²), which is the same to first order. It neither created
+nor double-counted energy: breakup never takes energy from the absolute motion, only from E_b.
+
+The original reservoir input was η_a W at **any** Weber number. That includes drops falling at
+terminal velocity (drag work = m g v_t from potential energy) and fragments already stable at
+their speed. Corrected:
+
+ΔE_b = η_a (1 − We_c / We)₊ W, with We = ρ_a U² d / σ at the substep's start.
+
+Below We_c the aerodynamic load is balanced elastically by surface tension, so nothing can
+accumulate towards breakup. At We ≫ We_c this is the Pilch–Erdman calibration of η_a unchanged:
+the shed surface per kg, 6ρ_aU²/(ρ_w We_c)(1 − We_c/We), carries the same factor, so the breakup
+time stays 8d/(η_a We_c C_D U). There is no new parameter. Results:
+
+- vacuum: 0 J;
+- subcritical 4 mm at 5 m/s: drag work 2.6e-4 J, input 0 (originally 2.6e-6 J);
+- a 2 mm drop at 20 m/s (We = 13.3, ~5 % above critical) no longer breaks. Drag brings it below
+  We_c in ~13 ms, before the Pilch–Erdman breakup time of 14 ms. It used to break into 1.59 mm.
+
+## 4. Self-limiting aerodynamic fragmentation (already present)
+
+Isolated parcels, no gravity, 2–8 mm at 10–50 m/s (table "Aerodynamic breakup"):
+
+- d₃₂ stops at about d_stable(U₀) = We_c σ / (ρ_a U₀²) within 10–50 ms and never decreases
+  afterwards, in both models. 4 mm at 30 m/s: d_st = 0.80 mm; original 0.83 mm, corrected 1.05 mm,
+  because the drop slows while it gathers energy.
+- d_min ≥ 0.3 mm in every case. `min_diameter` (10 µm) was never reached
+  (`breakups at min_diameter` = 0).
+- Aerodynamic input over 1 s: original ≈ 1e-2 of KE₀; corrected ≈ 1e-3 (most drag work happens
+  after the fragments are stable).
+- Timestep 1/120 to 1/960: final d₃₂ 0.91–1.05 mm (corrected), 0.83–1.0 mm (original).
+
+So the cascade the hypothesis feared (more fragments → more drag work → more breakup) does not
+happen. The breakup target is the size that is stable at the current speed, and the speed only
+falls.
+
+## 5. Bulk liquid and impacts: the actual cause (corrected in the second iteration)
+
+Fountain 6 m/s, h = 0.1, 3 s, original model:
+
+| reservoir source | J |
+|---|---|
+| aerodynamic (η_a W) | 4.0 (corrected model: 0.06–0.10) |
+| liquid–liquid impact, S2 | **133.6** |
+| parcels on solids | 7.2 |
+| splash on liquid | 7.5 |
+| kinetic energy created by velocity reassignment (unpaid) | **+76** (other runs +19 … +80) |
+
+Liquid → spray in the same run: 52 kg shed with an *impact*-sized target, 4.9 kg with an
+aerodynamic one, and 34 kg of whole particles detached. There were 678 parcel breakups by impact
+and 16 by air.
+
+Causal test (jet into a pool, `cause`, original and corrected alike): with η_c = 0 the jet makes
+**no** spray at 6 or 15 m/s. Without impact-sized targets, the water that is shed rejoins the pool
+(mostly 8 mm drops). Mist appears only with both on, at 15 m/s: in the corrected model on the
+GPU, 6 % of the spray is mist and d₃₂ = 0.15 mm.
+
+Inconsistencies, in order of importance:
+
+1. **Liquid–liquid impact energy is not taken from motion**, `SprayKernels.hpp` `surfaceForces`.
+   Each step, E_b += η_c ½ m u² (u / 2r) dt, with u the fastest approach of any liquid neighbour
+   within one spacing. This is a power estimate. It is tied neither to the kinetic energy the PBF
+   collision actually removes nor to the impact's duration, so a persistent PBF approach (a
+   compressed jet, the pump's insertions) feeds it every step. Measured: the PBF constraints,
+   solids and XSPH change the liquid's kinetic energy by a *net* **+25 to +900 J** (fountains
+   +25 … +209 J, jets into a pool +360 … +900 J): PBF injects energy. The particles that lose energy lose 1.9–2.2 kJ in total. The S2 input is 1.4–1.65×
+   η_c times even that gross loss. It is the dominant source, about 90 % of all reservoir input.
+   (The stretched jet's drop from 0.64 to 0.13 between dt = 1/240 and 1/480 has a different
+   cause, PBF cohesion: see "Stretched jet" below.)
+2. **K with the PBF particle's equivalent diameter**, `breakupTarget`. K = We·Oh^−0.4 ∝ U² d^1.2.
+   With d = 62 mm (h = 0.1) the splash threshold K_crit = 657 is crossed at an approach of
+   0.19 m/s, and with d = 0.25 m (h = 0.4) at 0.08 m/s, so PBF jitter alone triggers it. The
+   target, d·(K_crit/K)^{1/1.2}, does not depend on d at all: it is the drop size that would just
+   not splash at that speed. At impact speeds of 10 / 15 / 20 m/s it is 83 / 42 / 26 µm.
+   Droplets below 57 µm have τ_p < `mist_time` = 10 ms and count as mist, so every liquid–liquid
+   approach above ~13 m/s (the 15 m waterfall, the 17 m/s jets) makes mist directly. **This step
+   bypasses the aerodynamic feedback entirely.** Mundo's correlation is for a real drop hitting a
+   wall and gives secondary drops as a fraction of that drop. Here it is applied to bulk liquid,
+   which has no such drop.
+3. **Velocity reassignment creates kinetic energy**, `detachLiquid`. Shed water leaves with the
+   local mean velocity and the parent keeps the momentum difference. That adds
+   ½ μ |m(v_loc − v)/m_rest|² of relative kinetic energy (μ = m_shed m_rest/m), and nothing pays
+   for it: +19 … +80 J in the fountains, comparable to all the surface energy created there
+   (80–88 J). Whole detachments give the jump to the neighbours, which to first order dissipates
+   −½m|Δv|²; that is the negative values in the pool runs.
+4. Breakup rounds N up: `breakParcel` uses N = ⌈(d/d_target)³⌉ with N ≥ 2, so a drop 3 % above
+   its stable size breaks into 2 drops of d/1.26. The surface is paid for, but the fragments are
+   up to 26 % smaller than stable.
+5. d_max splits create surface without charging it (by design, README). That is 1.5–1.9 J per
+   fountain run.
+6. Drained water kept its reservoir and brought it back on respawn. **Fixed** in this iteration
+   (zeroed and booked when drained).
+
+Checked and consistent:
+
+- Surface cost of breakup: w σ π d² (N^{1/3} − 1), which is w × 4πσR²(N^{1/3} − 1), paid from
+  E_b. The spray's surface energy changes exactly by spent + uncharged − freed (0.15107 J vs
+  0.15107 J).
+- Child relative kinetic energy is paid in shedding and splitting.
+- A numerical split halves E_b between the halves, with no duplication; a merge sums them.
+- Coalescence books the absorbed share of E_b and the surface it frees.
+- Deposits remove the parcel's E_b.
+- Mass is conserved to 2e-7 in every run, CPU and GPU.
+
+## 6. Dense parcels (investigated, not implemented)
+
+Every droplet of a parcel sees the free air. The drag "optical depth" of a cloud of size h is
+X = ¾ C_D α/(1 − α) h/d, with α the kernel volume fraction of all water at the parcel. In the
+fountains and pool, 85–95 % of the spray mass has X > 1 and 42–64 % has X > 10 (h = 0.1). At
+h = 0.05 it is 45–48 % and 24–31 %. All spray has mass loading ρ_wα/(ρ_a(1 − α)) > 1. In those
+clouds the droplets drag their air along and shield each other. Per-droplet drag then
+overestimates both deceleration and drag work by up to a factor (1 + X), and tends towards the
+drag of a bluff body of size h.
+
+A quasi-steady correction (relative velocity U/(1 + X)) was tried and rejected. It ignores the
+cloud air's inertia: the droplets cannot accelerate air with 1000× their mass, but the formula
+lets them. It also diverges as U → 0, where a 1 µg "cloud" kept 2.7 mm/s forever. Doing this
+properly needs a per-parcel air velocity state (two-way coupling), which is a model of its own.
+It does not explain the mist: the aerodynamic input is ~1 % of the reservoir input in liquid
+scenes.
+
+## 7. Feasible droplet sizes at our speeds (`sizes`)
+
+| U (m/s) | d_stable | breakup time of a d_max drop | energy limit, η_a of ½U² | impact size, K = 657 | energy limit, η_c of ½U² |
+|---|---|---|---|---|---|
+| 5 | 28.8 mm | 234 ms | 3.5 mm | 264 µm | 691 µm |
+| 10 | 7.2 mm | 117 ms | 0.86 mm | 83 µm | 173 µm |
+| 15 | 3.2 mm | 78 ms | 0.38 mm | 42 µm | 77 µm |
+| 20 | 1.8 mm | 59 ms | 0.22 mm | 26 µm | 43 µm |
+
+Aerodynamic breakup at the speeds in our scenes (≤ 20 m/s) cannot go below ~1.8 mm: d_stable is
+the binding limit, the energy limit is lower. Even after breakup the fragments are mm-sized and
+decelerate within metres. Sub-100 µm droplets can only come from impacts (or film and bubble
+bursting, not modelled). The impact size K_crit gives is smaller than η_c's energy limit at every
+speed, so impact targets are always energy-limited in mass, not in size. The K target reaches
+`min_diameter` (10 µm) only at impact speeds above ~35 m/s. In the fountains it was hit in 2 of
+~850 breakups (one original run), where the impact speed is measured from a solid's push-out over
+one step. It does not shape the distributions.
+
+## Resolution and timestep
+
+| run | spray mass fraction (original → corrected) |
+|---|---|
+| stretched 3 × 3 jet, dt = 1/240 → 1/480 | 0.64 → 0.13 (original), 0.60 → 0.11 (corrected); PBF cohesion, see "Stretched jet" |
+| fountain 3 m/s, h = 0.1 → 0.05 | 0.33 → 0.015 (original), 0.35–0.37 → 0.02 (corrected) |
+| fountain 6 m/s, h = 0.1 → 0.05 | 0.37–0.41 → 0.29 (original), 0.34–0.35 → 0.30 (corrected) |
+
+Both follow the impact pathway (findings 1–2). Repeating the same fountain gives a spread of
+about ±0.03 in the spray fraction (thread order).
+
+## Impact corrections (implemented, second iteration)
+
+Corrections 1–4 below are now in the code; 5 is not. Raw outputs: `impact_corrected_cpu.md`,
+`impact_corrected_gpu.md`.
+
+- **Input from lost kinetic energy.** `FluidKernels::updateVelocity` stores, for each active
+  liquid particle, the kinetic energy the PBF step removed:
+  max(0, −½m(|v_new|² − |v_pred|²) − ½m|g dt|²). The last term is the step's own gravity
+  artifact. S2 (`SprayKernels::surfaceForces`) adds η_c times this value, in place of the
+  approach-speed estimate.
+- **No K for bulk liquid.** S3 (`detachLiquid`) sizes shed water by the aerodynamic target
+  only. K = We·Oh^-0.4 still sets the splash size of parcels that hit liquid or solids.
+- **Detachment kinetic energy paid.** When water is shed, the parent and child split their
+  relative velocity so momentum is conserved. That relative kinetic energy is charged to the
+  reservoir; if the reservoir cannot pay, the shed mass is scaled down.
+- **Real fragment count.** N = (d/d_target)³ without rounding up. Splits of less than 3% are
+  skipped.
+
+| run | spray fraction: original | drag fixed | impact fixed (CPU / GPU) | d32 now | mist (< 50 µm) now |
+|---|---|---|---|---|---|
+| fountain 3 m/s, h = 0.1 | 0.33 | 0.35–0.37 | 0.08 / 0.03 | 1.5–2.8 mm | 0 |
+| fountain 6 m/s, h = 0.1 | 0.37–0.41 | 0.34–0.35 | 0.33–0.36 / 0.46 | 2.6–3.7 mm | 0 |
+| fountain 3 m/s, h = 0.05 | 0.015 | 0.02 | 1e-4 / 2e-4 | 1.6–3.4 mm | 0 |
+| fountain 6 m/s, h = 0.05 | 0.29 | 0.30 | 0.27 / 0.21 | 3.8–3.9 mm | 0 |
+| stretched jet, dt = 1/240 | 0.64 | 0.60 | 0.99 / 1.0 | 4.8–5.1 mm | 0 |
+| stretched jet, dt = 1/480 | 0.13 | 0.11 | 0.37 / 0.39 | 5.1–5.3 mm | 0 |
+| jet into pool 15 m/s, all on | – | – | 0.035 / 0.013 | 0.36–0.73 mm | 0 |
+
+What changed:
+
+- **Mist is gone.** With the impact target removed, no case produces droplets below 50 µm. The
+  smallest drops are 74–130 µm in the fountains and ~107 µm in the 15 m/s jet. The 15 m/s jet
+  puts most of its spray mass at 200 µm–1 mm. The size now follows the energy available
+  instead of a K_crit independent of parcel size.
+- **Impact pathway works again.** Fountain 6 m/s, 3 s:
+  - liquid–liquid input: 134 J → 67 J;
+  - velocity reassignment: +19 … +80 J created → −100 … −137 J dissipated;
+  - child kinetic energy paid from the reservoir: 22 J.
+- **Spray needs η_c.** With η_c = 0 there is no spray at all (the `cause` experiment). With
+  impact targets switched off, spray drops below 0.6% at 6 m/s.
+- **Ledger.** The reservoir closes to ~1e-9 of the input in every run. Mass drifts by less
+  than 1e-7.
+
+Still open:
+
+- **Timestep dependence of the stretched jet.** Not a spray-model effect; see "Stretched jet"
+  below.
+- **Dense 4 mm parcel at dt = 1/120.** It does not fragment past 7 mm d32 at 1 s and keeps
+  7.9 m/s. Every other dt gives ~1.0 mm and ~1.4 m/s. A single coarse step lets the first
+  split happen before coalescence. Dilute parcels show no such effect.
+- **CPU and GPU differ by up to ~2× in the low-spray cases** (3 m/s fountain, 15 m/s jet).
+  These runs are dominated by a few events and depend on thread order. The 6 m/s cases agree
+  within the repeat spread.
+
+## Stretched jet: the timestep dependence comes from PBF cohesion
+
+The 3 × 3 jet (`fft_spray_study jet`) gives a spray fraction of 1.0 / 0.39 / 0.11 at dt = 1/240,
+1/480 and 1/960. The earlier guess (drag input of bulk liquid with the particle diameter) was
+wrong: the jet's aerodynamic input is only 0.2–0.7 J, while its liquid impact input is 27–51 J.
+The reservoir never limits the shedding: shed drops are ~5 mm and cost 0.09 J/kg of surface,
+and 14–18 J stays unspent. What differs is how long the liquid passes S3's "thin" gate
+(ρ < 0.5 ρ₀, or exposed area > 0.5 πd²). Measured with breakup switched off (same jet, the gate
+evaluated but nothing shed):
+
+| dt | liquid time in the gate (kg·s, of 4.46) | mean exposed area / πd² | mean ρ/ρ₀ |
+|---|---|---|---|
+| 1/240 | 3.27 (by exposure) | 0.49 | 0.98 |
+| 1/480 | 0.32 (by exposure) | 0.42 | 0.89 |
+| 1/960 | 0.10 (by low density) | 0.25 | 0.71 |
+
+Before any spray model acts, the plain PBF liquid behaves differently:
+- At 1/240 it pulls the column into beads at full density, which are highly exposed.
+- At 1/960 it lets the column stretch out dilute.
+
+Switching things off one at a time:
+- No change: air drag off, CSF surface tension off, XSPH scaled with dt, 8 or 16 PBF
+  iterations at 1/240.
+- What decides it: the PBF cohesion, the pull of the density constraint on thin water
+  (FluidSolver::Tuning, README "Sticky water"). It is scaled by (dt / (1/240))³, so it is 1,
+  1/8 and 1/64 at the three timesteps.
+  - Exponent 2 instead of 3 only moves the jump: 0.99 / 0.96 / 0.
+  - Cohesion 0 lets the column expand like a gas: mean ρ/ρ₀ 0.35 → 0.26. Spray 0.05 / 0.11 / 0.34.
+
+The 3 × 3 column, with one particle around the axis, is below what PBF resolves. Its fate is
+decided by that numerical pull. Wider columns, same ramp:
+
+| column | spray fraction CPU (dt = 1/240, 1/480, 1/960) | GPU |
+|---|---|---|
+| 3 × 3 | 1.0, 0.39, 0.11 | 0.97, 0.39, 0.13 |
+| 5 × 5 | 0.065, 0, 0.038 | 0.063, 0, 0.051 |
+| 7 × 7 | 0.022, 0, 0.025 | 0.022, 0, 0.024 |
+
+Resolved columns shed a few percent with no trend in dt. The detail:
+- At 1/240 the ends of the column shed.
+- At 1/960 low-density water sheds; 960 steps/s is outside the 240–600 range the cohesion
+  scaling was tested for, where it "lets the water expand".
+- At 1/480 nothing sheds.
+
+CPU and GPU agree. Raw outputs: `jet_cpu.md` and `jet_gpu.md`.
+
+No spray-model change follows from this. The spray model converts what the liquid presents,
+and its energy accounting is the same at every dt. A real fix belongs to PBF: the README's
+"later, maybe": a unilateral density constraint (no pull) with a real surface-tension and
+adhesion model. With spray on, CSF surface tension already exists, but at cohesion 0 nothing
+holds the density yet. Until then, judge stretched sheets and jets only where they are at
+least ~5 particles across.
+
+## Proposed corrections (status)
+
+1. Implemented. Feed the liquid's reservoir from η_c of the kinetic energy each particle actually loses in
+   the PBF step: the positive part of ½m(|v_pred|² − |v_new|²), already measured by the ledger.
+   This replaces the approach-speed power estimate.
+2. Implemented (aerodynamic target for bulk liquid). Do not use K with the PBF equivalent diameter for liquid–liquid approach. Size bulk shedding
+   from a resolved length (d_stable, or the local sheet/ligament thickness), and keep K for
+   parcels hitting surfaces, which are real drops.
+3. Implemented (shed relative KE paid, mass scaled). Pay the velocity-reassignment energy from the reservoir, or limit the reassignment to what the
+   reservoir can pay.
+4. Implemented (no ceil, splits under 3% skipped). Let N in `breakParcel` be the real (d/d_target)³ (w is a mean anyway), or cap the fragments at
+   the stable size.
+5. Not done. Two-way air coupling for dense parcels (finding 6).
+6. Withdrawn: a resolved length for the aerodynamic input of bulk liquid. The stretched jet's timestep
+   dependence comes from PBF cohesion, not from the drag ("Stretched jet").

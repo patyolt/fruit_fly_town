@@ -124,6 +124,17 @@ std::string summary(const fft::FluidRun& run, const fs::path& dir) {
                   late ? speed / late : 0.0);
     text += line;
   }
+  if (!run.frames.empty() && run.frames.back().hasSpray) {  // the spray budget at a few times
+    size_t step = std::max<size_t>(1, run.frames.size() / 5);
+    for (size_t k = 0; k < run.frames.size(); k += step) {
+      const auto& f = run.frames[k];
+      const auto& s = f.spray;
+      std::snprintf(line, sizeof line, "t %5.2f s: liquid %.2f kg, droplets %.3f kg (%zu), mist %.4f kg (%zu), drained %.2f kg, d32 %.2g m, new parcels %zu, total %.3f kg\n",
+                    f.time, s.liquidMass, s.dropletMass, s.droplets, s.mistMass, s.mist, s.drainedMass, s.sauterDiameter,
+                    s.newParcels, s.total());
+      text += line;
+    }
+  }
   if (!dir.empty()) {
     std::snprintf(line, sizeof line, "run size %.1f MB: %s\n", folderBytes(dir) / 1e6, dir.c_str());
     text += line;

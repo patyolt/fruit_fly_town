@@ -1,0 +1,27 @@
+{
+  "description": "Tall waterfall test for the spray model: like waterfall_spray.json, but the water falls about 2.8 m (impact near 7.4 m/s) into the lower pool. The pump feeds the open channel, water flows over the cliff lip, and the smaller floor drain returns it through the outlet in a closed loop. Paths are relative to this file.",
+  "settings": {
+    "fps": 30,
+    "timestep": 0.004166666666666667,
+    "gravity": [0, 0, -9.81],
+    "ground_z": 0
+  },
+  "material": {
+    "density": 1000,
+    "viscosity": 0.01,
+    "smoothing_radius": 0.1,
+    "iterations": 4
+  },
+  "basin": "../scripts/assets/waterfall_tall/basin.json",
+  "drain": "open",
+  "water_block": { "min": [0.0, -0.6, 0.15], "max": [2.0, 0.6, 0.45] },
+  "fountain": {
+    "enabled": true,
+    "nozzle": [-0.5, 0, 3.35],
+    "direction": [1, 0, 0],
+    "speed": 1.5,
+    "radius": 0.05,
+    "half_width": 0.35
+  },
+  "spray": { "enabled": true }
+}

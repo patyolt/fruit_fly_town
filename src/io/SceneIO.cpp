@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <ctime>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -246,6 +247,21 @@ Scene parseScene(const json& j, const std::string& directory) {
     if (j.at("terrain") != "four_rivers_v1") throw std::runtime_error("Unknown terrain preset");
     s.lakeTerrain = true;
   }
+  double waterfallDrop = 10;
+  if (j.contains("terrain_options")) {
+    if (!s.lakeTerrain) throw std::runtime_error("terrain_options requires four_rivers_v1 terrain");
+    const auto& options = j.at("terrain_options");
+    if (!options.is_object()) throw std::runtime_error("terrain_options must be an object");
+    if (options.contains("waterfall_drop")) {
+      if (!options.at("waterfall_drop").is_number())
+        throw std::runtime_error("terrain_options.waterfall_drop must be a number");
+      waterfallDrop = options.at("waterfall_drop").get<double>();
+    }
+    if (!std::isfinite(waterfallDrop) || waterfallDrop < 6 || waterfallDrop > 20)
+      throw std::runtime_error("terrain_options.waterfall_drop must be within 6..20 metres");
+  }
+  // Set before water parsing, tower construction or validation can sample terrain.
+  if (s.lakeTerrain) LakeTerrain::setWaterfallDrop(waterfallDrop);
   readSettings(j.value("settings", json::object()), s);
   // Water: the fluid-scene format inline, or the path of a fluid scene file (relative to the
   // scene file). Its time settings and gravity are replaced by the scene's.
@@ -270,7 +286,11 @@ json sceneToJson(const Scene& s) {
   json bodies = json::array();
   for (const auto& b : s.bodies) bodies.push_back(bodyToJson(b));
   json j = {{"schema_version", 1}, {"settings", settingsToJson(s)}, {"physical_materials", materials}, {"bodies", bodies}};
-  if (s.lakeTerrain) j["terrain"] = "four_rivers_v1";
+  if (s.lakeTerrain) {
+    j["terrain"] = "four_rivers_v1";
+    if (LakeTerrain::waterfallDrop() != 10)
+      j["terrain_options"] = {{"waterfall_drop", LakeTerrain::waterfallDrop()}};
+  }
   if (s.water) j["water"] = fluidSceneToJson(*s.water);  // inline, so the file is self-contained
   return j;
 }

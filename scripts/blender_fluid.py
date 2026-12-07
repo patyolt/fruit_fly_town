@@ -1,6 +1,9 @@
 """Render one saved fluid run (runs/fluid/<run>/) in Blender. Started by fft_fluid_render.
 
 blender --factory-startup --python scripts/blender_fluid.py -- RUN_DIR [--render OUTDIR] [--frames A B]
+    [--camera X Y Z TX TY TZ] [--samples N] [--spray mist|water]
+    [--mist-spread S] [--mist-anisotropy G] [--mist-density F] [--drop-diameter D]
+    [--sky] [--sun W] [--sky-strength F]
 
 The water surface was already reconstructed in C++ (particles -> scalar field -> marching
 cubes, src/render/FluidSurface.cpp) and stored per frame in surface.bin. Here one object,
@@ -8,7 +11,8 @@ cubes, src/render/FluidSurface.cpp) and stored per frame in surface.bin. Here on
 timeline and rendering an animation both show the right surface. The material is clear
 water: full transmission, IOR 1.33, a light blue absorption inside. Basin and bodies come
 from run.json. Objects are made through bpy.data (no operators), so this works with a
-window and in --background mode.
+window and in --background mode. When the run has spray (water.bin, FFTWATR2), droplets and mist
+are added by blender_spray.py.
 """
 import json
 import os
@@ -20,10 +24,26 @@ import bpy
 import numpy as np
 from mathutils import Vector
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import blender_look  # noqa: E402  (clear water and sky, shared with blender_import.py)
+
 args = sys.argv[sys.argv.index('--') + 1:]
 run_dir = args[0]
 render_dir = args[args.index('--render') + 1] if '--render' in args else None
 frame_range = (int(args[args.index('--frames') + 1]), int(args[args.index('--frames') + 2])) if '--frames' in args else None
+camera_args = [float(a) for a in args[args.index('--camera') + 1:args.index('--camera') + 7]] if '--camera' in args else None
+samples = int(args[args.index('--samples') + 1]) if '--samples' in args else 64
+spray_style = args[args.index('--spray') + 1] if '--spray' in args else 'mist'
+
+
+def option(name, default):
+    return float(args[args.index(name) + 1]) if name in args else default
+
+
+spray_options = dict(spread=option('--mist-spread', 2.0),            # parcel cloud width, spacings
+                     anisotropy=option('--mist-anisotropy', .5),    # scattering direction, -1..1
+                     density_scale=option('--mist-density', .02),    # times the physical extinction
+                     sphere_diameter=option('--drop-diameter', 1e-3))  # drops drawn as spheres from (m)
 with open(os.path.join(run_dir, 'run.json')) as f:
     info = json.load(f)
 
@@ -58,28 +78,6 @@ def add_object(name, data):
     return obj
 
 
-def water_material():
-    """Clear water: refracting surface plus a little blue absorption in the volume."""
-    m = bpy.data.materials.new('FFT water')
-    m.use_nodes = True
-    nodes, links = m.node_tree.nodes, m.node_tree.links
-    bsdf = nodes['Principled BSDF']
-    bsdf.inputs['Base Color'].default_value = (.92, .97, 1, 1)
-    bsdf.inputs['Roughness'].default_value = .02
-    bsdf.inputs['IOR'].default_value = 1.33
-    for name in ('Transmission Weight', 'Transmission'):  # Blender 4+ / older
-        if name in bsdf.inputs:
-            bsdf.inputs[name].default_value = 1
-            break
-    absorption = nodes.new('ShaderNodeVolumeAbsorption')
-    absorption.inputs['Color'].default_value = (.55, .82, .92, 1)
-    absorption.inputs['Density'].default_value = 1.5
-    links.new(absorption.outputs['Volume'], nodes['Material Output'].inputs['Volume'])
-    if hasattr(m, 'use_raytrace_refraction'):  # EEVEE fallback
-        m.use_raytrace_refraction = True
-    return m
-
-
 # ---------------------------------------------------------------- water surface per frame
 class SurfaceFile:
     """surface.bin: 'FFTS', version, frame count, uint64 offset per frame; at each offset
@@ -104,7 +102,7 @@ class SurfaceFile:
 
 
 surfaces = SurfaceFile(os.path.join(run_dir, 'surface.bin'))
-WATER = water_material()
+WATER = blender_look.clear_water_material()
 water = add_object('Water', bpy.data.meshes.new('Water'))
 # Without refractive caustics, Cycles would block sunlight at the water surface and leave the
 # pool floor black; letting the water cast no shadow lights the floor through it.
@@ -139,6 +137,15 @@ def show_surface(scene_, *_):
 
 
 bpy.app.handlers.frame_change_pre.append(show_surface)
+
+# ---------------------------------------------------------------- spray and mist
+spray = None
+water_bin = os.path.join(run_dir, 'water.bin')
+if os.path.exists(water_bin):
+    import blender_spray
+    spray = blender_spray.Spray(water_bin, scene, add_object, os.path.join(run_dir, 'mist'), info['spacing'],
+                                 style=spray_style, water_material=WATER, **spray_options)
+    bpy.app.handlers.frame_change_pre.append(spray.handler)
 
 # ---------------------------------------------------------------- basin, ground, bodies
 STONE = principled('FFT stone', (.55, .52, .47), .8)
@@ -182,11 +189,14 @@ scene.world.use_nodes = True
 background = scene.world.node_tree.nodes['Background']
 background.inputs['Color'].default_value = (.55, .7, .9, 1)
 background.inputs['Strength'].default_value = .8
+if '--sky' in args:  # physical sky (sun position from the sun lamp) instead of a flat colour
+    blender_look.physical_sky(scene, sun, option('--sun', 6.0), option('--sky-strength', .3))
 
 camera = add_object('Camera', bpy.data.cameras.new('Camera'))
 camera.data.lens = 32
-camera.location = (2.4, -2.9, 1.9)
-camera.rotation_euler = (Vector((0, 0, .35)) - camera.location).to_track_quat('-Z', 'Y').to_euler()
+camera.location = camera_args[:3] if camera_args else (2.4, -2.9, 1.9)
+target = Vector(camera_args[3:]) if camera_args else Vector((0, 0, .35))
+camera.rotation_euler = (target - camera.location).to_track_quat('-Z', 'Y').to_euler()
 scene.camera = camera
 
 # ---------------------------------------------------------------- timeline and render settings
@@ -198,6 +208,8 @@ scene.render.resolution_x, scene.render.resolution_y = 1280, 720
 scene.render.use_lock_interface = True  # the water mesh changes every frame
 scene.frame_set(scene.frame_start)
 show_surface(scene)
+if spray:
+    spray.show(scene.frame_current - 1)
 
 # Cycles on the NVIDIA GPU when available (refraction needs a path tracer), else EEVEE.
 # CUDA is tried first because OptiX fails (error 7804) under this WSL driver.
@@ -218,7 +230,8 @@ for backend in ('CUDA', 'OPTIX'):
     except (TypeError, RuntimeError):
         pass
 if scene.render.engine == 'CYCLES':
-    scene.cycles.samples = 64
+    scene.cycles.samples = samples
+    scene.cycles.volume_bounces = 16  # spray clouds are optically thick: white needs multiple scattering
     scene.cycles.use_denoising = True
     scene.cycles.max_bounces = 16
     scene.cycles.transmission_bounces = 16

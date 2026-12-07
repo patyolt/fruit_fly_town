@@ -88,13 +88,22 @@ json frameJson(const FluidFrame& f) {
                       {"angular_velocity", toJson(body.angular_velocity)},
                       {"water_force", toJson(f.bodyForces[b])}});
   }
-  return {{"frame", f.frame},
+  json j = {{"frame", f.frame},
           {"time", f.time},
           {"particles", f.particles.size() / 3},
           {"density_error_mean", f.meanDensityError},
           {"density_error_worst", f.worstDensityError},
           {"ms_per_step", f.msPerStep},
           {"bodies", bodies}};
+  if (f.hasSpray) {
+    const auto& s = f.spray;
+    j["spray"] = {{"liquid_kg", s.liquidMass},       {"droplet_kg", s.dropletMass}, {"mist_kg", s.mistMass},
+                  {"drained_kg", s.drainedMass},
+                  {"liquid", s.liquid},              {"droplet_parcels", s.droplets}, {"mist_parcels", s.mist},
+                  {"free_slots", s.free},            {"reservoir_j", s.reservoir},   {"spray_area_m2", s.sprayArea},
+                  {"sauter_diameter_m", s.sauterDiameter}, {"new_parcels", s.newParcels}};
+  }
+  return j;
 }
 
 // particles.bin: "FFTP", version, frame count; per frame: count, count * (x, y, z) float32.
@@ -181,6 +190,11 @@ FluidFrame captureFrame(const FluidSimulation& sim, int frame, double msPerStep)
   f.meanDensityError = active ? sum / active : 0;
   f.bodies = sim.rigid.bodies;
   for (size_t b = 0; b < s.bodyCount(); ++b) f.bodyForces.push_back(s.bodyForce(b));
+  if (s.spray.enabled) {
+    f.hasSpray = true;
+    f.water = captureWater(s);
+    f.spray = s.sprayStats();
+  }
   return f;
 }
 
@@ -236,6 +250,11 @@ void writeFluidRun(FluidRun& run, const std::string& folder, const Progress& pro
   writeJson(dir / "scene.json", scene, 2);
   writeJson(dir / "basin.json", run.basin, 2);
   writeParticles(run.frames, dir / "particles.bin");
+  if (!run.frames.empty() && run.frames.front().hasSpray) {
+    WaterFrameWriter water((dir / "water.bin").string());
+    for (const auto& f : run.frames) water.append(f.water);
+    water.flush();
+  }
   run.info["surface_seconds"] = writeSurfaces(run.frames, run.info.at("spacing").get<double>(), dir / "surface.bin", progress);
   json info = run.info;
   info["frames"] = json::array();

@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <cmath>
 #include <fstream>
+#include <mutex>
 #include <stdexcept>
 
 namespace fft {
@@ -14,7 +15,13 @@ constexpr River rivers[] = {{-1,0,6,1.6,42,.8},
                             {.64,.7683749084919419,3,1.1,33,1},
                             {.76,-.6499230723708769,3,1.1,35,1}};
 constexpr double headT = 106.5, lipT = 73.5, poolLevel = .42;
-constexpr double lipLevel = poolLevel + 10;
+double waterfallDropMetres = 10;
+bool terrainStarted = false;
+std::mutex terrainOptionsMutex;
+void freezeTerrainOptions() {
+  std::lock_guard<std::mutex> lock(terrainOptionsMutex);
+  terrainStarted = true;
+}
 constexpr double lipSetback = 4, lipFaceWidth = .75;
 double square(double x) { return x*x; }
 double clamp(double x) { return std::clamp(x,0.,1.); }
@@ -25,8 +32,9 @@ Vec3 downstream(const River& a, double t) {
   double slope=bendSlope(t);
   return Vec3(-a.ux+slope*a.uy,-a.uy-slope*a.ux,0).normalized();
 }
-double riverLevel(const River& a, double t) {
-  // Anchor the west valley, banks and buried source to the unchanged lip.
+double riverLevel(const River& a, double t, double drop=waterfallDropMetres) {
+  const double lipLevel=poolLevel+drop;
+  // Anchor the west valley, banks and buried source to the configured lip.
   // The 35 m near-level approach spans the full 33 m wet upper reach;
   // only the dry source continuation beyond it uses the upstream grade.
   if (a.ux == -1) return t < lipT ? .03*std::clamp(t-a.mouth,0.,14.)
@@ -59,7 +67,7 @@ double ridgeDetail(double x, double y) {
        +.75*(ridged(u/8-3,v/8+11)-.55)
        +.16*noise(u/2-31,v/2+5);
 }
-double uplandHeight(double x, double y, bool continueSlope=true, bool sourceProfile=false) {
+double originalUplandHeight(double x, double y, bool continueSlope, bool sourceProfile) {
   double r=std::hypot(x,y), angle=std::atan2(y,x);
   // Keep angular relief at the edge, with no raised rim or radial noise crest.
   if (continueSlope && r > 107) { x*=107/r; y*=107/r; }
@@ -90,6 +98,17 @@ double uplandHeight(double x, double y, bool continueSlope=true, bool sourceProf
   h+=.12*noise(x*.07,y*.07)*rise;
   return h;
 }
+// Move the west ridge as well as its carved valley. The full upper channel
+// and buried head translate rigidly; only the distant dry shoulders blend out.
+// The gorge carves through this raised backing with its original fixed profile.
+double uplandHeight(double x, double y, bool continueSlope=true, bool sourceProfile=false,
+                    double drop=waterfallDropMetres) {
+  double h=originalUplandHeight(x,y,continueSlope,sourceProfile);
+  if (drop == 10) return h;  // Preserve the default arithmetic exactly.
+  double t=-x, lateral=-y-bend(t);
+  double weight=smooth((t-lipT+8)/8)*(1-smooth((std::abs(lateral)-25)/20));
+  return h+(drop-10)*weight;
+}
 double lakeEllipse(double x, double y) {
   double angle=std::atan2(y,x);
   return std::hypot(x/40,y/28)*
@@ -119,21 +138,13 @@ double channelBed(double distance, double halfWidth, double depth) {
   return .35*smooth(beyond/.9)+.5*smooth((beyond-.9)/7.1)
        +.36*(rise-3*(1-std::exp(-rise/3)));
 }
-LakeTerrain::Sample baseSample(double x, double y) {
-  using Cover=LakeTerrain::Cover;
-  constexpr Cover Grass=LakeTerrain::Grass, Mud=LakeTerrain::Mud,
-                  Moss=LakeTerrain::Moss, Rock=LakeTerrain::Rock;
-  double r=std::hypot(x,y);
-  if (r > LakeTerrain::radius) {
-    double scale=LakeTerrain::radius/r;
-    x*=scale; y*=scale; r=LakeTerrain::radius;
-  }
-  double hills=uplandHeight(x,y);
+double catchmentHeight(double x, double y, double r, double drop) {
+  double hills=uplandHeight(x,y,true,false,drop);
   // Continue the existing ridge into its outer apron before shaping the
   // dry source gullies and the broad valley closures below.
   double sourceApron=smooth((r-98)/6);
   if (sourceApron > 0)
-    hills+=(uplandHeight(x,y,true,true)-hills)*sourceApron;
+    hills+=(uplandHeight(x,y,true,true,drop)-hills)*sourceApron;
   // Broad source gullies reach a low, intact saddle at the rim rather than
   // ending against the high angular upland as a vertical cap. Use the ray's
   // edge coordinates so these slopes continue rising all the way outward.
@@ -142,12 +153,24 @@ LakeTerrain::Sample baseSample(double x, double y) {
     double along=ex*a.ux+ey*a.uy;
     if (along < 90) continue;
     double lateral=-ex*a.uy+ey*a.ux-bend(headT);
-    double slope=riverLevel(a,std::min(headT,r))+2.8+.026*lateral*lateral;
+    double slope=riverLevel(a,std::min(headT,r),drop)+2.8+.026*lateral*lateral;
     constexpr double join=2;
     double delta=hills-slope;
     double cap=std::max(0.,delta)+.25*join*square(clamp(1-std::abs(delta)/join));
     hills-=cap*smooth((r-70)/20)*smooth((along-90)/10);
   }
+  return hills;
+}
+LakeTerrain::Sample baseSample(double x, double y, double drop=waterfallDropMetres) {
+  using Cover=LakeTerrain::Cover;
+  constexpr Cover Grass=LakeTerrain::Grass, Mud=LakeTerrain::Mud,
+                  Moss=LakeTerrain::Moss, Rock=LakeTerrain::Rock;
+  double r=std::hypot(x,y);
+  if (r > LakeTerrain::radius) {
+    double scale=LakeTerrain::radius/r;
+    x*=scale; y*=scale; r=LakeTerrain::radius;
+  }
+  double hills=catchmentHeight(x,y,r,drop);
   LakeTerrain::Sample s{hills,hills,Vec3::Zero(),Grass};
   double ellipse=lakeEllipse(x,y);
   // 7 m bowl: the power 2.4 gives a mean depth near 3.8 m, leaving
@@ -173,7 +196,7 @@ LakeTerrain::Sample baseSample(double x, double y) {
     double t=x*a.ux+y*a.uy;
     if (t < a.mouth-7) continue;
     double lateral=-x*a.uy+y*a.ux-bend(t);
-    double level=riverLevel(a,t), halfWidth=a.width, depth=a.depth;
+    double level=riverLevel(a,t,drop), halfWidth=a.width, depth=a.depth;
     Vec3 velocity=downstream(a,t)*a.speed;
     // t grows upstream: recess the middle of the brink, tangent to the banks.
     // A sub-metre face follows the same horseshoe, opening into the old pool.
@@ -183,6 +206,16 @@ LakeTerrain::Sample baseSample(double x, double y) {
     double face=0, gorgeBed=0;
     if (a.ux == -1 && t < brinkT) {
       auto before=s;
+      if (drop != 10) {
+        // Keep the lower gorge and its dry joins on the original backing.
+        // Blend its outer shoulders into the moving ridge rather than ending
+        // the ridge uplift at a straight crease across the whole lip plane.
+        double gorge=1-smooth((std::abs(lateral)-7)/7);
+        double original=catchmentHeight(x,y,r,10);
+        double backing=original+(hills-original)*(1-gorge);
+        s={backing,backing,Vec3::Zero(),Grass};
+        carve(lakeBed,0,Vec3::Zero());
+      }
       // Extend the gorge under the recessed lip, leaving the pool and outlet intact.
       double gorgeT=std::min(t,lipT);
       if (t >= lipT) level=poolLevel;
@@ -227,7 +260,7 @@ LakeTerrain::Sample baseSample(double x, double y) {
       face=smooth((brinkT-t)/faceWidth);
       gorgeBed=s.bed;
       s=before;
-      level=riverLevel(a,std::max(t,lipT));
+      level=riverLevel(a,std::max(t,lipT),drop);
       halfWidth=a.width;
       depth=a.depth;
     }
@@ -264,8 +297,8 @@ LakeTerrain::Sample baseSample(double x, double y) {
     if (closure > 0) {
       // End the buried head inside the disc. Converging to hills exactly
       // leaves neither a notch nor a ledge where the source meets the edge.
-      double sourceHills=std::max(uplandHeight(x,y,true,true),
-          uplandHeight(x,y,false,true)+
+      double sourceHills=std::max(uplandHeight(x,y,true,true,drop),
+          uplandHeight(x,y,false,true,drop)+
           smooth((r-100)/9)*(.6+.6*noise(x*.23,y*.23)));
       double target=std::max(sourceHills,level+2.5);
       double dryJoin=std::max(apron,smooth((r-108.3)/1.2));
@@ -374,7 +407,23 @@ LakeTerrain::Sample terrainSample(double x, double y) {
   return s;
 }
 }
+void LakeTerrain::setWaterfallDrop(double metres) {
+  if (!std::isfinite(metres) || metres < 6 || metres > 20)
+    throw std::invalid_argument("Waterfall drop must be finite and within 6..20 metres");
+  std::lock_guard<std::mutex> lock(terrainOptionsMutex);
+  if (metres == waterfallDropMetres) return;
+  if (terrainStarted)
+    throw std::logic_error("Waterfall drop must be set before terrain sampling or inlets; restart to change it");
+  waterfallDropMetres = metres;
+}
+
+double LakeTerrain::waterfallDrop() {
+  std::lock_guard<std::mutex> lock(terrainOptionsMutex);
+  return waterfallDropMetres;
+}
+
 const std::vector<LakeTerrain::Boulder>& LakeTerrain::rocks() {
+  freezeTerrainOptions();
   static const auto stones=[] {
     std::vector<Boulder> result;
     // Explicit integer generator and conversion: independent of std::rand and
@@ -455,19 +504,21 @@ const std::vector<LakeTerrain::Boulder>& LakeTerrain::rocks() {
           if (meadowWeight(x+margin*std::cos(angle),y+margin*std::sin(angle))>0)
             excluded=true;
         }
-        auto ground=baseSample(x,y);
+        // Use the original terrain for deterministic placement/rejection so a
+        // west-ridge change cannot reshuffle rocks on the other rivers.
+        auto ground=baseSample(x,y,10);
         if (ground.bed<ground.surface) excluded=true;
         if (kind == 1) {
           if (lakeEllipse(x,y)<1+(7+margin)/28) excluded=true;
-          double slope=std::hypot(baseSample(x+.5,y).bed-baseSample(x-.5,y).bed,
-                                  baseSample(x,y+.5).bed-baseSample(x,y-.5).bed);
+          double slope=std::hypot(baseSample(x+.5,y,10).bed-baseSample(x-.5,y,10).bed,
+                                  baseSample(x,y+.5,10).bed-baseSample(x,y-.5,10).bed);
           double density=.12+.65*smooth((slope-.12)/.5)+.2*smooth((ground.bed-8)/10);
           if (random()>density) excluded=true;
         }
         for (const auto& other : result)
           if (std::hypot(x-other.x,y-other.y)<rock.a+other.a+.3) excluded=true;
         if (excluded) continue;
-        rock.z0=ground.bed-.3*rock.c;
+        rock.z0=(waterfallDropMetres == 10 ? ground.bed : baseSample(x,y).bed)-.3*rock.c;
         result.push_back(rock);
         ++count;
       }
@@ -479,6 +530,7 @@ const std::vector<LakeTerrain::Boulder>& LakeTerrain::rocks() {
 }
 
 LakeTerrain::Sample LakeTerrain::sample(double x, double y) {
+  freezeTerrainOptions();
   Sample s=terrainSample(x,y);
   if (meadowWeight(x,y) == 1 && s.bed == s.surface) {
     s.cover=Grass;
@@ -501,6 +553,7 @@ LakeTerrain::Sample LakeTerrain::sample(double x, double y) {
 }
 
 const std::vector<float>& LakeTerrain::heights() {
+  freezeTerrainOptions();
   static const auto grid = [] {
     std::vector<float> result;
     for (int j=0;j<width;++j)
@@ -511,6 +564,7 @@ const std::vector<float>& LakeTerrain::heights() {
 }
 
 std::vector<Fountain> LakeTerrain::inlets() {
+  freezeTerrainOptions();
   std::vector<Fountain> out;
   for (const River& a : rivers) {
     double x=headT*a.ux-bend(headT)*a.uy, y=headT*a.uy+bend(headT)*a.ux;
@@ -526,6 +580,7 @@ std::vector<Fountain> LakeTerrain::inlets() {
 }
 
 void LakeTerrain::seed(FluidSolver& solver) {
+  freezeTerrainOptions();
   double spacing = solver.particleSpacing();
   for (double y=-radius+spacing/2;y<radius;y+=spacing)
     for (double x=-radius+spacing/2;x<radius;x+=spacing) {

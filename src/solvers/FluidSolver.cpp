@@ -1,4 +1,5 @@
 #include "fft/solvers/FluidSolver.hpp"
+#include "fft/solvers/SprayKernels.hpp"
 #ifdef FFT_CUDA
 #include "fft/solvers/FluidGpu.hpp"
 #endif
@@ -80,6 +81,100 @@ FluidSolver::FluidSolver(FluidMaterial m, Device device) : material(m), onDevice
     for (int j = -reach; j <= reach; ++j)
       for (int k = -reach; k <= reach; ++k) kernelSum += poly6(c, float((i * i + j * j + k * k) * spacing * spacing));
   mass = material.rest_density / kernelSum;
+
+  // Exposed area: on a perfect lattice filling z <= 0, sum V |grad c| over one column of
+  // particles below the flat surface (each column stands for spacing^2 of surface). Scaling by
+  // its inverse makes the sum over a surface equal its area at every resolution.
+  c = params(1, Vec3::Zero());
+  double column = 0, volume = mass / material.rest_density;
+  for (int depth = 0; depth <= 2 * reach; ++depth) {
+    F3 g = {0, 0, 0}, xi = {0, 0, -float(depth * spacing)};
+    for (int i = -reach; i <= reach; ++i)
+      for (int j = -reach; j <= reach; ++j)
+        for (int k = -depth - reach; k <= 0; ++k) {
+          F3 xj = {float(i * spacing), float(j * spacing), float(k * spacing)};
+          g += float(volume) * spikyGradient(c, xi - xj);
+        }
+    double length = std::sqrt(dot(g, g));
+    if (length * h >= kSurfaceThreshold) column += volume * length;
+  }
+  areaScale = column > 0 ? spacing * spacing / column : 1;
+}
+
+void FluidSolver::addFreeSlots(size_t count) {
+  for (size_t k = 0; k < count; ++k) {
+    addParticle(Vec3(0, 0, -1e6));
+    state.back() = kFree;
+  }
+}
+
+void FluidSolver::addParcel(const Vec3& position, const Vec3& velocity, double parcelMass, double dropletDiameter) {
+  addParticle(position, velocity);
+  state.back() = kSpray;
+  particleMasses.back() = float(parcelMass);
+  diameter.back() = float(dropletDiameter);
+}
+
+bool FluidSolver::isMist(size_t i) const {
+  if (state[i] != kSpray) return false;
+  double d = diameters()[i];
+  return material.rest_density * d * d / (18 * spray.airViscosity) < spray.mistTime;
+}
+
+const std::vector<float>& FluidSolver::masses() const {
+  downloadIfNeeded();
+  return particleMasses;
+}
+const std::vector<float>& FluidSolver::diameters() const {
+  downloadIfNeeded();
+  return diameter;
+}
+const std::vector<float>& FluidSolver::impactSpeeds() const {
+  downloadIfNeeded();
+  return impact;
+}
+const std::vector<float>& FluidSolver::exposedAreas() const {
+  downloadIfNeeded();
+  return area;
+}
+const std::vector<float>& FluidSolver::reservoirs() const {
+  downloadIfNeeded();
+  return energy;
+}
+
+double FluidSolver::maxDropletDiameter(double g) const {
+  if (spray.maxDiameter > 0) return spray.maxDiameter;
+  double buoyant = (material.rest_density - spray.airDensity) * g;
+  if (!(buoyant > 0)) return 1e30;
+  constexpr double dragOfLargestDrop = 1;  // C_D of a flattened drop near d_max (8 mm at 9.2 m/s)
+  double capillaryLength = std::sqrt(spray.surfaceTension / buoyant);
+  return capillaryLength * std::sqrt(.75 * spray.weberCritical * dragOfLargestDrop);
+}
+
+FluidSolver::SprayStats FluidSolver::sprayStats() const {
+  downloadIfNeeded();
+  SprayStats s;
+  double d3 = 0, d2 = 0;
+  for (size_t i = 0; i < size(); ++i) {
+    double m = particleMasses[i], d = diameter[i];
+    if (state[i] == kFree) ++s.free;
+    if (state[i] == kParked || state[i] == kJustDrained) s.drainedMass += m;
+    if (state[i] != kActive && state[i] != kSpray) continue;
+    s.momentum += m * velocityCache[i];
+    s.reservoir += energy[i];
+    if (state[i] == kActive) {
+      s.liquidMass += m, ++s.liquid;
+      continue;
+    }
+    double count = m / (material.rest_density * M_PI / 6 * d * d * d);
+    s.sprayArea += count * M_PI * d * d;
+    d3 += count * d * d * d, d2 += count * d * d;
+    if (isMist(i)) s.mistMass += m, ++s.mist;
+    else s.dropletMass += m, ++s.droplets;
+  }
+  s.sauterDiameter = d2 > 0 ? d3 / d2 : 0;
+  s.newParcels = newParcels;
+  return s;
 }
 
 FluidSolver::~FluidSolver() = default;
@@ -94,6 +189,16 @@ void FluidSolver::addParticle(const Vec3& position, const Vec3& velocity) {
   lambda.push_back(0);
   density.push_back(float(material.rest_density));
   state.push_back(kActive);
+  particleMasses.push_back(float(mass));
+  diameter.push_back(float(std::cbrt(6 * mass / (M_PI * material.rest_density))));
+  energy.push_back(0);
+  area.push_back(0);
+  impact.push_back(0);
+  denseTime.push_back(0);
+  normal.push_back({0, 0, 0});
+  tension.push_back({0, 0, 0});
+  partner.push_back(-1);
+  for (int k = 0; k < 4; ++k) deposit.push_back(0);
   tableSize = 0;  // grid must be resized
   markHostChanged();
 }
@@ -334,6 +439,40 @@ Params FluidSolver::params(double dt, const Vec3& gravity) const {
     c.keepRegion = toBox(region);  // only its x-y extent is used
   }
   c.tableSize = tableSize;
+  c.spray = spray.enabled;
+  c.firstIteration = 1;
+  c.stepIndex = stepIndex;
+  c.airDensity = float(spray.airDensity);
+  c.airViscosity = float(spray.airViscosity);
+  c.waterViscosity = float(spray.waterViscosity);
+  c.surfaceTension = float(spray.surfaceTension);
+  c.airVelocity = toF3(spray.airVelocity);
+  c.areaScale = float(areaScale);
+  c.aeroEfficiency = float(spray.aeroEfficiency);
+  c.collisionEfficiency = float(spray.collisionEfficiency);
+  c.relaxTime = float(spray.relaxTime);
+  c.weberCritical = float(spray.weberCritical);
+  c.splashCritical = float(spray.splashCritical);
+  c.splitDensity = float(spray.splitDensity);
+  c.splitExposure = float(spray.splitExposure);
+  c.contactDensity = float(spray.contactDensity);
+  c.mergeDensity = float(spray.mergeDensity);
+  c.mergeEnergy = float(spray.mergeEnergy);
+  c.mergeTime = float(spray.mergeTime);
+  c.minParcelMass = float(spray.minParcelFraction * mass);
+  c.minDiameter = float(spray.minDiameter);
+  c.maxDiameter = float(maxDropletDiameter(gravity.norm()));
+  c.maxShed = float(spray.maxShed);
+  c.ejectFraction = float(spray.ejectFraction);
+  c.restitution = float(spray.restitution);
+  c.coalescenceEfficiency = float(spray.coalescenceEfficiency);
+  c.mergeDistance = float(spray.mergeDistance * spacing);
+  c.maxChildren = spray.maxChildren;
+  c.freeList = nullptr;
+  c.freeCount = 0;
+  c.freeTaken = nullptr;
+  if (spray.ledger && ledgerSums.empty()) ledgerSums.assign(kLedgerSize, 0);
+  c.ledger = spray.enabled && spray.ledger ? ledgerSums.data() : nullptr;
   return c;
 }
 
@@ -344,7 +483,10 @@ Water FluidSolver::hostWater() const {
           bucket.data(),     sorted.data(),     bucketStart.data(),
           bucketEnd.data(),  neighbourCount.data(), neighbours.data(),
           wallCount.data(),  walls.data(),      bodyNeighbourCount.data(),
-          bodyNeighbours.data()};
+          bodyNeighbours.data(), particleMasses.data(), diameter.data(),
+          energy.data(),     area.data(),       impact.data(),
+          normal.data(),     tension.data(),    denseTime.data(),
+          partner.data(),    deposit.data()};
 }
 
 Wall FluidSolver::hostWall() const {
@@ -443,9 +585,13 @@ void FluidSolver::step(double dt, const Vec3& gravity, std::vector<Body>& bodies
     gpu->step(c, material.iterations, rigid.data(), int(rigid.size()), withDeformables ? bodyX.data() : nullptr,
               withDeformables ? bodyReaction.data() : nullptr);
     gpu->downloadState(state.data());  // only the states: the host must see drained particles
+    if (c.spray) newParcels += size_t(gpu->slotsTaken());
   } else
 #endif
+  {
     stepCpu(c);
+    if (c.spray) newParcels += std::min(size_t(freeTaken), freeSlots.size());
+  }
 
   // The water's corrections become the bodies' position and velocity changes (in double, so
   // the bodies' own state does not lose precision), and the reaction sums become forces.
@@ -463,6 +609,7 @@ void FluidSolver::step(double dt, const Vec3& gravity, std::vector<Body>& bodies
   }
   applyDeformableReactions(dt, deformables);
   parkDrainedParticles();
+  ++stepIndex;
   markHostChanged();
 }
 
@@ -505,7 +652,8 @@ void FluidSolver::sortBodyParticles(const Params& c) {
 }
 
 // The phases of FluidKernels.hpp, each one a parallel loop over the particles.
-void FluidSolver::stepCpu(const Params& c) {
+void FluidSolver::stepCpu(const Params& constants) {
+  Params c = constants;
   Water w = hostWater();
   Wall wall = hostWall();
   Bodies b = hostBodies();
@@ -520,6 +668,7 @@ void FluidSolver::stepCpu(const Params& c) {
   parallelFor(n, [&](int i) { findNeighbours(i, w, wall, b, c); });  // 5 neighbour lists
 
   for (int iteration = 0; iteration < material.iterations; ++iteration) {
+    c.firstIteration = iteration == 0;
     parallelFor(n, [&](int i) { computeLambda(i, w, wall, b, c); });      // 6 densities and lambda
     parallelFor(n, [&](int i) { computeCorrection(i, w, wall, b, c); });  // 7 PBF corrections
     parallelFor(n, [&](int i) { applyCorrection(i, w, b, c); });          // 8 basin and body collisions
@@ -534,6 +683,24 @@ void FluidSolver::stepCpu(const Params& c) {
   parallelFor(n, [&](int i) { updateVelocity(i, w, c); });  // 9 velocities
   parallelFor(n, [&](int i) { applyViscosity(i, w, c); });  // 10 XSPH viscosity
   parallelFor(n, [&](int i) { commit(i, w, c); });          // 11 commit, drain
+  if (!c.spray) return;
+
+  // Spray phases (SprayKernels.hpp)
+  parallelFor(n, [&](int i) { surfaceNormal(i, w, wall, b, c); });  // S1 grad c, exposed area
+  parallelFor(n, [&](int i) { surfaceForces(i, w, c); });            // S2 surface tension, compression
+  freeSlots.clear();
+  for (int i = 0; i < n; ++i)
+    if (state[i] == kFree) freeSlots.push_back(i);
+  freeTaken = 0;
+  c.freeList = freeSlots.data();
+  c.freeCount = int(freeSlots.size());
+  c.freeTaken = &freeTaken;
+  parallelFor(n, [&](int i) { detachLiquid(i, w, c); });             // S3 liquid -> spray
+  parallelFor(n, [&](int i) { gatherParcel(i, w, c); });  // S4a neighbourhood of each parcel
+  parallelFor(n, [&](int i) { updateParcel(i, w, c); });  // S4b deposit, return, breakup
+  parallelFor(n, [&](int i) { choosePartner(i, w, c); }); // S5
+  parallelFor(n, [&](int i) { pairUp(i, w, c); });        // S6 merge or coalesce
+  parallelFor(n, [&](int i) { takeDeposits(i, w, c); });  // S7 deposits, heavy liquid splits
 }
 
 // ---------------------------------------------------------------- drain

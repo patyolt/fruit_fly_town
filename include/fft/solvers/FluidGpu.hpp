@@ -30,8 +30,9 @@ class FluidGpu {
 
   // Copies back to the host arrays of `host` (same sizes as uploaded).
   void downloadState(uint8_t* state) const;
-  void downloadParticles(const pbf::Water& host) const;  // x, v, density, state
+  void downloadParticles(const pbf::Water& host) const;  // x, v, density, state, mass, diameter, energy
   void downloadNeighbours(const pbf::Water& host) const;
+  int slotsTaken() const;  // spray: free slots the last step used (new parcels and splits)
 
   // Puts particles back (respawn after the drain): one upload and one kernel for all of them.
   void uploadParticles(const std::vector<int>& indices, const std::vector<pbf::F3>& positions,
@@ -41,7 +42,10 @@ class FluidGpu {
   void release();
   pbf::Water water{};  // pointers into GPU memory
   float* terrainGrid = nullptr;
+  int *freeList = nullptr, *freeTaken = nullptr;  // spray: free slots of the step, slots taken
+  int freeCount = 0;                              // free slots there were in the last step
   int* drainBudget = nullptr;  // the drain's budget for the current step
+  double* ledger = nullptr;    // spray ledger of the current step (added to the host's sums after it)
   pbf::F3* wallX = nullptr;
   int *wallStart = nullptr, *wallEnd = nullptr;
   int wallCount = 0;

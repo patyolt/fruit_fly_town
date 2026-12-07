@@ -1,0 +1,69 @@
+{
+ "schema_version": 1,
+ "terrain": "four_rivers_v1",
+ "towers": false,
+ "settings": {
+  "frames": 241,
+  "fps": 30,
+  "timestep": 0.008333333333333333,
+  "ground_z": -12,
+  "water_on_gpu": true,
+  "rigid_substeps": 3,
+  "solver_iterations": 10,
+  "bond_strength": 10000,
+  "sleeping": true,
+  "enable_fly": false,
+  "enable_biting": false,
+  "fly_vision_range": 18
+ },
+ "water": {
+  "material": {
+   "smoothing_radius": 0.3,
+   "iterations": 4,
+   "viscosity": 0.015
+  },
+  "tuning": {
+   "epsilon": 166.66666666666669,
+   "cohesion": 0.015
+  },
+  "basin": {
+   "solids": [],
+   "drain": {
+    "min": [
+     -3,
+     -3,
+     -10.5
+    ],
+    "max": [
+     3,
+     3,
+     -9.4
+    ]
+   }
+  },
+  "water_block": {
+   "min": [
+    -40,
+    -28,
+    -7
+   ],
+   "max": [
+    40,
+    28,
+    0
+   ]
+  },
+  "fountain": {
+   "enabled": false
+  },
+  "spray": {
+   "enabled": true,
+   "slots": 900000
+  },
+  "lake_jet_scale": 1.25
+ },
+ "bodies": [],
+ "terrain_options": {
+  "waterfall_drop": 15
+ }
+}

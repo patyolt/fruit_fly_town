@@ -23,7 +23,9 @@ void FountainEmitter::update(FluidSolver& solver, double dt) {
   if (!fountain.enabled) return;
   sinceLastDisc += dt;
   double interval = spacing / fountain.speed;  // time for a disc to move one spacing
-  if (sinceLastDisc < interval) return;
+  // The tolerance keeps rounding from skipping a step when dt divides the interval exactly
+  // (e.g. 3 * dt = interval), which would lower the pump's flow by a whole step per disc.
+  if (sinceLastDisc < interval * (1 - 1e-9)) return;
   sinceLastDisc -= interval;
 
   if (solver.drainedCount() < disc.size()) {

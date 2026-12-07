@@ -35,11 +35,14 @@ struct FluidScene {
   double removeWaterBeyond = -1;  // m outside the basin (sideways); < 0: off. See FluidSolver::removeWaterBeyond
   FluidMaterial material;
   FluidSolver::Tuning tuning;
+  FluidSolver::Spray spray;      // breakup into spray and mist (off unless the scene enables it)
+  long spraySlots = -1;          // free slots for splitting; < 0: as many as water particles
   std::vector<SolidBox> solids;  // the basin
   bool hasDrain = false;
   SolidBox drain;                // water entering this region leaves the pool
   Vec3 waterMin, waterMax;       // block of still water at the start
   Fountain fountain;
+  double lakeJetScale = 1;       // showcase only: factor on the lake jets' nozzle speeds (SceneWater)
   std::vector<Body> bodies;      // rigid spheres in the water
   std::vector<Kinematic> motion; // one per body
 

@@ -104,8 +104,11 @@ constexpr int kDeformable = -1;          // owner of body particles that belong 
 
 // Particle states
 constexpr uint8_t kParked = 0;       // in the drain, waiting to be respawned; not simulated
-constexpr uint8_t kActive = 1;
+constexpr uint8_t kActive = 1;       // coherent liquid (PBF)
 constexpr uint8_t kJustDrained = 2;  // entered the drain this step; the host parks it
+constexpr uint8_t kSpray = 3;        // a parcel of detached droplets (SprayKernels.hpp), not in PBF
+constexpr uint8_t kFree = 4;         // an unused slot, taken when a parcel or a heavy liquid particle splits
+constexpr uint8_t kJoining = 5;      // spray that becomes liquid at the end of the spray phases
 
 struct Params {
   // kernel radius and kernel constants
@@ -134,7 +137,75 @@ struct Params {
   Box keepRegion;
   // spatial grid: cells of size h hashed into tableSize buckets (a power of two)
   uint32_t tableSize;
+
+  // Breakup into spray (SprayKernels.hpp; FluidSolver::Spray). spray == 0: plain PBF, and every
+  // particle keeps the mass `mass`.
+  int spray;
+  int firstIteration;  // set by the host for the first PBF iteration (impacts are measured there)
+  uint32_t stepIndex;  // seeds the hashed random numbers of coalescence
+  float airDensity, airViscosity, waterViscosity, surfaceTension;
+  F3 airVelocity;
+  float areaScale;  // exposed area = areaScale |grad c| V (a flat lattice surface gives its true area)
+  float aeroEfficiency, collisionEfficiency, relaxTime;  // eta_a, eta_c, t_relax
+  float weberCritical, splashCritical;                   // We_crit (air), K_crit = We Oh^-0.4 (impact)
+  float splitDensity, splitExposure, mergeDensity, mergeEnergy, mergeTime, contactDensity;
+  float maxDiameter;  // d_max: larger droplets split into droplets of this size (no gravity: none)
+  float minParcelMass, minDiameter, maxShed, ejectFraction, restitution, coalescenceEfficiency, mergeDistance;
+  int maxChildren;  // physical droplets one breakup event may make out of one droplet (N cap)
+  int* freeList;    // free slots at the start of the spray phases
+  int freeCount;
+  int* freeTaken;   // slots handed out so far (atomic)
+  double* ledger;   // null, or kLedgerSize running sums (FluidSolver::SprayLedger), see book()
 };
+
+// Energy, mass and momentum ledger of the spray model (optional; FluidSolver::SprayLedger).
+// Every reservoir change is booked where it happens, so
+//   d(sum E_b) = aeroInput + liquidImpactInput + solidImpactInput + splashInput
+//                - relaxed - surfaceSpent - kineticSpent - reservoirRemoved
+// closes to rounding. Energies in J, masses in kg, impulses in N s.
+enum Ledger : int {
+  kDragWork,           // kinetic energy the drag took out of the motion relative to the air
+  kAeroInput,          // reservoir input from the drag (eta_a)
+  kLiquidImpactInput,  // reservoir input from liquid-liquid approach (S2, eta_c)
+  kSolidImpactInput,   // reservoir input from parcels hitting solids (S4b, eta_c)
+  kSplashInput,        // reservoir input from parcels splashing on the liquid (S4b, eta_c)
+  kRelaxed,            // reservoir energy dissipated by relaxation (t_relax)
+  kSurfaceSpent,       // new surface paid from the reservoirs
+  kKineticSpent,       // relative kinetic energy of children paid from the reservoirs
+  kReservoirRemoved,   // reservoir energy that left with deposited, coalesced or lost water
+  kSurfaceUncharged,   // new surface of d_max splits (not charged to any reservoir)
+  kSurfaceFreed,       // surface removed by coalescence and numerical merging (dissipated)
+  kReassignKinetic,    // kinetic energy change from giving detached water the local velocity
+  kShedAeroMass,       // liquid -> spray, target size set by the air (We_a)
+  kShedImpactMass,     // liquid -> spray, target size set by an impact (K)
+  kDetachMass,         // liquid -> spray, whole particles
+  kBreakAeroCount,     // parcel breakups whose target was set by the air
+  kBreakImpactCount,   // parcel breakups whose target was set by an impact on a solid
+  kFloorCount,         // breakups whose target was raised to min_diameter
+  kPbfKinetic,         // liquid kinetic energy change by the PBF constraints, solids and XSPH (< 0: removed)
+  kPbfLoss,            // the same, summed over the particles that lost energy only (> 0)
+  kDragImpulse,        // 3 entries: drag on the water
+  kBodyImpulse = kDragImpulse + 3,  // 3 entries: gravity and buoyancy
+  kLedgerSize = kBodyImpulse + 3
+};
+FFT_HD inline void book(const Params& c, int entry, double value) {
+  if (!c.ledger) return;
+#ifdef __CUDA_ARCH__
+  atomicAdd(c.ledger + entry, value);
+#else
+  unsigned long long* bits = reinterpret_cast<unsigned long long*>(c.ledger + entry);
+  unsigned long long old = __atomic_load_n(bits, __ATOMIC_RELAXED), next;
+  do {
+    double sum;
+    __builtin_memcpy(&sum, &old, sizeof sum);
+    sum += value;
+    __builtin_memcpy(&next, &sum, sizeof sum);
+  } while (!__atomic_compare_exchange_n(bits, &old, next, true, __ATOMIC_RELAXED, __ATOMIC_RELAXED));
+#endif
+}
+FFT_HD inline void book(const Params& c, int entry, F3 value) {
+  book(c, entry, double(value.x)), book(c, entry + 1, double(value.y)), book(c, entry + 2, double(value.z));
+}
 
 // Water particle arrays (host or device memory). Index i = particle.
 struct Water {
@@ -150,6 +221,15 @@ struct Water {
   int *neighbourCount, *neighbours;
   int *wallCount, *walls;
   int *bodyCount, *bodyNeighbours;  // body particles
+  // Per-particle mass and the spray state (SprayKernels.hpp). Liquid: diameter = equivalent
+  // sphere of its mass; spray: diameter of one physical droplet of the parcel (multiplicity
+  // w = mass / (rho_w pi d^3 / 6)). energy = fragmentation reservoir E_b (J).
+  float *mass, *diameter, *energy;
+  float *area, *impact;  // exposed area (m^2), squared impact speed of this step (m^2/s^2)
+  F3 *normal, *tension;  // grad c (into the liquid), surface tension acceleration
+  float* denseTime;      // spray: how long the parcel has been in a dense, calm cloud (s)
+  int* partner;          // spray: chosen pair partner of this step (-1: none)
+  long long* deposit;    // liquid: mass and momentum deposited by spray this step (4 per particle, fixed point)
 };
 
 // Wall (boundary) particles: static, stored already sorted by bucket.
@@ -237,7 +317,7 @@ FFT_HD inline void markBucketRange(int k, int count, const uint32_t* bucket, con
 // How far p (a particle centre) is inside the terrain heightfield, along the unit normal of
 // the triangle below it (two triangles per cell, diagonal from lower left to upper right).
 // False outside the grid or without a heightfield.
-FFT_HD inline bool terrainContact(const Params& c, F3 p, F3& normal, float& depth) {
+FFT_HD inline bool terrainContact(const Params& c, F3 p, F3& normal, float& depth, float radius) {
   if (!c.heightfield) return false;
   float gx = (p.x-c.terrainOrigin)/c.terrainCell, gy = (p.y-c.terrainOrigin)/c.terrainCell;
   if (!(gx >= 0 && gy >= 0 && gx < c.terrainWidth-1 && gy < c.terrainWidth-1)) return false;
@@ -250,20 +330,23 @@ FFT_HD inline bool terrainContact(const Params& c, F3 p, F3& normal, float& dept
   normal = {-dx/c.terrainCell,-dy/c.terrainCell,1};
   float length = sqrtf(dot(normal,normal));
   normal = (1.0f/length)*normal;
-  depth = (bed-p.z)/length + c.radius;  // vertical gap projected onto the normal
+  depth = (bed-p.z)/length + radius;  // vertical gap projected onto the normal
   return true;
 }
+FFT_HD inline bool terrainContact(const Params& c, F3 p, F3& normal, float& depth) {
+  return terrainContact(c, p, normal, depth, c.radius);
+}
 
-// Geometric non-penetration: keep the centre `radius` away from the ground and every solid;
-// a point inside a (grown) box leaves through the nearest face.
-FFT_HD inline F3 keepOutOfSolids(const Params& c, F3 p) {
-  if (p.z < c.groundZ + c.radius) p.z = c.groundZ + c.radius;
+// Geometric non-penetration: keep the centre `radius` (default: half a spacing) away from the
+// ground and every solid; a point inside a (grown) box leaves through the nearest face.
+FFT_HD inline F3 keepOutOfSolids(const Params& c, F3 p, float radius) {
+  if (p.z < c.groundZ + radius) p.z = c.groundZ + radius;
   F3 normal;
   float depth;
-  if (terrainContact(c, p, normal, depth) && depth > 0) p += depth*normal;
+  if (terrainContact(c, p, normal, depth, radius) && depth > 0) p += depth*normal;
   for (int s = 0; s < c.solidCount; ++s) {
-    F3 lo = c.solids[s].min - F3{c.radius, c.radius, c.radius};
-    F3 hi = c.solids[s].max + F3{c.radius, c.radius, c.radius};
+    F3 lo = c.solids[s].min - F3{radius, radius, radius};
+    F3 hi = c.solids[s].max + F3{radius, radius, radius};
     if (!inside({lo, hi}, p)) continue;
     float* coord[3] = {&p.x, &p.y, &p.z};
     float low[3] = {lo.x, lo.y, lo.z}, high[3] = {hi.x, hi.y, hi.z};
@@ -277,6 +360,7 @@ FFT_HD inline F3 keepOutOfSolids(const Params& c, F3 p) {
   }
   return p;
 }
+FFT_HD inline F3 keepOutOfSolids(const Params& c, F3 p) { return keepOutOfSolids(c, p, c.radius); }
 
 // Keeps a water particle `radius` outside every rigid body near it; the push -m delta goes to
 // the body. Only bodies with a surface particle among i's neighbours are tested (they are the
@@ -305,7 +389,7 @@ FFT_HD inline F3 keepOutOfBodies(int i, Water w, const Params& c, Bodies b, F3 p
     F3 normal = distance > 1e-6f ? (1.0f / distance) * d : F3{0, 0, 1};
     F3 delta = (minimum - distance) * normal;
     p += delta;
-    atomicAddFixed(b.reaction + 3 * k, -c.mass * delta);
+    atomicAddFixed(b.reaction + 3 * k, -w.mass[i] * delta);
   }
   for (int m = 0; m < nearCount; ++m) {
     RigidBody* body = &b.body[near[m]];
@@ -322,7 +406,7 @@ FFT_HD inline F3 keepOutOfBodies(int i, Water w, const Params& c, Bodies b, F3 p
       out[axis] = (v[axis] >= 0 ? 1.0f : -1.0f) * (e[axis] - fabsf(v[axis]));
       F3 delta = rotate(body->rotation, F3{out[0], out[1], out[2]});
       p += delta;
-      F3 reaction = -c.mass * delta;
+      F3 reaction = -w.mass[i] * delta;
       atomicAddFixed(body->push, reaction);
       atomicAddFixed(body->push + 3, cross(d, reaction));
       continue;
@@ -333,7 +417,7 @@ FFT_HD inline F3 keepOutOfBodies(int i, Water w, const Params& c, Bodies b, F3 p
     F3 normal = distance > 1e-6f ? (1.0f / distance) * d : F3{0, 0, 1};
     F3 delta = (minimum - distance) * normal;
     p += delta;
-    atomicAddFixed(body->push, -c.mass * delta);
+    atomicAddFixed(body->push, -w.mass[i] * delta);
   }
   return p;
 }
@@ -390,19 +474,133 @@ FFT_HD inline void updateBody(int i, Bodies b, const Params& c) {
 
 // ---------------------------------------------------------------- the phases of one step
 
+// Air drag as a relaxation rate k (1/s): dv/dt = -k (v - u_air). Drag force
+// F = 1/2 rho_a C_D A |U| U on a body of mass m, exposed area A and diameter d, with the
+// Schiller-Naumann C_D = 24/Re (1 + 0.15 Re^0.687) below Re = 1000 and 0.44 above, written so
+// that Re -> 0 gives Stokes drag: k = 12 mu_a f(Re) A / (m d). A sphere (A = pi d^2/4,
+// m = rho_w pi d^3/6) gives k = 18 mu_a f / (rho_w d^2) = f / tau_p, i.e. the acceleration
+// a = -(C / r) |U| U with C = 3 rho_a C_D(Re) / (8 rho_w) and r = d/2 the radius of ONE droplet
+// of a parcel: a parcel of w droplets has w times the mass and w times the drag, so its rate is
+// the droplet's.
+FFT_HD inline float dragFactor(float reynolds) {
+  return reynolds < 1000 ? 1 + .15f * powf(reynolds, .687f) : .44f / 24 * reynolds;
+}
+// d ln k / d ln U: how fast the rate changes with the speed (0 Stokes, 1 Newton).
+FFT_HD inline float dragSensitivity(float reynolds) {
+  if (reynolds >= 1000) return 1;
+  float t = .15f * powf(reynolds, .687f);
+  return .687f * t / (1 + t);
+}
+FFT_HD inline float dragRate(const Params& c, float speed, float diameter, float area, float mass) {
+  if (c.airViscosity <= 0) return 0;  // vacuum
+  float reynolds = c.airDensity * speed * diameter / c.airViscosity;
+  return 12 * c.airViscosity * dragFactor(reynolds) * area / (mass * diameter);
+}
+FFT_HD inline float sphereDragRate(const Params& c, float speed, float diameter) {
+  if (c.airViscosity <= 0) return 0;  // vacuum
+  float reynolds = c.airDensity * speed * diameter / c.airViscosity;
+  return 18 * c.airViscosity * dragFactor(reynolds) / (c.restDensity * diameter * diameter);
+}
+
+// phi1(x) = (1 - e^-x) / x and phi2(x) = (x - 1 + e^-x) / x^2, accurate for small x.
+FFT_HD inline float phi1(float x) { return x < 1e-4f ? 1 - .5f * x : -expm1f(-x) / x; }
+FFT_HD inline float phi2(float x) { return x < 1e-2f ? .5f - x / 6 + x * x / 24 : (x - 1 + expf(-x)) / (x * x); }
+
 // 1 + 2. Apply gravity and predict the position. A particle that drained last step is now
 //        parked: the host has seen it (it reads the states after every step), so the flag is
 //        cleared here, where the GPU's own copy is updated too.
+//        With spray: liquid at the free surface also gets last step's surface tension and the
+//        air drag on its exposed area; a spray parcel gets gravity minus the air's buoyancy and
+//        the drag on its droplets. Over a substep tau the rate k is frozen and the relative
+//        velocity U' = -k U + g is integrated exactly (unconditionally stable, also for droplets
+//        that relax in 1e-4 s): U1 = e^-k tau U0 + tau phi1 g, and the path int U = tau phi1 U0 +
+//        tau^2 phi2 g. k is re-evaluated per substep, at the substep's mean speed (predictor-
+//        corrector), and the substeps keep k tau dlnk/dlnU <= 0.2 (at most 64): quadratic drag
+//        decays as 1/(1 + k t), not as e^-k t. A parcel moves by the path, not by
+//        dt times its end velocity (a 10 um droplet would otherwise travel 0 instead of its
+//        stopping distance); its end velocity is kept (updateVelocity). Liquid keeps
+//        p = x + dt v (PBF).
+//        Energy: the drag work W = m (g . int U - 1/2 (|U1|^2 - |U0|^2)) >= 0 is exactly the
+//        kinetic energy the drag took out (stationary air: 1/2 m (U0^2 - U1^2) without gravity;
+//        gravity's work g . int U is booked apart). The reservoir gets
+//        eta_a (1 - We_c / We)+ W, We = rho_a U^2 d / sigma at the substep's start: below the
+//        critical Weber number the aerodynamic load is held elastically by surface tension and
+//        no deformation energy accumulates; at We >> We_c all of eta_a W counts (the Pilch-Erdman
+//        calibration of eta_a). Breakup thus gets no energy once fragments are stable.
 FFT_HD inline void predict(int i, Water w, const Params& c) {
   if (w.state[i] == kJustDrained) w.state[i] = kParked;
-  if (w.state[i] != kActive) return;
-  w.v[i] += c.dt * c.gravity;
-  w.p[i] = w.x[i] + c.dt * w.v[i];
+  uint8_t s = w.state[i];
+  if (s != kActive && s != kSpray) return;
+  if (!c.spray) {
+    w.v[i] += c.dt * c.gravity;
+    w.p[i] = w.x[i] + c.dt * w.v[i];
+    return;
+  }
+  w.impact[i] = 0;
+  bool spray = s == kSpray;
+  F3 g = spray ? (1 - c.airDensity / c.restDensity) * c.gravity : c.gravity;
+  F3 v = w.v[i];
+  if (!spray) v += c.dt * w.tension[i];
+  F3 u = v - c.airVelocity, start = u, path = {0, 0, 0};
+  float m = w.mass[i], d = w.diameter[i], area = w.area[i];
+  bool drag = c.airViscosity > 0 && (spray || area > 0);
+  int substeps = 1;
+  if (drag) {  // from the rate at the start and at the ballistic end of the step
+    float worst = 0;
+    for (int e = 0; e < 2; ++e) {
+      F3 ue = e ? u + c.dt * g : u;
+      float speed = sqrtf(dot(ue, ue)), reynolds = c.airDensity * speed * d / c.airViscosity;
+      float k = spray ? sphereDragRate(c, speed, d) : dragRate(c, speed, d, area, m);
+      worst = fmaxf(worst, k * c.dt * dragSensitivity(reynolds));
+    }
+    substeps = worst < 12.6f ? 1 + int(worst / .2f) : 64;
+  }
+  float tau = c.dt / substeps, work = 0, input = 0;
+  for (int n = 0; n < substeps; ++n) {
+    float speed = sqrtf(dot(u, u)), k = 0;
+    if (drag) k = spray ? sphereDragRate(c, speed, d) : dragRate(c, speed, d, area, m);
+    float x = k * tau, p1 = phi1(x);
+    F3 travelled = (tau * p1) * u + (tau * tau * phi2(x)) * g;
+    if (drag && x > 1e-3f) {  // corrector: the rate at the substep's mean speed |int U| / tau
+      float mean = sqrtf(dot(travelled, travelled)) / tau;
+      k = spray ? sphereDragRate(c, mean, d) : dragRate(c, mean, d, area, m);
+      x = k * tau, p1 = phi1(x);
+      travelled = (tau * p1) * u + (tau * tau * phi2(x)) * g;
+    }
+    float decay = expf(-x);
+    F3 u1 = decay * u + (tau * p1) * g;
+    float lost = 0;
+    if (x > .05f) {
+      lost = m * (dot(g, travelled) - .5f * (dot(u1, u1) - dot(u, u)));
+    } else if (x > 0) {  // Simpson on k |U|^2 (the difference above would cancel)
+      F3 mid = expf(-.5f * x) * u + (.5f * tau * phi1(.5f * x)) * g;
+      lost = m * k * tau / 6 * (dot(u, u) + 4 * dot(mid, mid) + dot(u1, u1));
+    }
+    lost = fmaxf(lost, 0);
+    float weber = c.surfaceTension > 0 ? c.airDensity * speed * speed * d / c.surfaceTension : 0;
+    float supercritical = weber > c.weberCritical ? 1 - c.weberCritical / weber : 0;
+    work += lost, input += c.aeroEfficiency * supercritical * lost;
+    path += travelled;
+    u = u1;
+  }
+  w.energy[i] += input;
+  if (c.ledger) {
+    book(c, kDragWork, work), book(c, kAeroInput, input);
+    book(c, kDragImpulse, m * (u - start - c.dt * g));
+    book(c, kBodyImpulse, (m * c.dt) * g);
+  }
+  w.v[i] = c.airVelocity + u;
+  if (spray) {
+    w.p[i] = w.x[i] + (c.dt * c.airVelocity + path);
+    w.dp[i] = w.p[i];  // the drag's prediction; updateVelocity keeps v unless a solid moved p
+  } else {
+    w.p[i] = w.x[i] + c.dt * w.v[i];
+  }
 }
 
-// 3. Spatial cell key: the grid bucket of the predicted position (parked particles: none).
+// 3. Spatial cell key: the grid bucket of the predicted position (parked and free slots: none).
 FFT_HD inline void computeBucket(int i, Water w, const Params& c) {
-  w.bucket[i] = w.state[i] == kActive ? bucketOf(c, cellOf(c, w.p[i])) : kNoBucket;
+  w.bucket[i] = w.state[i] == kActive || w.state[i] == kSpray ? bucketOf(c, cellOf(c, w.p[i])) : kNoBucket;
   w.sorted[i] = i;
 }
 
@@ -413,9 +611,12 @@ FFT_HD inline void findBucketRange(int k, Water w) {
 
 // 5. Neighbours closer than h, from the 27 surrounding cells. Two cells may hash into the
 //    same bucket, so a candidate only counts if it really lies in the cell being visited.
+//    Liquid lists only liquid neighbours (spray is not part of the PBF constraints); a spray
+//    parcel lists liquid and spray, but no walls or bodies.
 FFT_HD inline void findNeighbours(int i, Water w, Wall wall, Bodies b, const Params& c) {
   w.neighbourCount[i] = w.wallCount[i] = w.bodyCount[i] = 0;
-  if (w.state[i] != kActive) return;
+  if (w.state[i] != kActive && w.state[i] != kSpray) return;
+  bool liquid = w.state[i] == kActive;
   F3 pi = w.p[i];
   Cell home = cellOf(c, pi);
   int found = 0, foundWalls = 0, foundBodies = 0;
@@ -428,8 +629,10 @@ FFT_HD inline void findNeighbours(int i, Water w, Wall wall, Bodies b, const Par
           int j = w.sorted[k];
           F3 d = pi - w.p[j];
           if (j == i || !sameCell(cellOf(c, w.p[j]), cell) || dot(d, d) >= c.h2) continue;
+          if (liquid && w.state[j] != kActive) continue;
           if (found < kMaxNeighbours) w.neighbours[i * kMaxNeighbours + found++] = j;
         }
+        if (!liquid) continue;
         for (int k = wall.bucketStart[bucket]; k >= 0 && k < wall.bucketEnd[bucket]; ++k) {
           F3 d = pi - wall.x[k];
           if (!sameCell(cellOf(c, wall.x[k]), cell) || dot(d, d) >= c.h2) continue;
@@ -454,19 +657,23 @@ FFT_HD inline void findNeighbours(int i, Water w, Wall wall, Bodies b, const Par
 //    the neighbour lists of this step: C_i = rho_i / rho_0 - 1,
 //    lambda_i = -C_i / (sum_k |grad_k C_i|^2 + epsilon). Wall and body particles count in the
 //    density and in grad_i C_i but have no constraint of their own.
+//    Per-particle masses m_k (spray returned to the liquid): grad_j C_i = m_j / rho_0 grad W and
+//    mass-weighted PBD (inverse mass m_0 / m_k, so equal masses give plain PBF):
+//    lambda_i = -C_i / (m_0/m_i |grad_i C_i|^2 + sum_j m_0/m_j |grad_j C_i|^2 + epsilon).
 FFT_HD inline void computeLambda(int i, Water w, Wall wall, Bodies b, const Params& c) {
   if (w.state[i] != kActive) return;
   F3 pi = w.p[i];
-  float scale = c.mass / c.restDensity;
-  float rho = c.mass * poly6(c, 0);  // the particle itself
+  float rho = w.mass[i] * poly6(c, 0);  // the particle itself
   F3 gradientI = {0, 0, 0};
   float sumGradient2 = 0;
+  float scale = c.mass / c.restDensity;
   for (int n = 0; n < w.neighbourCount[i]; ++n) {
-    F3 d = pi - w.p[w.neighbours[i * kMaxNeighbours + n]];
-    rho += c.mass * poly6(c, dot(d, d));
-    F3 gradientJ = scale * spikyGradient(c, d);
+    int j = w.neighbours[i * kMaxNeighbours + n];
+    F3 d = pi - w.p[j];
+    rho += w.mass[j] * poly6(c, dot(d, d));
+    F3 gradientJ = (w.mass[j] / c.restDensity) * spikyGradient(c, d);
     gradientI += gradientJ;
-    sumGradient2 += dot(gradientJ, gradientJ);
+    sumGradient2 += (c.mass / w.mass[j]) * dot(gradientJ, gradientJ);
   }
   for (int n = 0; n < w.wallCount[i]; ++n) {
     F3 d = pi - wall.x[w.walls[i * kMaxNeighbours + n]];
@@ -482,32 +689,37 @@ FFT_HD inline void computeLambda(int i, Water w, Wall wall, Bodies b, const Para
   w.density[i] = rho;
   float C = rho / c.restDensity - 1;
   if (C < 0) C *= c.cohesion;  // the pull on thin water (cohesion); 1 = plain PBF
-  w.lambda[i] = -C / (sumGradient2 + dot(gradientI, gradientI) + c.relaxation);
+  w.lambda[i] = -C / (sumGradient2 + (c.mass / w.mass[i]) * dot(gradientI, gradientI) + c.relaxation);
 }
 
 // 7. PBF correction dp_i = m/rho_0 sum_j (lambda_i + lambda_j + s_corr) grad W(p_i - p_j);
 //    wall and body particles have no constraint of their own (lambda_j = 0). The part caused
 //    by a body particle is given back to its body with the opposite sign: this carries the
 //    pressure of the water (buoyancy) to the body, not only the collisions.
+//    With masses: dp_i = 1/rho_0 sum_j (m_0 (lambda_i m_j/m_i + lambda_j) + m_j s_corr) grad W,
+//    so m_i dp_i + m_j dp_j = 0 for every pair (momentum) and equal masses give the line above.
+//    Walls have the mass m_0, body particles their weight psi.
 FFT_HD inline void computeCorrection(int i, Water w, Wall wall, Bodies b, const Params& c) {
   if (w.state[i] != kActive) return;
   F3 pi = w.p[i], sum = {0, 0, 0};
+  float share = c.mass / w.mass[i];  // m_0 / m_i
   for (int n = 0; n < w.neighbourCount[i]; ++n) {
     int j = w.neighbours[i * kMaxNeighbours + n];
     F3 d = pi - w.p[j];
-    sum += (w.lambda[i] + w.lambda[j] + artificialPressure(c, dot(d, d))) * spikyGradient(c, d);
+    float mj = w.mass[j] / c.mass;
+    sum += (w.lambda[i] * share * mj + w.lambda[j] + mj * artificialPressure(c, dot(d, d))) * spikyGradient(c, d);
   }
   for (int n = 0; n < w.wallCount[i]; ++n) {
     F3 d = pi - wall.x[w.walls[i * kMaxNeighbours + n]];
-    sum += (w.lambda[i] + artificialPressure(c, dot(d, d))) * spikyGradient(c, d);
+    sum += (w.lambda[i] * share + artificialPressure(c, dot(d, d))) * spikyGradient(c, d);
   }
   F3 fromBodies = {0, 0, 0};
   for (int n = 0; n < w.bodyCount[i]; ++n) {
     int k = w.bodyNeighbours[i * kMaxNeighbours + n];
     F3 d = pi - b.x[k];
-    F3 delta = ((b.weight[k] / c.restDensity) * (w.lambda[i] + artificialPressure(c, dot(d, d)))) * spikyGradient(c, d);
+    F3 delta = ((b.weight[k] / c.restDensity) * (w.lambda[i] * share + artificialPressure(c, dot(d, d)))) * spikyGradient(c, d);
     fromBodies += delta;
-    F3 reaction = -c.mass * delta;
+    F3 reaction = -w.mass[i] * delta;
     if (b.owner[k] == kDeformable) {
       atomicAddFixed(b.reaction + 3 * k, reaction);
       continue;
@@ -546,29 +758,70 @@ FFT_HD inline F3 terrainFriction(const Params& c, F3 x, F3 p) {
 }
 
 // 8. Apply the correction, then ground and terrain friction, basin and body collisions.
+//    Spray parcels only meet the solids (their droplets' radius away), without friction from
+//    the PBF depth (they are not part of the constraint). With spray, the speed a particle loses
+//    against the solids in the first iteration is kept as its impact speed of this step.
 FFT_HD inline void applyCorrection(int i, Water w, Bodies b, const Params& c) {
-  if (w.state[i] != kActive) return;
+  uint8_t s = w.state[i];
+  if (s == kSpray) {
+    F3 p = w.p[i], kept = keepOutOfSolids(c, p, .5f * w.diameter[i]);
+    F3 d = kept - p;
+    float pushed = dot(d, d);
+    if (c.firstIteration) w.impact[i] = fmaxf(w.impact[i], pushed / (c.dt * c.dt));
+    if (pushed > 0) {  // droplets that touch a solid wet it and stop sliding along it
+      F3 n = (1 / sqrtf(pushed)) * d, step = kept - w.x[i];
+      kept = kept - (step - dot(step, n) * n);
+    }
+    w.p[i] = kept;
+    return;
+  }
+  if (s != kActive) return;
   F3 p = w.p[i] + w.dp[i];
-  p = keepOutOfSolids(c, terrainFriction(c, w.x[i], groundFriction(c, w.x[i], p)));
-  w.p[i] = b.particleCount > 0 ? keepOutOfBodies(i, w, c, b, p) : p;
+  p = terrainFriction(c, w.x[i], groundFriction(c, w.x[i], p));
+  F3 kept = keepOutOfSolids(c, p);
+  if (c.spray && c.firstIteration) {
+    F3 d = kept - p;
+    w.impact[i] = fmaxf(w.impact[i], dot(d, d) / (c.dt * c.dt));
+  }
+  w.p[i] = b.particleCount > 0 ? keepOutOfBodies(i, w, c, b, kept) : kept;
 }
 
 // 9. Velocity from the corrected position.
 FFT_HD inline void updateVelocity(int i, Water w, const Params& c) {
-  if (w.state[i] != kActive) return;
+  if (w.state[i] == kSpray && c.spray) {  // end velocity of the drag, plus what a solid did to p
+    w.v[i] += (1.0f / c.dt) * (w.p[i] - w.dp[i]);
+    return;
+  }
+  if (w.state[i] != kActive && w.state[i] != kSpray) return;
+  F3 before = w.v[i];
   w.v[i] = (1.0f / c.dt) * (w.p[i] - w.x[i]);
+  if (!c.spray || w.state[i] != kActive) return;
+  // Kinetic energy the constraints and solids took from this particle this step (impacts on
+  // water and solids), kept in lambda (free after the iterations) for the reservoir (S2). A
+  // particle at rest loses the step's gravity kick 1/2 m (g dt)^2 every step without any impact:
+  // that part is not counted.
+  float change = .5f * w.mass[i] * (dot(w.v[i], w.v[i]) - dot(before, before));
+  w.lambda[i] = fmaxf(0, -change - .5f * w.mass[i] * c.dt * c.dt * dot(c.gravity, c.gravity));
+  book(c, kPbfKinetic, change);
+  if (change < 0) book(c, kPbfLoss, -change);
 }
 
-// 10. XSPH viscosity: blend towards the neighbours' velocities (written to vNew).
+// 10. XSPH viscosity: blend towards the neighbours' velocities (written to vNew). Spray: none.
 FFT_HD inline void applyViscosity(int i, Water w, const Params& c) {
+  if (w.state[i] == kSpray) w.vNew[i] = w.v[i];
   if (w.state[i] != kActive) return;
   F3 blend = {0, 0, 0};
   for (int n = 0; n < w.neighbourCount[i]; ++n) {
     int j = w.neighbours[i * kMaxNeighbours + n];
     F3 d = w.p[i] - w.p[j];
-    blend += (c.mass / w.density[j] * poly6(c, dot(d, d))) * (w.v[j] - w.v[i]);
+    blend += (w.mass[j] / w.density[j] * poly6(c, dot(d, d))) * (w.v[j] - w.v[i]);
   }
   w.vNew[i] = w.v[i] + c.viscosity * blend;
+  if (c.ledger) {
+    float change = .5f * w.mass[i] * (dot(w.vNew[i], w.vNew[i]) - dot(w.v[i], w.v[i]));
+    book(c, kPbfKinetic, change);
+    if (change < 0) book(c, kPbfLoss, -change);
+  }
 }
 
 // 11. Commit the new state; a particle that has entered the drain, or (optional) has gone too far
@@ -584,6 +837,17 @@ FFT_HD inline bool takeFromBudget(int* budget) {
 }
 
 FFT_HD inline void commit(int i, Water w, const Params& c) {
+  if (w.state[i] == kSpray) {  // spray never drains; beyond the keep region it is lost
+    w.v[i] = w.vNew[i];
+    w.x[i] = w.p[i];
+    const Box& k = c.keepRegion;
+    if (c.hasKeepRegion && (w.x[i].x < k.min.x || w.x[i].x > k.max.x || w.x[i].y < k.min.y || w.x[i].y > k.max.y)) {
+      w.state[i] = kFree;
+      book(c, kReservoirRemoved, w.energy[i]);
+      w.energy[i] = 0;
+    }
+    return;
+  }
   if (w.state[i] != kActive) return;
   w.v[i] = w.vNew[i];
   w.x[i] = w.p[i];
@@ -591,5 +855,9 @@ FFT_HD inline void commit(int i, Water w, const Params& c) {
   const Box& k = c.keepRegion;
   if (c.hasKeepRegion && (w.x[i].x < k.min.x || w.x[i].x > k.max.x || w.x[i].y < k.min.y || w.x[i].y > k.max.y))
     w.state[i] = kJustDrained;
+  if (w.state[i] == kJustDrained && c.spray) {  // pumped water comes back calm (no stale reservoir)
+    book(c, kReservoirRemoved, w.energy[i]);
+    w.energy[i] = 0;
+  }
 }
 }  // namespace fft::pbf

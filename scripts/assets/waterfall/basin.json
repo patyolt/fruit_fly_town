@@ -1,0 +1,19 @@
+{
+  "name": "Small waterfall basin",
+  "description": "Small waterfall test basin for the spray model. Metres, Z up. The lower pool has a 2.0 m x 1.2 m inner area, floor top at z = 0.15 m and 0.15 m thick walls up to z = 0.6 m. The cliff replaces the -x wall, with its waterfall face and sharp channel lip at x = 0 and its top at z = 1.75 m. The open channel is 0.6 m long and 0.8 m wide with 0.25 m high side walls and an upstream wall. A 0.3 m x 0.6 m floor hole near the +x end drains water back to the pump outlet. drain_plug closes that hole when the scene selects a plugged drain.",
+  "solids": [
+    { "name": "floor west of the drain", "min": [0.0, -0.75, 0.0], "max": [1.55, 0.75, 0.15] },
+    { "name": "floor east of the drain", "min": [1.85, -0.75, 0.0], "max": [2.15, 0.75, 0.15] },
+    { "name": "floor south of the drain", "min": [1.55, -0.75, 0.0], "max": [1.85, -0.3, 0.15] },
+    { "name": "floor north of the drain", "min": [1.55, 0.3, 0.0], "max": [1.85, 0.75, 0.15] },
+    { "name": "pool wall +x", "min": [2.0, -0.75, 0.15], "max": [2.15, 0.75, 0.6] },
+    { "name": "pool wall -y", "min": [0.0, -0.75, 0.15], "max": [2.0, -0.6, 0.6] },
+    { "name": "pool wall +y", "min": [0.0, 0.6, 0.15], "max": [2.0, 0.75, 0.6] },
+    { "name": "cliff and channel floor", "min": [-0.75, -0.6, 0.0], "max": [0.0, 0.6, 1.75] },
+    { "name": "channel wall -y", "min": [-0.6, -0.55, 1.75], "max": [0.0, -0.4, 2.0] },
+    { "name": "channel wall +y", "min": [-0.6, 0.4, 1.75], "max": [0.0, 0.55, 2.0] },
+    { "name": "channel upstream wall", "min": [-0.75, -0.55, 1.75], "max": [-0.6, 0.55, 2.0] }
+  ],
+  "drain": { "min": [1.55, -0.3, -1.0], "max": [1.85, 0.3, 0.1] },
+  "drain_plug": { "name": "drain plug", "min": [1.55, -0.3, 0.0], "max": [1.85, 0.3, 0.15] }
+}

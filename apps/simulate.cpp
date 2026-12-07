@@ -1,6 +1,7 @@
 // Headless: simulate a scene and save it as a new run folder runs/<date_time>/
-// (scene.json, animation.json, and water.bin if the scene has water).
+// (scene.json, animation.json, and water.bin if the scene has water), or FFT_RUNS_DIR/<date_time>/.
 #include "fft/io/SceneIO.hpp"
+#include <cstdlib>
 #include <iostream>
 
 int main(int argc, char** argv) {
@@ -11,7 +12,9 @@ int main(int argc, char** argv) {
   try {
     fft::Scene scene = fft::loadScene(argv[1]);
     std::string module = argc == 3 ? argv[2] : "all";
-    std::string dir = fft::newRunDir(FFT_SOURCE_DIR "/runs");
+    // FFT_RUNS_DIR puts the run folder elsewhere (e.g. a larger disk) instead of runs/.
+    const char* runs = std::getenv("FFT_RUNS_DIR");
+    std::string dir = fft::newRunDir(runs && *runs ? runs : FFT_SOURCE_DIR "/runs");
     fft::simulateRun(scene, module, dir);
     std::cout << "Saved run to " << dir << '\n';
   } catch (const std::exception& e) {

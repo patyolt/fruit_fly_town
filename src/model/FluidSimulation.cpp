@@ -27,6 +27,8 @@ FluidSimulation::FluidSimulation(const FluidScene& s, FluidSolver::Device device
   if (scene.hasDrain) solver->setDrain(scene.drain);
   solver->removeWaterBeyond(scene.removeWaterBeyond);
   fillBlock(*solver, scene.waterMin, scene.waterMax, scene.bodies);
+  solver->spray = scene.spray;
+  if (scene.spray.enabled) solver->addFreeSlots(scene.spraySlots >= 0 ? size_t(scene.spraySlots) : solver->size());
   for (const auto& b : scene.bodies) solver->addBody(b);
   rigid.gravity = scene.gravity;
   rigid.ground_z = scene.groundZ;
