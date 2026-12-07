@@ -525,10 +525,17 @@ FFT_HD inline void pairUp(int i, Water w, const Params& c) {
 }
 
 // S7. Liquid takes the deposited mass and momentum; a particle heavier than two liquid masses
-//     splits into two halves (one spacing apart across its surface normal) if a slot is free.
+//     splits into two halves (half a spacing apart along its surface normal) if a slot is free.
+//     Liquid that appears here (a rejoining parcel, a split half) is moved out of the solids by
+//     its own contact radius, half a spacing: a parcel rests only its droplet radius (mm) above
+//     the ground. This runs after commit, so x is the next step's start: moving x and p together
+//     and keeping v leaves nothing that PBF would turn into a velocity (it used to: v = dz/dt,
+//     5 m/s at h = 0.1). The lift changes only the potential energy, m g dz (~0.01 J).
+FFT_HD inline void placeLiquid(int i, Water w, const Params& c, F3 x) { w.x[i] = w.p[i] = keepOutOfSolids(c, x); }
 FFT_HD inline void takeDeposits(int i, Water w, const Params& c) {
   if (w.state[i] == kJoining) {
     w.state[i] = kActive;
+    placeLiquid(i, w, c, w.x[i]);
     w.diameter[i] = waterDiameter(c, w.mass[i]);
     w.area[i] = 0, w.tension[i] = {0, 0, 0}, w.normal[i] = {0, 0, 0}, w.lambda[i] = 0;
     w.denseTime[i] = 0;
@@ -556,8 +563,8 @@ FFT_HD inline void takeDeposits(int i, Water w, const Params& c) {
   w.diameter[i] = w.diameter[k] = waterDiameter(c, half);
   w.energy[i] *= .5f;
   w.energy[k] = w.energy[i];
-  w.x[i] = w.p[i] = x + (.5f * c.radius) * e;
-  w.x[k] = w.p[k] = x - (.5f * c.radius) * e;
+  placeLiquid(i, w, c, x + (.5f * c.radius) * e);
+  placeLiquid(k, w, c, x - (.5f * c.radius) * e);
   w.v[k] = w.vNew[k] = w.v[i];
   w.density[k] = w.density[i];
   w.area[k] = 0, w.impact[k] = 0, w.normal[k] = {0, 0, 0}, w.tension[k] = {0, 0, 0};

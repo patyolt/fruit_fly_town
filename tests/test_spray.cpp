@@ -350,6 +350,42 @@ int main() {
     std::printf("Reservoir ledger, 8 m/s jet into a pool: in %.4g J, out %.4g J, stored %.4g J\n", in, out, stored);
     require(in > 0 && std::abs(stored - (in - out)) < 1e-4 * in, "Every reservoir change must be booked");
   }
+  // 13. Spray that becomes liquid on the ground must not bounce. A parcel rests a droplet radius
+  //     (mm) above the ground, a liquid particle half a spacing: the rejoined particle is lifted
+  //     to its contact height without a velocity. (a) a parcel rejoins on the bare ground; (b) a
+  //     lone liquid particle on the ground takes deposits until it splits into two.
+  for (auto device : {FluidSolver::Device::Cpu, FluidSolver::Device::Gpu}) {
+    if (device == FluidSolver::Device::Gpu && !FluidSolver::gpuAvailable()) continue;
+    const char* name = device == FluidSolver::Device::Gpu ? "GPU" : "CPU";
+    auto rejoin = makeSolver(device);
+    rejoin->setGround(0);
+    rejoin->addFreeSlots(10);
+    rejoin->addParcel({0, 0, .002}, Vec3::Zero(), rejoin->particleMass(), .004);
+    auto split = makeSolver(device);
+    split->setGround(0);
+    split->addFreeSlots(100);
+    split->addParticle({0, 0, split->particleSpacing() / 2});
+    for (int k = 0; k < 12; ++k) split->addParcel({0, 0, .15 + .02 * k}, Vec3::Zero(), .2 * split->particleMass(), .004);
+    for (auto* s : {rejoin.get(), split.get()}) {
+      double contact = s->particleSpacing() / 2, rise = 0, top = 0;
+      int liquid = 0;
+      for (int n = 0; n < 240; ++n) {
+        s->step(kDt, kGravity);
+        for (size_t i = 0; i < s->size(); ++i)
+          if (s->isActive(i)) rise = std::max(rise, s->velocities()[i].z()), top = std::max(top, s->positions()[i].z());
+      }
+      for (size_t i = 0; i < s->size(); ++i) liquid += s->isActive(i);
+      std::printf("%s %s: %d liquid particles, fastest rise %.3f m/s, highest liquid %.4f m (contact %.4f m)\n", name,
+                  s == rejoin.get() ? "parcel rejoining on the ground" : "lone particle splitting on the ground", liquid,
+                  rise, top, contact);
+      // The split halves start half a spacing apart and PBF pushes them to their rest distance
+      // (~0.2 m/s); without the lift the lower half started inside the ground (4.4 m/s, rejoin 5.5).
+      bool splits = s == split.get();
+      require(liquid >= (splits ? 2 : 1), "The spray must have become liquid (and split)");
+      require(rise < (splits ? .5 : .05), "Spray turning into liquid on the ground must not be launched upwards");
+      require(top < contact + (splits ? s->particleSpacing() : 0) + .01, "Rejoined liquid must stay at its contact height");
+    }
+  }
   std::printf("Spray tests passed\n");
   return 0;
 }
