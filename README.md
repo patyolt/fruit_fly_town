@@ -753,7 +753,8 @@ Tests (`tests/test_spray.cpp`, CPU and GPU): a still pool does not fragment; a d
 in vacuum does not break up; 4 mm drops break up at 30 m/s and not at 5 m/s; a stretched jet
 forms drops; a jet into a pool splashes; d_max is 3 l_c = 8.13 mm and a 5 cm parcel splits
 into d_max drops with its mass and velocity unchanged (no limit without gravity); drops returning to a pool rejoin it with their exact
-mass; a closed fountain keeps its mass. Single droplets from 10 µm to 4 mm decay and travel as
+mass; a closed fountain keeps its mass; spray that rejoins the liquid on the ground (or a particle
+that splits there) is lifted to its contact height and not launched. Single droplets from 10 µm to 4 mm decay and travel as
 the drag law says (within 2%). A 1 mm drop reaches its Schiller–Naumann terminal velocity. Drag
 work and impulse equal the kinetic energy and momentum lost. Vacuum and subcritical drops gather
 no aerodynamic energy. The reservoir ledger closes in a jet hitting a pool. Test scenes: `scenes/fountain_spray.json` (4 m/s jet)
@@ -764,6 +765,9 @@ Bulk liquid no longer uses K_crit; parcels hitting surfaces still do. In the fou
 (`fft_spray_study fountain`, 3 s, h = 0.1) the spray fraction is 0.08 / 0.03 (CPU / GPU) at
 3 m/s and 0.33–0.46 at 6 m/s, with d32 1.5–3.7 mm and no mist below 50 µm. Before the impact
 correction it was 0.33–0.41 with mist. See `docs/validation/spray_drag/README.md`.
+Surface tension (CSF) is unreliable on sparse liquid: two nearly coincident particles get a
+curvature up to ~4000x too large and a sideways kick of up to ~2 m/s
+(`docs/validation/spray_drag/README.md`, "Surface tension on sparse liquid"; not changed yet).
 Sheets and jets thinner than ~5 particles follow the PBF cohesion's dt scaling ([sticky
 water](#sticky-water-and-cohesion)), not the spray model: a 3 × 3 stretched jet gives 1.0 spray
 at dt = 1/240 and 0.39 at 1/480, while 5 × 5 and 7 × 7 jets give 0–6 % at any dt.

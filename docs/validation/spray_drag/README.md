@@ -16,8 +16,9 @@ Everything here is reproducible with `build/dev/fft_spray_study [experiment ...]
 (`apps/spray_study.cpp`, no rendering). Raw outputs:
 `baseline_cpu.md`, `baseline_gpu.md`, `baseline_cause.md` (original model plus diagnostics only),
 `corrected_cpu.md`, `corrected_gpu.md` (drag fixed), `impact_corrected_cpu.md`,
-`impact_corrected_gpu.md` (impact pathway fixed). `tests/test_spray.cpp` checks 11–12
-keep the main results as regression tests.
+`impact_corrected_gpu.md` (impact pathway fixed), `jet_*.md` (stretched jet), `tension_*.md`
+(surface tension on sparse and resolved liquid). `tests/test_spray.cpp` checks 11–12
+keep the main results as regression tests; check 13 the rejoin fix.
 
 ## Method
 
@@ -319,7 +320,11 @@ decided by that numerical pull. Wider columns, same ramp:
 | 5 × 5 | 0.065, 0, 0.038 | 0.063, 0, 0.051 |
 | 7 × 7 | 0.022, 0, 0.025 | 0.022, 0, 0.024 |
 
-Resolved columns shed a few percent with no trend in dt. The detail:
+Resolved columns shed a few percent with no trend in dt. That shows reduced timestep
+sensitivity, **not** numerical convergence: there are only three timesteps and one resolution
+(h = 0.1 m), 1/480 sheds nothing while its neighbours shed a few percent, and 1/960 is outside
+the range the cohesion scaling was tested for. Convergence would need a refinement study in both
+dt and h with a fixed physical jet. The detail:
 - At 1/240 the ends of the column shed.
 - At 1/960 low-density water sheds; 960 steps/s is outside the 240–600 range the cohesion
   scaling was tested for, where it "lets the water expand".
@@ -328,11 +333,116 @@ Resolved columns shed a few percent with no trend in dt. The detail:
 CPU and GPU agree. Raw outputs: `jet_cpu.md` and `jet_gpu.md`.
 
 No spray-model change follows from this. The spray model converts what the liquid presents,
-and its energy accounting is the same at every dt. A real fix belongs to PBF: the README's
-"later, maybe": a unilateral density constraint (no pull) with a real surface-tension and
-adhesion model. With spray on, CSF surface tension already exists, but at cohesion 0 nothing
-holds the density yet. Until then, judge stretched sheets and jets only where they are at
-least ~5 particles across.
+and its energy accounting is the same at every dt. Until the PBF side changes, judge stretched
+sheets and jets only where they are at least ~5 particles across.
+
+Future work (not implemented; both change the whole fluid solver and need their own
+validation: settling pool, density error, buoyancy, the fountain and the deformable coupling):
+
+1. **Unilateral density constraint with physically consistent surface tension.** Clamp
+   C = ρ/ρ₀ − 1 to C ≥ 0, so PBF only resists compression and the numerical pull on thin water
+   disappears, together with its dt³ scaling. Cohesion then has to come from a real surface
+   force, e.g. Akinci et al. 2013 (pairwise cohesion plus a curvature term, momentum-conserving
+   by construction, with adhesion to solids), calibrated so a still pool keeps ρ₀ at the surface.
+   The CSF force here would have to be replaced or bounded first (see "Surface tension on sparse
+   liquid"): it is not reliable where the particles are sparse.
+2. **XPBD-style compliant density and cohesion constraints** (Macklin et al. 2016). A compliance
+   α̃ = α/dt² on the density constraint, and a separate compliance on its tensile side, makes
+   the stiffness a material property instead of a function of dt and the iteration count. That
+   would replace the hand-tuned (dt/dt_ref)³ cohesion factor with a principled dt dependence.
+   It needs the Lagrange multipliers kept across iterations, a calibration of α, and a check that
+   the GPU Jacobi iterations still converge.
+
+## Spray rejoining on the ground: bouncing particles (fixed)
+
+In the fountain, single water particles appeared outside the basin, about 5 cm "drops" where
+a spray dot had been. They then jumped up and down. Tracking them every step showed every
+launch at the same +5.02 m/s, whatever the impact speed.
+
+**Cause.** A parcel is kept out of the solids only by its droplet radius (≤ 4 mm), so it rests
+a few millimetres above the ground. When it rejoins as liquid (`takeDeposits`, a calm film on a
+solid with half a liquid mass), it becomes a particle whose contact radius is half a spacing
+(2.5 cm at h = 0.1), about 2 cm inside the ground. In the next step the contact projection moves
+it out, and `updateVelocity` turns that move into v = Δz/dt = 0.021 × 240 = 5.02 m/s (1.3 m high).
+It lands as a lone exposed particle, sheds back into spray, lands and rejoins again. The split
+of a heavy liquid particle (two halves ± a quarter spacing along the normal) did the same to its
+lower half on the ground (4.4 m/s).
+
+**Fix** (`SprayKernels::placeLiquid`). Liquid created in S7 is moved out of the solids (ground,
+terrain, basin boxes) by its own contact radius at the moment it is created. S7 runs after
+`commit`, so x is the next step's start position. x and p move together and v is unchanged, so
+nothing is turned into a velocity and the reservoir gets no impact energy (`applyCorrection`
+finds nothing to push). The lift changes only the potential energy, m g Δz ≈ 0.014 J per
+particle, which is not booked; the launch it replaces gave ½ m (5 m/s)² ≈ 0.9 J. Rigid and
+deformable bodies are not included: a parcel resting on a body that rejoins keeps the old
+behaviour.
+
+**Tests.** `test_spray` check 13 (CPU and GPU):
+- A parcel of half a liquid mass rejoins on the bare ground: fastest rise 0.000 m/s, at its
+  contact height 0.025 m. Without the fix: 5.5 m/s, 1.57 m high.
+- A lone particle on the ground takes deposits until it splits: fastest rise 0.19 m/s, which is
+  PBF pushing the two halves to rest spacing. Without the fix: 4.35 m/s.
+
+Fountain census, 3 s outside the basin rim after 2 s:
+
+| | upward reversals of liquid (at the ground) | fastest | spray → liquid | liquid → spray |
+|---|---|---|---|---|
+| before, CPU (two runs) | 44 (33 at the ground) in the first | 5.0–5.5 m/s | 50–190 | 23–71 |
+| fixed, CPU | 0 | – | 95 | 22 |
+| fixed, GPU | 0 | – | 34 | 6 |
+
+Parcels still rejoin outside the basin and lie there as single particles: that is water that
+splashed out. It no longer bounces.
+
+## Surface tension on sparse liquid (investigated, not changed)
+
+The debug output of the fountain also showed lone particles getting **sideways kicks of
+2–2.6 m/s** in one step from the CSF surface tension (S2: F = −σ κ A n, κ = 2 curl/spread over
+the surface neighbours). `fft_spray_study tension` (raw: `tension_cpu.md`, `tension_gpu.md`) runs
+each case with σ = 0.072 and with σ ≈ 0, in vacuum, without gravity and breakup. The difference
+is the tension's own effect.
+
+**Curvature is unreliable where particles are sparse.** With one surface neighbour at distance
+r, the estimate reduces to κ ≈ (n_j − n_i)·(x_j − x_i)/r², about 4/r for opposite normals. It is
+unbounded as two particles overlap. A pair (true 2/R = 51 m⁻¹ for its volume) gets:
+
+| separation / spacing | 0.0005 | 0.002 | 0.01 | 0.05 | 0.1 | 0.25 | 0.5 | 1.0 | 1.5 |
+|---|---|---|---|---|---|---|---|---|---|
+| κ_eff (1/m) | 1.8e5 | 4.3e4 | 1.9e5 | 1.9e3 | 840 | 351 | 1.7e3 | 1.7e3 | 19 |
+| kick (m/s) | 1.56 | 0.45 | 1.64 | 0.021 | 0.009 | 0.003 | 0.018 | 0.015 | 0.0002 |
+
+So the kicks of 1.5–2.6 m/s come from near-coincident particles: up to 3,800 × the real
+curvature. Even at normal spacing it is 7–37 × too large, but the kick is then ~0.02 m/s. CPU and
+GPU agree. Near the ground S1 drops the upward part of the colour gradient, so a pair on the floor
+has horizontal normals: the kicks act along the ground, which makes particles skate.
+
+The **normals** of a lone particle or a pair are the axis between the particles, not a surface
+normal. A single isolated particle has no gradient and gets no force (correct, but also no
+cohesion).
+
+**Net momentum: none measurable.** The two kicks of a pair are equal and opposite (net / sum =
+0 at every separation, also on the ground). In resolved blobs (93–125 particles: ball, cube,
+2.5:1 ellipsoid) the net tension impulse is 0.6–3 × 10⁻⁴ of the sum of the per-particle
+impulses. The centre of mass drifts by 2–7 mm/s, about the same as with σ ≈ 0 (2–4 mm/s,
+PBF alone). CSF is not pairwise antisymmetric in general (different A or κ on the two
+sides), but the measured imbalance is small.
+
+**Energy: injected for sparse particles, not for resolved blobs.**
+- A near-coincident pair kicked apart at 1.6 m/s gains ½ · 2 · 0.07 kg · (1.6 m/s)² ≈ 0.18 J.
+  Its surface energy is σ A ≈ 2.6 × 10⁻⁴ J, so that is about 700 × what it could release: the
+  kick creates energy.
+- In resolved blobs E = KE + σA only decays after settling (0.10–0.28 J at 0.5 s down to
+  0.02–0.08 J at 2.5 s). Short rises of up to 0.03 J are exchanges between KE and the area
+  estimate, with no sustained growth.
+
+**Not changed yet.** Possible corrections, to decide after this write-up:
+- (a) Bound κ by what the particles resolve, e.g. |κ| ≤ 2/r_particle, or require a minimum
+  number of surface neighbours before CSF acts.
+- (b) Replace CSF on sparse liquid by a pairwise cohesion force (momentum-conserving and
+  bounded, Akinci et al. 2013; see "Future work" above).
+- (c) Limit the tension's work per step to the surface energy the particle can release.
+
+(a) is the smallest change. (b) fits the unilateral-constraint route for PBF.
 
 ## Proposed corrections (status)
 

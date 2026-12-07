@@ -480,6 +480,137 @@ void sizes() {
 }
 }  // namespace
 
+// 9. Surface tension (CSF, SprayKernels S2) on sparse and resolved liquid: each case runs twice,
+//    sigma on and sigma ~ 0 (vacuum, no gravity, no breakup), so the difference is the tension's
+//    own effect. kappa_eff = |dv| m / (dt sigma A) is the curvature the kick implies; a closed free
+//    surface should get no net force (net / sum: share of the per-particle forces that does not
+//    cancel), and its kinetic energy can only come from surface energy sigma dA.
+void tension() {
+  const double kDt = 1.0 / 240;
+  std::printf("\n## Surface tension on sparse and resolved liquid (vacuum, no gravity)\n");
+  auto make = [](double sigma, bool ground) {
+    auto s = makeSolver(.1);
+    noBreakup(*s);
+    s->spray.airViscosity = 0, s->spray.airDensity = 0;
+    s->spray.surfaceTension = sigma;
+    if (ground) s->setGround(0);
+    return s;
+  };
+  std::printf("\nFirst kick of a pair (applied in step 2), h = 0.1 (spacing 0.05 m):\n\n"
+              "| pair | separation / spacing | kick dv (m/s) | kappa_eff (1/m) | 2/R of the pair's sphere | A / (pi d^2) | net / sum |\n|---|---|---|---|---|---|---|\n");
+  for (bool ground : {false, true})
+    for (double f : {.0005, .002, .01, .05, .1, .25, .5, 1.0, 1.5}) {
+      auto on = make(.072, ground), off = make(1e-12, ground);
+      double sp = on->particleSpacing(), z = ground ? sp / 2 : 50;
+      for (auto* s : {on.get(), off.get()}) s->addParticle({0, 0, z}), s->addParticle({f * sp, 0, z});
+      for (int n = 0; n < 2; ++n) on->step(kDt, Vec3::Zero()), off->step(kDt, Vec3::Zero());
+      double kick = 0, kappa = 0, area = 0;
+      Vec3 net = Vec3::Zero();
+      double sum = 0;
+      for (size_t i = 0; i < 2; ++i) {
+        Vec3 dv = on->velocities()[i] - off->velocities()[i];
+        double m = on->particleMass();
+        kick = std::max(kick, dv.norm());
+        area = std::max<double>(area, on->exposedAreas()[i]);
+        if (on->exposedAreas()[i] > 0) kappa = std::max(kappa, dv.norm() * m / (kDt * .072 * on->exposedAreas()[i]));
+        net += m * dv, sum += m * dv.norm();
+      }
+      double d = on->diameters()[0], R = std::cbrt(2.0) * d / 2;
+      std::printf("| %s | %.4g | %.3g | %.3g | %.3g | %.2f | %.2f |\n", ground ? "on the ground" : "in the air", f, kick, kappa,
+                  2 / R, area / (M_PI * d * d), sum > 0 ? net.norm() / sum : 0);
+    }
+  std::printf("\nResolved blobs, 0.5 s (net momentum and kinetic energy that sigma adds; sigma dA released):\n\n"
+              "| blob | particles | net / sum of tension impulses | KE(sigma) - KE(0) (J) | sigma (A0 - A) (J) | max kick (m/s) |\n|---|---|---|---|---|---|\n");
+  auto blob = [](FluidSolver& s, int shape) {
+    double sp = s.particleSpacing();
+    int count = 0;
+    for (int i = -6; i <= 6; ++i)
+      for (int j = -6; j <= 6; ++j)
+        for (int k = -6; k <= 6; ++k) {
+          Vec3 o = sp * Vec3(i, j, k);
+          bool in = shape == 0 ? o.norm() <= .15 : shape == 1 ? std::max({std::abs(o.x()), std::abs(o.y()), std::abs(o.z())}) <= .1
+                                                              : std::pow(o.x() / .25, 2) + std::pow(o.y() / .1, 2) + std::pow(o.z() / .1, 2) <= 1;
+          if (in) s.addParticle(Vec3(0, 0, 50) + o), ++count;
+        }
+    return count;
+  };
+  // Long run: momentum (no external force: PBF and XSPH conserve it pairwise, so the total is
+  // what the tension adds) and E = KE + sigma A, which only dissipation should change.
+  // The lattice start is not at rest density: PBF releases that first (tens of J), so E is
+  // measured from 0.5 s on, after it has settled.
+  std::vector<std::string> longRows;
+  const char* blobNames[] = {"ball R = 0.15 m", "cube 0.2 m", "ellipsoid 0.5 x 0.2 x 0.2 m"};
+  for (int shape = 0; shape < 3; ++shape) {
+    double pMax[2] = {0, 0}, e0 = 0, eMax = 0, eEnd = 0, keEnd = 0;
+    for (int run = 0; run < 2; ++run) {
+      auto s = make(run == 0 ? .072 : 1e-12, false);
+      blob(*s, shape);
+      double mass = 0;
+      for (int n = 0; n < int(2.5 / kDt); ++n) {
+        s->step(kDt, Vec3::Zero());
+        double ke = 0, area = 0;
+        Vec3 p = Vec3::Zero();
+        mass = 0;
+        for (size_t i = 0; i < s->size(); ++i) {
+          ke += .5 * s->masses()[i] * s->velocities()[i].squaredNorm(), area += s->exposedAreas()[i];
+          p += s->masses()[i] * s->velocities()[i], mass += s->masses()[i];
+        }
+        pMax[run] = std::max(pMax[run], p.norm() / mass);
+        if (run == 1) continue;
+        double e = ke + .072 * area, t = (n + 1) * kDt;
+        if (n + 1 == int(.5 / kDt)) e0 = e, eMax = e;
+        if (t > .5) eMax = std::max(eMax, e);
+        eEnd = e, keEnd = ke;
+      }
+    }
+    char row[256];
+    std::snprintf(row, sizeof row, "| %s | %.4g | %.4g | %.4g | %.3g | %.3g | %.3g |\n", blobNames[shape], e0, eMax, eEnd, keEnd, pMax[0], pMax[1]);
+    longRows.push_back(row);
+  }
+  for (int shape = 0; shape < 3; ++shape) {
+    auto on = make(.072, false), off = make(1e-12, false);
+    double sp = on->particleSpacing();
+    int count = 0;
+    for (auto* s : {on.get(), off.get()}) {
+      count = 0;
+      for (int i = -6; i <= 6; ++i)
+        for (int j = -6; j <= 6; ++j)
+          for (int k = -6; k <= 6; ++k) {
+            Vec3 o = sp * Vec3(i, j, k);
+            bool in = shape == 0 ? o.norm() <= .15 : shape == 1 ? std::max({std::abs(o.x()), std::abs(o.y()), std::abs(o.z())}) <= .1
+                                                                : std::pow(o.x() / .25, 2) + std::pow(o.y() / .1, 2) + std::pow(o.z() / .1, 2) <= 1;
+            if (in) s->addParticle(Vec3(0, 0, 50) + o), ++count;
+          }
+    }
+    double a0 = 0, impulse = 0, kick = 0;
+    Vec3 net = Vec3::Zero();
+    on->step(kDt, Vec3::Zero()), off->step(kDt, Vec3::Zero());
+    for (size_t i = 0; i < on->size(); ++i) a0 += on->exposedAreas()[i];
+    std::vector<Vec3> prevOn = on->velocities(), prevOff = off->velocities();
+    for (int n = 1; n < int(.5 / kDt); ++n) {
+      on->step(kDt, Vec3::Zero()), off->step(kDt, Vec3::Zero());
+      for (size_t i = 0; i < on->size(); ++i) {
+        Vec3 dv = (on->velocities()[i] - prevOn[i]) - (off->velocities()[i] - prevOff[i]);
+        net += on->masses()[i] * dv, impulse += on->masses()[i] * dv.norm(), kick = std::max(kick, dv.norm());
+      }
+      prevOn = on->velocities(), prevOff = off->velocities();
+    }
+    double a1 = 0, keOn = 0, keOff = 0;
+    for (size_t i = 0; i < on->size(); ++i) {
+      a1 += on->exposedAreas()[i];
+      keOn += .5 * on->masses()[i] * on->velocities()[i].squaredNorm();
+      keOff += .5 * off->masses()[i] * off->velocities()[i].squaredNorm();
+    }
+    const char* names[] = {"ball R = 0.15 m", "cube 0.2 m", "ellipsoid 0.5 x 0.2 x 0.2 m"};
+    std::printf("| %s | %d | %.3g | %.3g | %.3g | %.3g |\n", names[shape], count, impulse > 0 ? net.norm() / impulse : 0, keOn - keOff,
+                .072 * (a0 - a1), kick);
+  }
+  std::printf("\nSame blobs, 2.5 s: E = KE + sigma A (J) at 0.5 s (settled), its maximum after that and at the end;\n"
+              "largest centre-of-mass speed |P| / M (m/s) with sigma and with sigma ~ 0 (PBF alone):\n\n"
+              "| blob | E at 0.5 s | E max after | E end | KE end | max |P|/M, sigma | max |P|/M, sigma ~ 0 |\n|---|---|---|---|---|---|---|\n");
+  for (auto& r : longRows) std::printf("%s", r.c_str());
+}
+
 int main(int argc, char** argv) {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
   std::vector<std::string> wanted;
@@ -505,5 +636,6 @@ int main(int argc, char** argv) {
   if (run("fountain")) fountain(false);
   if (run("resolution")) fountain(true);
   if (run("cause")) cause();
+  if (run("tension")) tension();
   return 0;
 }
