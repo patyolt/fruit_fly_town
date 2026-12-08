@@ -730,8 +730,9 @@ physics and ≈ 0.08 is artistic. Left as it is (the defaults' look is unchanged
   (sd = one spacing) give it the soft cotton-wool look; real millimetre drops at that
   concentration look grainy and glittering.
 
-**Rendering-only factors** (`blender_spray.Spray`, off by default; `blender_import.py`
-`--mist-mask`, `--mist-reference RHO`, `--mist-spread S`). Both factors are smooth functions
+**Rendering-only factors** (`blender_spray.Spray`, off there by default; on by default in
+`blender_import.py`: `--no-mist-mask`, `--mist-reference RHO` (default 10, 0: off),
+`--mist-spread S`). Both factors are smooth functions
 of blurred fields of moving particles, so there are no thresholds to pop:
 - Masking: σ × (1 − c_l), clipped to [0, 1], where c_l is the liquid volume fraction (rest
   volume s³ per liquid particle, blurred over half a spacing). It removes the mist inside the
@@ -757,8 +758,8 @@ of blurred fields of moving particles, so there are no thresholds to pop:
   It is not checked over time; a narrower blur shows the individual parcels more, which may
   flicker (it cannot pop: there are no thresholds).
 
-Recommended for the showcase renders (not made the default): `--mist-mask --mist-reference 10`,
-and `--mist-spread 1` for close views.
+The showcase renders (`blender_import.py`) use the mask and ρ* = 10 kg/m³ by default;
+`--mist-spread 1` is recommended for close views. Renders before this change had neither.
 
 ## Proposed corrections (status)
 

@@ -1253,9 +1253,10 @@ render does not draw towers. Then render frames with
 <run>/animation.json --render <run>/video --frames A B --camera 40 -70 40 -25 0 3 --sky --samples 48`.
 Blender's memory grows by ~0.3 GB per frame here (spray points and mist volume), so render
 in chunks of about 10 frames.
-Rendering-only mist options: `--mist-mask` (no mist inside the water), `--mist-reference 10`
-(dilute mist fades as rho_s / (rho_s + 10 kg/m^3)) and `--mist-spread 1` (narrower parcel
-clouds); see "Mist rendering" in `docs/validation/spray_drag/README.md`.
+By default (rendering only) no mist is drawn inside the water and dilute mist fades as
+rho_s / (rho_s + 10 kg/m^3); `--no-mist-mask` and `--mist-reference 0` turn these off, and
+`--mist-spread 1` narrows the parcel clouds for close views; see "Mist rendering" in
+`docs/validation/spray_drag/README.md`.
 
 Each of the seven brick towers has a fruit on a window sill, and flies of very
 different sizes and weights come for it: light thrusters, medium drifters and,
