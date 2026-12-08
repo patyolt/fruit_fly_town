@@ -58,10 +58,26 @@ FFT_HD inline int takeSlot(const Params& c) {
   return k < c.freeCount ? c.freeList[k] : -1;
 }
 
-// S1. grad c of the liquid colour field (c = 1 in liquid, walls and bodies; 0 in air) and the
-//     exposed area A_i = areaScale |grad c| V_i, with rest volumes V = m / rho_0 (the thin
-//     density at the surface would count its volume twice). Near the ground and the terrain the missing
-//     particles below would look like air: the part of grad c pointing away from them is dropped.
+// The colour gradient of a solid half-space with c = 1 whose plane is |d| from the particle, the
+// continuum limit of the wall particles' sum: int_solid grad W dV = -n_solid int_plane W dA
+// (divergence theorem; n_solid points out of the solid), and for the spiky kernel
+// int_plane W dA = 2 pi int_|d|^h W(r) r dr = 30/h^6 (h a^4 / 4 - a^5 / 5), a = h - |d|.
+// Returns that magnitude; grad c points into the solid.
+FFT_HD inline float halfSpaceColour(const Params& c, float d) {
+  float a = c.h - fabsf(d);
+  if (a <= 0) return 0;
+  return (-2 * kPi / 3) * c.spikyFactor * a * a * a * a * (c.h / 4 - a / 5);  // spikyFactor = -45 / (pi h^6)
+}
+
+// S1. grad c of the liquid colour field (c = 1 in liquid, walls, bodies, the ground and the
+//     terrain; 0 in air) and the exposed area A_i = areaScale |grad c| V_i, with rest volumes
+//     V = m / rho_0 (the thin density at the surface would count its volume twice). The ground and
+//     the terrain (locally its triangle's plane) enter as solid half-spaces (halfSpaceColour), as
+//     the wall particles make the basin boxes look: a solid surface is not an interface. Implicit
+//     wetting assumption: the solid counts as liquid, so a free surface that meets it is seen to
+//     continue along it (at the contact line n turns towards the solid's normal, the wetting
+//     side); liquid-solid and solid-air carry no area and there is no contact-line force. Used
+//     for n and A only: mass, density, pressure and momentum never see the half-spaces.
 FFT_HD inline void surfaceNormal(int i, Water w, Wall wall, Bodies b, const Params& c) {
   if (w.state[i] != kActive) return;
   F3 xi = w.x[i], g = {0, 0, 0};
@@ -76,13 +92,10 @@ FFT_HD inline void surfaceNormal(int i, Water w, Wall wall, Bodies b, const Para
     int k = w.bodyNeighbours[i * kMaxNeighbours + n];
     g += (b.weight[k] / c.restDensity) * spikyGradient(c, xi - b.x[k]);
   }
-  if (xi.z - c.groundZ < c.h && g.z > 0) g.z = 0;
+  g.z -= halfSpaceColour(c, xi.z - c.groundZ);
   F3 tn;
-  float depth;
-  if (terrainContact(c, xi, tn, depth, 0) && -depth < c.h) {
-    float up = dot(g, tn);
-    if (up > 0) g = g - up * tn;
-  }
+  float depth;  // signed distance below the terrain plane (radius 0)
+  if (terrainContact(c, xi, tn, depth, 0)) g = g - halfSpaceColour(c, depth) * tn;
   float length = sqrtf(dot(g, g));
   w.normal[i] = g;
   w.area[i] = length * c.h < kSurfaceThreshold ? 0 : c.areaScale * length * w.mass[i] / c.restDensity;

@@ -427,6 +427,62 @@ int main() {
     std::printf("%s resolved ball R = 0.15 m: tension changed by the bound %.2e of %.2e m/s^2\n", name, change, largest);
     require(largest > 0 && change <= 1e-6 * largest, "The bound must not change the tension of resolved liquid");
   }
+  // 15. The ground and the terrain count as liquid in grad c (S1, halfSpaceColour), as the basin's
+  //     wall particles do: (a) a film one particle thick on the ground, on flat terrain and on a
+  //     20 degree terrain slope exposes its top face, A ~ spacing^2 per particle (the ground's part
+  //     of grad c used to be dropped, so the film looked interior: A = 0); (b) the bottom layer of
+  //     a slab three particles thick is interior (A = 0): a solid surface is not an interface;
+  //     (c) the film's tension has no net force along the solid.
+  for (auto device : {FluidSolver::Device::Cpu, FluidSolver::Device::Gpu}) {
+    if (device == FluidSolver::Device::Gpu && !FluidSolver::gpuAvailable()) continue;
+    const char* name = device == FluidSolver::Device::Gpu ? "GPU" : "CPU";
+    for (int surface = 0; surface < 3; ++surface) {
+      double angle = surface == 2 ? 20 * M_PI / 180 : 0;
+      Vec3 t(std::cos(angle), 0, std::sin(angle)), n(-std::sin(angle), 0, std::cos(angle)), y(0, 1, 0);
+      auto place = [&](int layers, int half) {
+        auto s = makeSolver(device);
+        if (surface == 0) s->setGround(0);
+        else {
+          const int width = 41;
+          std::vector<float> heights(width * width);
+          for (int j = 0; j < width; ++j)
+            for (int i = 0; i < width; ++i) heights[j * width + i] = float(std::tan(angle) * (-5 + i * .25));
+          s->setHeightfield(heights, width, -5, .25);
+        }
+        double sp = s->particleSpacing();
+        for (int i = -half; i <= half; ++i)
+          for (int j = -half; j <= half; ++j)
+            for (int k = 0; k < layers; ++k) s->addParticle(i * sp * t + j * sp * y + (k + .5) * sp * n);
+        s->step(1e-6, Vec3::Zero());
+        return s;
+      };
+      const int half = 4;
+      auto film = place(1, half), slab = place(3, half);
+      double sp = film->particleSpacing(), lowest = 1e30, highest = 0, bottom = 0, sum = 0;
+      Vec3 net = Vec3::Zero();
+      for (size_t i = 0; i < film->size(); ++i) {
+        Vec3 o = film->positions()[i];
+        double m = film->masses()[i];
+        auto a = film->tensionAccelerations()[i];
+        Vec3 ai(a.x, a.y, a.z);
+        net += m * (ai - ai.dot(n) * n), sum += m * ai.norm();
+        if (std::abs(o.dot(t)) > (half - .5) * sp || std::abs(o.y()) > (half - .5) * sp) continue;  // the edges
+        lowest = std::min(lowest, double(film->exposedAreas()[i])), highest = std::max(highest, double(film->exposedAreas()[i]));
+      }
+      for (size_t i = 0; i < slab->size(); ++i) {
+        Vec3 o = slab->positions()[i];
+        if (o.dot(n) < sp && std::abs(o.dot(t)) < (half - .5) * sp && std::abs(o.y()) < (half - .5) * sp)
+          bottom = std::max(bottom, double(slab->exposedAreas()[i]));
+      }
+      double tangential = sum > 0 ? net.norm() / sum : 0;
+      const char* where[] = {"ground", "flat terrain", "20 deg terrain"};
+      std::printf("%s film on the %s: interior A %.3g-%.3g spacing^2, net tension along it %.2e; slab bottom layer A %.2e m^2\n", name,
+                  where[surface], lowest / (sp * sp), highest / (sp * sp), tangential, bottom);
+      require(lowest > .8 * sp * sp && highest < 1.2 * sp * sp, "A film on a solid must expose its top face");
+      require(bottom == 0, "Liquid resting on a solid must not count the solid surface as an interface");
+      require(tangential < 1e-3, "Surface tension of a film must not push it along the solid");
+    }
+  }
   std::printf("Spray tests passed\n");
   return 0;
 }
