@@ -77,6 +77,11 @@ class FluidSolver {
   struct Spray {
     bool enabled = false;
     double surfaceTension = .072;  // sigma, N/m
+    // C_kappa: the CSF curvature (kappa = div n, a sphere gives 2/R) is bounded by |kappa| <= C_kappa / h.
+    // Liquid is resolved down to one particle of volume s^3 (s = h/2): its sphere, R_1 = (3/(4 pi))^(1/3) s
+    // = 0.31 h, has 2/R_1 = 6.45/h, so a larger estimate describes no shape the particles can carry
+    // (it comes from one or two neighbours, docs/validation/spray_drag/README.md). <= 0: no bound.
+    double curvatureBound = 6.45;
     double airDensity = 1.2, airViscosity = 1.8e-5, waterViscosity = 1e-3;  // kg/m^3, Pa s
     Vec3 airVelocity = Vec3::Zero();  // still air (an air grid is a later stage)
     // eta_a: share of the drag work that goes to the reservoir. 0.01 reproduces the Pilch-Erdman
@@ -204,6 +209,7 @@ class FluidSolver {
   const std::vector<float>& reservoirs() const; // J, fragmentation energy E_b
   const std::vector<float>& exposedAreas() const; // m^2 of liquid surface per particle (last step, spray on)
   const std::vector<float>& impactSpeeds() const; // m^2/s^2: squared impact speed of the last step (spray on)
+  const std::vector<pbf::F3>& tensionAccelerations() const; // m/s^2: surface tension -sigma kappa A n / m (last step, spray on)
   SprayStats sprayStats() const;
   // Running sums since the start (Spray::ledger), indexed by pbf::Ledger (FluidKernels.hpp).
   const std::vector<double>& sprayLedger() const { return ledgerSums; }

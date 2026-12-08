@@ -303,6 +303,7 @@ void FluidGpu::downloadParticles(const Water& host) const {
   toHost(host.energy, water.energy, water.count);
   toHost(host.area, water.area, water.count);
   toHost(host.impact, water.impact, water.count);
+  toHost(host.tension, water.tension, water.count);
 }
 
 void FluidGpu::downloadNeighbours(const Water& host) const {

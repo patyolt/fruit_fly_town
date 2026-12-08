@@ -131,7 +131,8 @@ Optional:
 - `spray`: the breakup model (README "Spray and mist", `FluidSolver::Spray`). `enabled`
   (default false), `slots` (free particle slots for parcels; default -1 = as many as water
   particles), and the model constants, all optional (defaults in brackets): `surface_tension`
-  (0.072 N/m), `air_density` (1.2), `air_viscosity` (1.8e-5 Pa s; 0 = vacuum: no drag, no
+  (0.072 N/m), `curvature_bound` (C_κ = 6.45: the CSF curvature is bounded by |κ| ≤ C_κ / h;
+  ≤ 0 = no bound), `air_density` (1.2), `air_viscosity` (1.8e-5 Pa s; 0 = vacuum: no drag, no
   aerodynamic breakup), `water_viscosity` (1e-3), `air_velocity` ([0, 0, 0] m/s),
   `aero_efficiency` η_a (0.01), `collision_efficiency` η_c (0.05), `relax_time` (0.1 s, decay
   of E_b), `weber_critical` (12), `splash_critical` (657, K = We Oh^-0.4; Mundo's Oh Re^1.25 > 57.7 is K > 57.7^1.6 = 657), `split_density`

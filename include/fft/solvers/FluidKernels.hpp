@@ -144,6 +144,7 @@ struct Params {
   int firstIteration;  // set by the host for the first PBF iteration (impacts are measured there)
   uint32_t stepIndex;  // seeds the hashed random numbers of coalescence
   float airDensity, airViscosity, waterViscosity, surfaceTension;
+  float maxCurvature;  // 1/m: |kappa| of the CSF bound (Spray::curvatureBound / h)
   F3 airVelocity;
   float areaScale;  // exposed area = areaScale |grad c| V (a flat lattice surface gives its true area)
   float aeroEfficiency, collisionEfficiency, relaxTime;  // eta_a, eta_c, t_relax

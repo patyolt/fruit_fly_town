@@ -13,7 +13,7 @@ Vec3 readVec3(const json& j) { return {j.at(0).get<double>(), j.at(1).get<double
 // The "spray" section (FluidSolver::Spray): every number by its JSON key.
 template <class Visit>
 void sprayFields(FluidSolver::Spray& p, Visit visit) {
-  visit("surface_tension", p.surfaceTension), visit("air_density", p.airDensity), visit("air_viscosity", p.airViscosity);
+  visit("surface_tension", p.surfaceTension), visit("curvature_bound", p.curvatureBound), visit("air_density", p.airDensity), visit("air_viscosity", p.airViscosity);
   visit("water_viscosity", p.waterViscosity), visit("aero_efficiency", p.aeroEfficiency);
   visit("collision_efficiency", p.collisionEfficiency), visit("relax_time", p.relaxTime);
   visit("weber_critical", p.weberCritical), visit("splash_critical", p.splashCritical);

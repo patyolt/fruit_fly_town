@@ -89,7 +89,8 @@ FFT_HD inline void surfaceNormal(int i, Water w, Wall wall, Bodies b, const Para
 }
 
 // S2. Surface tension (CSF): F_i = sigma kappa A_i n_in, with the curvature kappa = div n_out
-//     from the surface neighbours only, normalised by their spread (a sphere gives 2/R).
+//     from the surface neighbours only, normalised by their spread (a sphere gives 2/R), bounded
+//     by |kappa| <= C_kappa / h (the sphere of one particle).
 //     Also impacts: the reservoir gains eta_c of the kinetic energy the PBF constraints and the
 //     solids actually took from the particle this step (updateVelocity, kept in lambda). u = the
 //     fastest approach of a liquid neighbour closer than one spacing is kept as the impact speed
@@ -121,7 +122,10 @@ FFT_HD inline void surfaceForces(int i, Water w, const Params& c) {
   w.energy[i] += impactInput;
   book(c, kLiquidImpactInput, impactInput);
   w.impact[i] = fmaxf(w.impact[i], approach * approach);
-  float curvature = spread > 1e-6f ? 2 * curl / spread : 0;
+  // |kappa| <= C_kappa / h (Spray::curvatureBound): with one or two surface neighbours curl / spread
+  // is unbounded (1e5 1/m for a close pair). Bounding kappa, not the force, keeps F = -sigma kappa A n:
+  // a pair still gets equal and opposite forces.
+  float curvature = spread > 1e-6f ? fminf(fmaxf(2 * curl / spread, -c.maxCurvature), c.maxCurvature) : 0;
   w.tension[i] = surface ? (-c.surfaceTension * curvature * w.area[i] / w.mass[i]) * ni : F3{0, 0, 0};
 }
 

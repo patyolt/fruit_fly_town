@@ -137,6 +137,10 @@ const std::vector<float>& FluidSolver::exposedAreas() const {
   downloadIfNeeded();
   return area;
 }
+const std::vector<pbf::F3>& FluidSolver::tensionAccelerations() const {
+  downloadIfNeeded();
+  return tension;
+}
 const std::vector<float>& FluidSolver::reservoirs() const {
   downloadIfNeeded();
   return energy;
@@ -446,6 +450,7 @@ Params FluidSolver::params(double dt, const Vec3& gravity) const {
   c.airViscosity = float(spray.airViscosity);
   c.waterViscosity = float(spray.waterViscosity);
   c.surfaceTension = float(spray.surfaceTension);
+  c.maxCurvature = spray.curvatureBound > 0 ? float(spray.curvatureBound / h) : 1e30f;
   c.airVelocity = toF3(spray.airVelocity);
   c.areaScale = float(areaScale);
   c.aeroEfficiency = float(spray.aeroEfficiency);

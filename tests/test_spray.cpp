@@ -386,6 +386,47 @@ int main() {
       require(top < contact + (splits ? s->particleSpacing() : 0) + .01, "Rejoined liquid must stay at its contact height");
     }
   }
+  // 14. The CSF curvature is bounded by C_kappa / h (Spray::curvatureBound): (a) two particles
+  //     a fraction of a spacing apart got kappa ~ 1e5 1/m and metre-per-second kicks without it;
+  //     (b) a resolved ball keeps exactly the tension it has without the bound.
+  for (auto device : {FluidSolver::Device::Cpu, FluidSolver::Device::Gpu}) {
+    if (device == FluidSolver::Device::Gpu && !FluidSolver::gpuAvailable()) continue;
+    const char* name = device == FluidSolver::Device::Gpu ? "GPU" : "CPU";
+    auto vacuum = [&](double bound) {
+      auto s = makeSolver(device);
+      s->spray.airDensity = 0, s->spray.airViscosity = 0, s->spray.weberCritical = 1e30, s->spray.splashCritical = 1e30;
+      s->spray.curvatureBound = bound;
+      return s;
+    };
+    auto pair = vacuum(FluidSolver::Spray{}.curvatureBound);
+    double sp = pair->particleSpacing(), limit = pair->spray.curvatureBound / (2 * sp);
+    pair->addParticle({0, 0, 10}), pair->addParticle({.002 * sp, 0, 10});
+    double kappa = 0, kick = 0;
+    for (int n = 0; n < 2; ++n) {
+      pair->step(kDt, Vec3::Zero());
+      for (size_t i = 0; i < pair->size(); ++i) {
+        auto t = pair->tensionAccelerations()[i];
+        double a = std::sqrt(t.x * t.x + t.y * t.y + t.z * t.z), A = pair->exposedAreas()[i];
+        kick = std::max(kick, a * kDt);
+        if (A > 0) kappa = std::max(kappa, a * pair->masses()[i] / (pair->spray.surfaceTension * A));
+      }
+    }
+    std::printf("%s close pair: kappa %.4g 1/m (bound %.4g), largest kick %.2e m/s\n", name, kappa, limit, kick);
+    require(kappa <= 1.001 * limit, "The CSF curvature must stay within C_kappa / h");
+    require(kick < .01, "A close pair must not be kicked apart by surface tension");
+
+    auto bounded = vacuum(FluidSolver::Spray{}.curvatureBound), unbounded = vacuum(0);
+    addBall(*bounded, {0, 0, 10}, .15), addBall(*unbounded, {0, 0, 10}, .15);
+    bounded->step(kDt, Vec3::Zero()), unbounded->step(kDt, Vec3::Zero());
+    double change = 0, largest = 0;
+    for (size_t i = 0; i < bounded->size(); ++i) {
+      auto a = bounded->tensionAccelerations()[i], b = unbounded->tensionAccelerations()[i];
+      change = std::max(change, double(std::abs(a.x - b.x) + std::abs(a.y - b.y) + std::abs(a.z - b.z)));
+      largest = std::max(largest, double(std::abs(b.x) + std::abs(b.y) + std::abs(b.z)));
+    }
+    std::printf("%s resolved ball R = 0.15 m: tension changed by the bound %.2e of %.2e m/s^2\n", name, change, largest);
+    require(largest > 0 && change <= 1e-6 * largest, "The bound must not change the tension of resolved liquid");
+  }
   std::printf("Spray tests passed\n");
   return 0;
 }
