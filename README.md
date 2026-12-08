@@ -688,11 +688,12 @@ Parcels use pre-allocated free particle slots (`spray.slots`). The PBF constrain
 weighted, so light liquid particles move more.
 
 - **Surface.** The exposed area of a liquid particle is A = c |∇c| m/ρ₀, with c the colour
-  field (walls count as liquid). c is calibrated on a flat surface, so A is independent of
-  resolution (a ball's area within 7% at h = 0.1 and 0.05 m). Surface tension σ = 0.072 N/m
-  is CSF: F = σ κ A n, with the curvature bounded by |κ| ≤ C_κ/h (`curvature_bound`,
-  C_κ = 6.45). The finest liquid PBF carries is one particle of volume (h/2)³, whose sphere has
-  2/R = 6.45/h. Sparse clusters of one to three neighbours gave estimates up to 4 × 10⁵ 1/m
+  field (walls, bodies, the ground and the terrain count as liquid; the ground and the terrain as
+  exact solid half-spaces, so a solid surface is not an interface). c is calibrated on a flat
+  surface, so A is independent of resolution (a ball's area within 7% at h = 0.1 and 0.05 m).
+  Surface tension σ = 0.072 N/m is CSF: F = σ κ A n, with the curvature bounded by
+  |κ| ≤ C_κ/h (`curvature_bound`, C_κ = 6.45). The finest liquid PBF carries is one particle of
+  volume (h/2)³, whose sphere has 2/R = 6.45/h. Sparse clusters of one to three neighbours gave estimates up to 4 × 10⁵ 1/m
   (kicks up to 4.8 m/s) without it; resolved liquid stays below the bound at the physical σ.
 - **Energy.** dE_b/dt = η_a (1 − We_c/We)₊ · drag power − E_b / t_relax, plus η_c of the
   impact energy when water lands on water or a solid. For bulk liquid that is the kinetic
@@ -772,8 +773,10 @@ correction it was 0.33–0.41 with mist. See `docs/validation/spray_drag/README.
 The CSF curvature estimate is unreliable on sparse liquid: two nearly coincident particles got a
 curvature up to ~8000× too large and sideways kicks of up to ~5 m/s. It is now bounded by
 |κ| ≤ 6.45/h, which leaves kicks below 6 mm/s (`docs/validation/spray_drag/README.md`, "Curvature
-bound"). Near solids the surface normal is still wrong (its part towards the solid is dropped),
-which gives small clusters on the ground a net tension force; that is documented there, not fixed.
+bound"). The ground and the terrain count as liquid in the surface normal, like the basin's wall
+particles (an implicit wetting assumption: the free surface is seen to continue along the solid,
+and there is no contact-line force); before, the normal's part towards them was dropped, so a film
+on the ground had no exposed area ("Surface normals near solids" there).
 Sheets and jets thinner than ~5 particles follow the PBF cohesion's dt scaling ([sticky
 water](#sticky-water-and-cohesion)), not the spray model: a 3 × 3 stretched jet gives 1.0 spray
 at dt = 1/240 and 0.39 at 1/480, while 5 × 5 and 7 × 7 jets give 0–6 % at any dt.

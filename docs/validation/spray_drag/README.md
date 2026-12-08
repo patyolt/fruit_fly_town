@@ -17,9 +17,10 @@ Everything here is reproducible with `build/dev/fft_spray_study [experiment ...]
 `baseline_cpu.md`, `baseline_gpu.md`, `baseline_cause.md` (original model plus diagnostics only),
 `corrected_cpu.md`, `corrected_gpu.md` (drag fixed), `impact_corrected_cpu.md`,
 `impact_corrected_gpu.md` (impact pathway fixed), `jet_*.md` (stretched jet), `tension_*.md`
-(surface tension on sparse and resolved liquid), `curvature_*.md` (the curvature bound).
+(surface tension on sparse and resolved liquid), `curvature_*.md` (the curvature bound),
+`ground_normals_*.md` (surface normals at the ground and the terrain).
 `tests/test_spray.cpp` checks 11–12 keep the main results as regression tests; check 13 the
-rejoin fix, check 14 the curvature bound.
+rejoin fix, check 14 the curvature bound, check 15 the normals at the ground and the terrain.
 
 ## Method
 
@@ -414,8 +415,9 @@ unbounded as two particles overlap. A pair (true 2/R = 51 m⁻¹ for its volume)
 
 So the kicks of 1.5–2.6 m/s come from near-coincident particles: up to 3,800 × the real
 curvature. Even at normal spacing it is 7–37 × too large, but the kick is then ~0.02 m/s. CPU and
-GPU agree. Near the ground S1 drops the upward part of the colour gradient, so a pair on the floor
-has horizontal normals: the kicks act along the ground, which makes particles skate.
+GPU agree. Near the ground S1 dropped the upward part of the colour gradient (since fixed, "Surface
+normals near solids"), so a pair on the floor had horizontal normals: the kicks acted along the
+ground, which made particles skate.
 
 The **normals** of a lone particle or a pair are the axis between the particles, not a surface
 normal. A single isolated particle has no gradient and gets no force (correct, but also no
@@ -503,12 +505,13 @@ the bound:
   exactly energy consistent on a three-particle cluster: the tension pulls in, PBF pushes out.
   Option (c) would close this; it is far below anything visible.
 - Pairs on the ground give the same numbers as in the air: their axis is horizontal, so the
-  ground's correction of the normal (next section) changes nothing.
+  ground's former correction of the normal (dropping its upward part, next section) changed
+  nothing. These cluster runs were made before the ground counted as liquid in ∇c.
 
 **Momentum.** Pairs have net 0 with and without the bound. In the air, triangles and tetrahedra
 have net ≤ 1e-7 with the bound and 4e-3–2e-2 without: the unbounded estimate was the more
-asymmetric. A tetrahedron on the ground has net 0.27–0.33 with or without the bound. That comes
-from the normals near solids, not from the curvature (next section).
+asymmetric. A tetrahedron on the ground had net 0.27–0.33 with or without the bound. That came
+from the normals near solids, not from the curvature (next section, now fixed).
 
 **Resolved blobs, σ = 0.072** (0.5 s, dt = 1/240; CPU and GPU agree):
 
@@ -575,26 +578,115 @@ CPU runs only h = 0.1, dt = 1/240):
   the bound. Its timestep dependence is PBF cohesion, as found above; the bound does not remove it.
   On the GPU the 3 × 3 jet at 1/960 loses its 15 kicks/s.
 
-## Surface normals near solids (documented, not fixed)
+## Surface normals near solids (implemented)
 
-S1 drops the part of ∇c that points away from the ground (within h of `groundZ`) and from the
-terrain. There are no particles below them, so without this the bottom layer of a pool would look
-exposed. Basin boxes and bodies are sampled with wall particles that count as liquid in ∇c, so
-they are not affected.
+**Before.** S1 dropped the part of ∇c that points away from the ground (within h of `groundZ`)
+and from the terrain, because there are no particles below them. Basin boxes and bodies were
+already sampled with wall particles that count as liquid in ∇c. Without them, near the ground:
+- a film one particle thick had no exposed area at all: its in-plane ∇c cancels, and the
+  ground's part was missing;
+- every normal in the bottom band (z < h) was horizontal, including the side of a resting
+  cap, whose free surface there is tilted;
+- a tetrahedron on the ground got a net tension force of 0.27–0.33 of Σ m|a| (along the
+  normal of the ground; its three bottom particles had horizontal normals, the top one a full
+  one).
 
-The consequence: next to the ground, the "surface normal" of a particle is the horizontal remainder
-of ∇c, not the normal of the free surface.
-- A tetrahedron on the ground gets a net tension force of 0.27–0.33 of Σ m|a| at every h, dt and
-  C_κ, including no bound. Its three bottom particles have horizontal normals, the top one a full
-  one, so the forces do not cancel. Near the ground, CSF does not conserve momentum.
-- A pair lying on the ground (horizontal axis) is not affected.
-- Sideways kicks along the ground ("skating" particles) came from this direction combined with
-  the unbounded κ. With the bound their size is ≤ 2 mm/s; the direction is still wrong.
+**Change** (`halfSpaceColour`, S1). The ground and the terrain now count as liquid in ∇c, the
+way the wall particles make the basin boxes look. Each one is a solid half-space with c = 1
+below its plane; for the terrain that is the plane of the triangle under the particle. It
+enters in the continuum limit of a wall-particle sum:
 
-The bound limits the size, not the direction, and is not meant to compensate for this. A fix
-would make ∇c see the ground and the terrain as liquid, the way wall particles already make the
-basin boxes look (mirror or ghost particles below the surface), instead of dropping a component.
-Not done.
+∫_solid ∇W dV = −n_solid ∫_plane W dA,  ∫_plane W dA = 30/h⁶ (h a⁴/4 − a⁵/5),  a = h − |d|
+
+(divergence theorem, spiky kernel, d = distance to the plane). This is 1.5/h at d = 0 and
+0.95/h at the resting height d = h/4. `areaScale` is calibrated on a flat lattice surface, and
+the half-space gives a film's top exactly that area: 1.00 s² per particle on the ground, on
+flat terrain and on a 20° slope (check 15).
+
+**What it touches.** Only S1's ∇c, i.e. the normal n and the exposed area A. These feed the
+CSF force, the drag of exposed liquid and the detachment trigger. Mass, density, the PBF
+pressure, collisions, friction and the reservoir inputs never see the half-spaces. Liquid
+resting on a solid has A = 0 in its bottom layer (check 15): the solid surface is not counted
+as an interface.
+
+**Implicit wetting assumption.** Counting the solid as liquid in ∇c, here as for the wall
+particles, means:
+- The liquid–solid interface carries no area and no tension. The dry solid surface carries none
+  either (it has no particles).
+- At the contact line the estimator sees the free surface continue along the solid. A particle
+  at the edge of a resting layer has liquid on one side above it and solid all around below, so
+  its normal tilts from the horizontal (before) towards the solid's normal. For CSF that is a
+  contact line on the wetting side: there is no contact angle and no contact-line (Young) force.
+  Real water on rock or soil wets partially; the model has no contact angle to calibrate.
+- A sparse cluster on a solid is a small bump on a "liquid" surface. Its normals point away from
+  the solid and its curvature is positive, so its tension presses it against the solid, which
+  takes the force (the Laplace pressure on the wetted area). This is the net normal force in the
+  table below; the net force along the solid stays zero.
+
+**Validation** (`fft_spray_study ground-normals`; raw outputs `ground_normals_before_gpu.md`,
+`ground_normals_after_gpu.md`, CPU cross-check `ground_normals_*_cpu.md`). Stationary liquid on
+the ground, on flat terrain and on a 20° terrain slope: 1 s with gravity and spray on, σ = 0.072
+(the cube also 7.2), h = 0.1 / 0.05, dt = 1/240 / 1/960. Every run is made twice, with the
+tension force and without it (C_κ = 10⁻⁹: κ ≈ 0, with σ unchanged for the breakup criteria).
+The difference between the two isolates what the tension does. Flat terrain gives exactly the
+ground's numbers (the same half-space through the terrain's code path).
+
+Resolved liquid (cap R = 0.15 m, a slab three layers thick, a cube of 0.2 m; 16 runs per
+surface), before → after on the GPU:
+
+| quantity | ground | 20° slope |
+|---|---|---|
+| net tension along the solid, Σ m a_t / Σ m \|a\| (median) | 0.022 → 0.016, lower in 14 of 16 | 0.035 → 0.018, lower in 15 of 16 |
+| net tension normal to the solid | 0.41–0.56 → 0.27–0.56 | 0.42–0.57 → 0.24–0.56 |
+| centre of mass moved in 1 s (gravity; σ = 0.072) | 6–84 mm (settling), −6 % … +12 % | 0.12–0.56 m (sliding), −10 % … +15 % |
+| drift: moved with − without tension | 1–22 mm → 1–24 mm | 7–84 mm → 2–95 mm |
+| largest \|v − v_com\| in the last 0.5 s, with / without tension | 0.38–1.38 / 0.38–1.24 → 0.39–1.17 / 0.40–1.00 m/s | 0.56–2.23 / 0.63–2.10 → 0.51–2.24 / 0.72–1.92 m/s |
+| reservoir input (impacts + aero) | −3 % … +2 % | −5 % … +10 % |
+| spray formed | 0 → 0 | 0 → 0 |
+
+- The net force along the solid roughly halves; the force normal to it (pressing the liquid on
+  the solid, see above) also falls.
+- Gravity's motion is intact. The changes in the slide down the slope (≤ 15 %) are no larger
+  than the tension's own effect in either version (drift, up to 95 mm of 0.5 m).
+- The spurious velocities are PBF noise at these resolutions: they are as large without the
+  tension force as with it, before and after.
+- The fragmentation reservoir's input changes only within the scatter of single runs (−5 … +10 %,
+  in both directions), and no spray forms.
+- Legitimate surface tension is intact. The cube at σ × 100 relaxes with tension work of the
+  same size before and after. On the ground: 2.64 → 2.73, 0.47 → 0.42, 4.63 → 5.50 and
+  0.72 → 0.67 J. On the slope: 3.28 → 3.22, 0.37 → 0.48, 4.66 → 6.51 and 0.66 → 0.53 J.
+
+Sparse clusters (one particle, a pair, a triangle and a tetrahedron, side one spacing):
+- A single particle on a solid now exposes its top face (A = s²; before 0). It gets no tension
+  force: with no neighbours, κ = 0.
+- The net force along the solid stays at the rounding level, ≤ 1e-3 (the 20° slope) and ≤ 4e-7
+  (flat).
+- The net force normal to the solid goes from 0 (pair, triangle) and 0.25–0.27 (tetrahedron) to
+  0.31–0.90: the tension now presses the clusters against the solid. The tension's work stays
+  ≤ 7e-4 J, and the reservoir input changes by 0–2 %.
+- Where PBF itself launches the cluster, the outcome is chaotic. At h = 0.1, dt = 1/240 (and for
+  the pair at h = 0.05, dt = 1/240), the PBF step throws pairs and tetrahedra at 2–5 m/s in the
+  first step. That happens with and without tension, before and after the change (3.0–3.3 m/s
+  before with tension off). What follows depends on whether the thrown liquid has exposed area,
+  which it now has:
+  - tetrahedron on the ground: spray 0 → 0.24, reservoir input 0.34 → 0.70 J;
+  - tetrahedron on the slope: 0 → 0.22, 3.74 → 0.52 J;
+  - pair on the ground: 1.45 → 0.76 J.
+
+  At dt = 1/960, or at h = 0.05 for the triangle and tetrahedron, nothing is launched and the
+  runs agree.
+
+**Scene** (the terrain): `scenes/four_rivers_spray_coarse.json` (h = 0.4 m, 2.0 M particles,
+8 s, GPU), before → after:
+- spray mass from 1 s on (mean): 79.6 → 78.3 t (−2 %);
+- spray mass at 8 s: 102.8 → 99.5 t (−3 %);
+- parcels: 114 k → 113 k;
+- mist: 5.5 → 3.4 kg.
+
+The rivers run over the terrain as resolved layers, so the change is small, and it adds no
+fragmentation. The fine variant (h = 0.3 m) was run and rendered only after the change.
+
+The curvature bound was not changed for any of this (C_κ = 6.45 throughout).
 
 ## Proposed corrections (status)
 

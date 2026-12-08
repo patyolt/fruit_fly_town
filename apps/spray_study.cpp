@@ -1,7 +1,7 @@
 // Quantitative study of the spray model's drag, fragmentation and energy budget (no rendering).
 // Prints markdown tables. Usage: fft_spray_study [experiment ...] [--gpu]
 // Experiments: decay terminal breakup vacuum timestep shielding jet pool fountain resolution sizes
-// cause tension curvature (or one part: curvature-clusters, curvature-blobs, curvature-scenes)
+// cause tension curvature ground-normals (or one part: curvature-clusters, curvature-blobs, curvature-scenes)
 // (default: all). docs/validation/spray_drag/README.md describes them and keeps the results.
 #include "fft/io/FluidSceneIO.hpp"
 #include "fft/model/FluidSimulation.hpp"
@@ -224,7 +224,7 @@ void breakup() {
   std::printf("\n## Aerodynamic breakup in isolation (no gravity, still air, dt = 1/240 s, 1 s)\n\n");
   std::printf("d_stable(U) = We_c sigma / (rho_a U^2); Pilch-Erdman t_b = 5 d sqrt(rho_w/rho_a) / U.\n\n");
   std::printf("| parcel | d0 | U0 | We0 | d_st(U0) | t_b | d32 @10ms | @50ms | @200ms | @1s | U @1s | d_st(U@1s) | droplets 0 -> 1s | d_min | parcels | size bins %% (<10,20,50,100,200,500um,1,2,5,>5mm) | drag work / KE0 | aero input / KE0 | surface spent / KE0 |\n");
-  std::printf("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n");
+  std::printf("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n");
   std::vector<std::pair<std::string, std::unique_ptr<FluidSolver>>> keep;
   for (double mass : {1e-4, .5})
     for (double d0 : {2e-3, 4e-3, 8e-3})
@@ -839,6 +839,119 @@ void sceneEnergy() {
         report(name, bound, *s, kicks, .2, vmax);
       }
 }
+// 11. Surface normals at the ground and the terrain: stationary liquid on flat ground, on flat
+//     terrain and on a 20 degree terrain slope, with gravity and spray on, with the tension force
+//     and without it (C_kappa = 1e-9: kappa ~ 0, sigma unchanged for the breakup criteria).
+//     net = |tangential (normal) part of sum m a_tension| / sum m |a_tension| (largest of any step;
+//     the normal part pushes into the solid or lifts off it),
+//     moved = |com displacement| with tension (gravity slides the liquid down the slope),
+//     drift = |com displacement with - without tension| (gravity's own motion cancels),
+//     spurious = largest |v_i - v_com| in the last 0.5 s, W = work of the tension kicks,
+//     reservoir = energy booked into the fragmentation reservoir (impacts + aero).
+const char* kGroundShapes[] = {"single", "pair", "triangle", "tetrahedron", "cap R=0.15", "slab 3 layers", "cube 0.2"};
+std::vector<Vec3> groundCluster(int shape, double sp) {  // local frame: x, y along the surface, z >= 0 above it
+  std::vector<Vec3> p;
+  if (shape <= 3) {
+    p.push_back({0, 0, 0});
+    if (shape >= 1) p.push_back({sp, 0, 0});
+    if (shape >= 2) p.push_back({sp / 2, sp * std::sqrt(3.0) / 2, 0});
+    if (shape == 3) p.push_back({sp / 2, sp * std::sqrt(3.0) / 6, sp * std::sqrt(2.0 / 3)});
+    return p;
+  }
+  int r = int(std::ceil(.25 / sp));
+  for (int i = -r; i <= r; ++i)
+    for (int j = -r; j <= r; ++j)
+      for (int k = 0; k <= 2 * r; ++k) {
+        Vec3 o = sp * Vec3(i, j, k);
+        bool in = shape == 4 ? o.norm() <= .15 : shape == 5 ? k < 3 && std::max(std::abs(o.x()), std::abs(o.y())) <= .2
+                                                            : std::max(std::abs(o.x()), std::abs(o.y())) <= .1 && o.z() <= .2;
+        if (in) p.push_back(o);
+      }
+  return p;
+}
+struct GroundRun {
+  double net = 0, netNormal = 0, spurious = 0, work = 0, area = 0, reservoirIn = 0, spray = 0, liquid = 0;
+  Vec3 com = Vec3::Zero();
+};
+// surface 0: ground z = 0; 1: flat terrain; 2: terrain sloping 20 degrees along x.
+GroundRun groundRun(int surface, int shape, double h, double steps, double sigma, bool tension, double seconds) {
+  auto s = makeSolver(h);
+  s->spray.surfaceTension = sigma;
+  if (!tension) s->spray.curvatureBound = 1e-9;
+  s->addFreeSlots(2000);
+  double angle = surface == 2 ? 20 * M_PI / 180 : 0, sp = s->particleSpacing();
+  if (surface == 0) s->setGround(0);
+  else {
+    const int width = 81;
+    const double cell = .25, origin = -10;
+    std::vector<float> heights(width * width);
+    for (int j = 0; j < width; ++j)
+      for (int i = 0; i < width; ++i) heights[j * width + i] = float(std::tan(angle) * (origin + i * cell));
+    s->setHeightfield(heights, width, origin, cell);
+  }
+  Vec3 t(std::cos(angle), 0, std::sin(angle)), n(-std::sin(angle), 0, std::cos(angle)), y(0, 1, 0);
+  for (const Vec3& o : groundCluster(shape, sp)) s->addParticle(o.x() * t + o.y() * y + (o.z() + sp / 2) * n);
+  auto centre = [&] {
+    Vec3 c = Vec3::Zero(), v = Vec3::Zero();
+    double m = 0;
+    for (size_t i = 0; i < s->size(); ++i)
+      if (s->isActive(i) || s->isSpray(i)) c += s->masses()[i] * s->positions()[i], v += s->masses()[i] * s->velocities()[i], m += s->masses()[i];
+    return m > 0 ? std::make_pair(c / m, v / m) : std::make_pair(c, v);
+  };
+  GroundRun r;
+  Vec3 start = centre().first;
+  double mass = 0;
+  for (size_t i = 0; i < s->size(); ++i) mass += s->isActive(i) ? s->masses()[i] : 0;
+  double dt = 1 / steps;
+  int count = int(seconds * steps + .5);
+  for (int k = 0; k < count; ++k) {
+    s->step(dt, kGravity);
+    if (k == 0) r.area = totalArea(*s);
+    Vec3 net = Vec3::Zero();
+    double sum = 0;
+    for (size_t i = 0; i < s->size(); ++i) {
+      if (!s->isActive(i)) continue;
+      auto a = s->tensionAccelerations()[i];
+      Vec3 ai(a.x, a.y, a.z), v = s->velocities()[i];
+      double m = s->masses()[i];
+      net += m * ai, sum += m * ai.norm();
+      r.work += .5 * m * ((v + dt * ai).squaredNorm() - v.squaredNorm());
+    }
+    double normal = net.dot(n);
+    net -= normal * n;
+    if (sum > 0) r.net = std::max(r.net, net.norm() / sum), r.netNormal = std::max(r.netNormal, std::abs(normal) / sum);
+    if (k * dt >= seconds - .5) {
+      Vec3 vc = centre().second;
+      for (size_t i = 0; i < s->size(); ++i)
+        if (s->isActive(i)) r.spurious = std::max(r.spurious, (s->velocities()[i] - vc).norm());
+    }
+  }
+  r.com = centre().first - start;
+  r.reservoirIn = ledger(*s, L::kLiquidImpactInput) + ledger(*s, L::kSolidImpactInput) + ledger(*s, L::kAeroInput);
+  Spray sp2 = collect(*s);
+  r.spray = sp2.mass / std::max(sp2.mass + sp2.liquid, 1e-30);
+  r.liquid = sp2.liquid / mass;
+  return r;
+}
+void groundNormals() {
+  std::printf("\n## Surface normals at the ground and the terrain (1 s, gravity, spray on)\n\n"
+              "| surface | cluster | h | dt | sigma | A step 1 (m^2) | max net tangential | max net normal | moved (m) | drift (m) | spurious (m/s) | spurious, no tension | W (J) | reservoir in (J) | reservoir in, no tension | spray fraction | liquid at end |\n"
+              "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n");
+  const char* surfaces[] = {"ground", "terrain flat", "terrain 20 deg"};
+  std::vector<double> hs = gpu ? std::vector<double>{.1, .05} : std::vector<double>{.1};
+  std::vector<double> stepRates = gpu ? std::vector<double>{240, 960} : std::vector<double>{240};
+  for (int surface = 0; surface < 3; ++surface)
+    for (int shape = 0; shape < 7; ++shape)
+      for (double h : hs)
+        for (double steps : stepRates)
+          for (double sigma : shape == 6 ? std::vector<double>{kSigma, 100 * kSigma} : std::vector<double>{kSigma}) {
+            if (!gpu && shape >= 4 && surface == 1) continue;  // CPU: the resolved shapes on ground and slope only
+            GroundRun on = groundRun(surface, shape, h, steps, sigma, true, 1), off = groundRun(surface, shape, h, steps, sigma, false, 1);
+            std::printf("| %s | %s | %.2f | 1/%.0f | %.3g | %.4g | %.3g | %.3g | %.3g | %.3g | %.3g | %.3g | %.3g | %.3g | %.3g | %.3g | %.3g |\n", surfaces[surface],
+                        kGroundShapes[shape], h, steps, sigma, on.area, on.net, on.netNormal, on.com.norm(), (on.com - off.com).norm(), on.spurious, off.spurious, on.work,
+                        on.reservoirIn, off.reservoirIn, on.spray, on.liquid);
+          }
+}
 void curvature(const std::string& part) {
   std::printf("\n## Curvature bound |kappa| <= C_kappa / h\n");
   if (part.empty() || part == "clusters") sparseClusters();
@@ -874,6 +987,7 @@ int main(int argc, char** argv) {
   if (run("cause")) cause();
   if (run("tension")) tension();
   if (run("curvature")) curvature("");
+  if (run("ground-normals")) groundNormals();
   for (const char* part : {"clusters", "blobs", "scenes"})
     if (std::find(wanted.begin(), wanted.end(), std::string("curvature-") + part) != wanted.end()) curvature(part);
   return 0;
