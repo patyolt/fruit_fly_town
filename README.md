@@ -690,7 +690,10 @@ weighted, so light liquid particles move more.
 - **Surface.** The exposed area of a liquid particle is A = c |∇c| m/ρ₀, with c the colour
   field (walls count as liquid). c is calibrated on a flat surface, so A is independent of
   resolution (a ball's area within 7% at h = 0.1 and 0.05 m). Surface tension σ = 0.072 N/m
-  is CSF: F = σ κ A n.
+  is CSF: F = σ κ A n, with the curvature bounded by |κ| ≤ C_κ/h (`curvature_bound`,
+  C_κ = 6.45). The finest liquid PBF carries is one particle of volume (h/2)³, whose sphere has
+  2/R = 6.45/h. Sparse clusters of one to three neighbours gave estimates up to 4 × 10⁵ 1/m
+  (kicks up to 4.8 m/s) without it; resolved liquid stays below the bound at the physical σ.
 - **Energy.** dE_b/dt = η_a (1 − We_c/We)₊ · drag power − E_b / t_relax, plus η_c of the
   impact energy when water lands on water or a solid. For bulk liquid that is the kinetic
   energy the PBF step actually removed from the particle (less the step's ½m|g dt|²). Drag uses Schiller–Naumann C_D in still
@@ -754,7 +757,8 @@ in vacuum does not break up; 4 mm drops break up at 30 m/s and not at 5 m/s; a s
 forms drops; a jet into a pool splashes; d_max is 3 l_c = 8.13 mm and a 5 cm parcel splits
 into d_max drops with its mass and velocity unchanged (no limit without gravity); drops returning to a pool rejoin it with their exact
 mass; a closed fountain keeps its mass; spray that rejoins the liquid on the ground (or a particle
-that splits there) is lifted to its contact height and not launched. Single droplets from 10 µm to 4 mm decay and travel as
+that splits there) is lifted to its contact height and not launched; the CSF curvature of a close
+pair stays within C_κ/h and a resolved ball's tension is unchanged by that bound. Single droplets from 10 µm to 4 mm decay and travel as
 the drag law says (within 2%). A 1 mm drop reaches its Schiller–Naumann terminal velocity. Drag
 work and impulse equal the kinetic energy and momentum lost. Vacuum and subcritical drops gather
 no aerodynamic energy. The reservoir ledger closes in a jet hitting a pool. Test scenes: `scenes/fountain_spray.json` (4 m/s jet)
@@ -765,9 +769,11 @@ Bulk liquid no longer uses K_crit; parcels hitting surfaces still do. In the fou
 (`fft_spray_study fountain`, 3 s, h = 0.1) the spray fraction is 0.08 / 0.03 (CPU / GPU) at
 3 m/s and 0.33–0.46 at 6 m/s, with d32 1.5–3.7 mm and no mist below 50 µm. Before the impact
 correction it was 0.33–0.41 with mist. See `docs/validation/spray_drag/README.md`.
-Surface tension (CSF) is unreliable on sparse liquid: two nearly coincident particles get a
-curvature up to ~4000x too large and a sideways kick of up to ~2 m/s
-(`docs/validation/spray_drag/README.md`, "Surface tension on sparse liquid"; not changed yet).
+The CSF curvature estimate is unreliable on sparse liquid: two nearly coincident particles got a
+curvature up to ~8000× too large and sideways kicks of up to ~5 m/s. It is now bounded by
+|κ| ≤ 6.45/h, which leaves kicks below 6 mm/s (`docs/validation/spray_drag/README.md`, "Curvature
+bound"). Near solids the surface normal is still wrong (its part towards the solid is dropped),
+which gives small clusters on the ground a net tension force; that is documented there, not fixed.
 Sheets and jets thinner than ~5 particles follow the PBF cohesion's dt scaling ([sticky
 water](#sticky-water-and-cohesion)), not the spray model: a 3 × 3 stretched jet gives 1.0 spray
 at dt = 1/240 and 0.39 at 1/480, while 5 × 5 and 7 × 7 jets give 0–6 % at any dt.

@@ -17,8 +17,9 @@ Everything here is reproducible with `build/dev/fft_spray_study [experiment ...]
 `baseline_cpu.md`, `baseline_gpu.md`, `baseline_cause.md` (original model plus diagnostics only),
 `corrected_cpu.md`, `corrected_gpu.md` (drag fixed), `impact_corrected_cpu.md`,
 `impact_corrected_gpu.md` (impact pathway fixed), `jet_*.md` (stretched jet), `tension_*.md`
-(surface tension on sparse and resolved liquid). `tests/test_spray.cpp` checks 11–12
-keep the main results as regression tests; check 13 the rejoin fix.
+(surface tension on sparse and resolved liquid), `curvature_*.md` (the curvature bound).
+`tests/test_spray.cpp` checks 11–12 keep the main results as regression tests; check 13 the
+rejoin fix, check 14 the curvature bound.
 
 ## Method
 
@@ -435,7 +436,7 @@ sides), but the measured imbalance is small.
   0.02–0.08 J at 2.5 s). Short rises of up to 0.03 J are exchanges between KE and the area
   estimate, with no sustained growth.
 
-**Not changed yet.** Possible corrections, to decide after this write-up:
+**Corrections considered** ((a) is now implemented, next section):
 - (a) Bound κ by what the particles resolve, e.g. |κ| ≤ 2/r_particle, or require a minimum
   number of surface neighbours before CSF acts.
 - (b) Replace CSF on sparse liquid by a pairwise cohesion force (momentum-conserving and
@@ -443,6 +444,157 @@ sides), but the measured imbalance is small.
 - (c) Limit the tension's work per step to the surface energy the particle can release.
 
 (a) is the smallest change. (b) fits the unilateral-constraint route for PBF.
+
+## Curvature bound |κ| ≤ C_κ / h (implemented)
+
+`fft_spray_study curvature` (raw: `curvature_cpu.md`, `curvature_gpu.md`). The tension is now read
+directly: `FluidSolver::tensionAccelerations()` gives a = −σκA n/m per particle, applied in the
+next step as v += a dt. So κ = |a| m/(σA), the kick is |a| dt, the net force is |Σ m a| / Σ m|a|,
+and the work of the kicks is W = Σ ½m(|v + a dt|² − |v|²). The earlier `tension` experiment
+compared two runs (σ and σ ≈ 0); on the GPU that difference also contains PBF noise.
+
+**Convention.** S2 computes κ = div n_out with n_out = −∇c/|∇c|, normalised so that a sphere
+gives +2/R: the sum of the two principal curvatures, positive for convex liquid. F = −σκA n_out
+points inwards on a drop. The bound acts on |κ|, so concave parts (κ < 0) are bounded the same
+way.
+
+**C_κ from the finest liquid the discretisation carries.** PBF holds liquid in units of one
+particle of volume s³ (s = h/2). The smallest closed body of liquid is one such particle. As a
+sphere it has R₁ = (3/(4π))^(1/3) s = 0.620 s = 0.310 h, so 2/R₁ = 6.45/h. A larger curvature
+describes a feature smaller than one particle, which the particles cannot carry. Other measures
+give the range:
+- a sphere the kernel resolves (radius h): 2/h, so C_κ = 2;
+- a thread one particle thick (cross-section s², R = 0.564 s): 1/R = 3.5/h;
+- one particle as a sphere: 6.45/h;
+- the sphere of the contact radius s/2: 8/h, an upper limit.
+
+C_κ = 6.45 (64.5 1/m at h = 0.1, 129 at h = 0.05) is the upper end of the physical range. It
+removes only estimates that no particle configuration can stand for, so it adds no
+resolution-dependent damping to shapes the liquid does resolve. `Spray::curvatureBound`, scene
+key `curvature_bound`; ≤ 0 switches it off.
+
+**Implementation.** One line in S2: κ is clamped before F = −σκA n is formed. The force is not
+clamped. A pair keeps equal |κ| and opposite normals, so its forces stay equal and opposite.
+
+**Sparse clusters** (GPU; maxima over sides of 0.0005–1 spacing, 0.25 s in vacuum). The CPU
+cross-check (pairs and triangles at h = 0.1, dt = 1/240) gives the same numbers. Without → with
+the bound:
+
+| cluster | h | dt | max κ (1/m) | max kick (m/s) | W / (σA) |
+|---|---|---|---|---|---|
+| pair | 0.1 | 1/240 | 4.2e5 → 64.5 | 4.8 → 7.3e-4 | 5100 → 0.03 |
+| pair | 0.1 | 1/960 | 234 → 64.5 | 4.6e-4 → 1.3e-4 | 0.37 → 0.27 |
+| pair | 0.05 | 1/240 | 468 → 129 | 7.3e-3 → 2.0e-3 | 1.3 → 0.28 |
+| pair | 0.05 | 1/960 | 231 → 129 | 5.6e-4 → 3.1e-4 | 0.31 → 0.23 |
+| triangle | 0.1 | 1/240 | 2530 → 64.5 | 0.048 → 1.2e-3 | 23 → 1.6 |
+| triangle | 0.1 | 1/960 | 152 → 64.5 | 4.5e-4 → 1.9e-4 | 0.27 → 0.23 |
+| triangle | 0.05 | 1/240 | 838 → 129 | 0.028 → 4.3e-3 | 9.0 → 0.99 |
+| triangle | 0.05 | 1/960 | 174 → 129 | 6.2e-4 → 4.6e-4 | 0.19 → 0.17 |
+| tetrahedron | 0.1 | 1/240 | 354 → 64.5 | 8.0e-3 → 1.5e-3 | 0.92 → 0.45 |
+| tetrahedron | 0.1 | 1/960 | 122 → 64.5 | 4.5e-4 → 2.4e-4 | 0.19 → 0.17 |
+| tetrahedron | 0.05 | 1/240 | 506 → 129 | 0.021 → 5.5e-3 | 4.0 → 1.3 |
+| tetrahedron | 0.05 | 1/960 | 154 → 129 | 7.1e-4 → 5.9e-4 | 0.10 → 0.10 |
+
+- Without the bound, the estimate depends mainly on how close PBF leaves two particles after a
+  step: 4 × 10⁵ 1/m at dt = 1/240 and 234 1/m at 1/960 for the same pair. With the bound, the
+  worst case is C_κ/h at every dt, and the kick is at most σ (C_κ/h) A dt/m.
+- The remaining work is at most 1.6 × the cluster's surface energy over 0.25 s (triangle,
+  h = 0.1, dt = 1/240). That is 2.6 mJ, with kicks ≤ 1.2 mm/s. CSF with a bounded κ is still not
+  exactly energy consistent on a three-particle cluster: the tension pulls in, PBF pushes out.
+  Option (c) would close this; it is far below anything visible.
+- Pairs on the ground give the same numbers as in the air: their axis is horizontal, so the
+  ground's correction of the normal (next section) changes nothing.
+
+**Momentum.** Pairs have net 0 with and without the bound. In the air, triangles and tetrahedra
+have net ≤ 1e-7 with the bound and 4e-3–2e-2 without: the unbounded estimate was the more
+asymmetric. A tetrahedron on the ground has net 0.27–0.33 with or without the bound. That comes
+from the normals near solids, not from the curvature (next section).
+
+**Resolved blobs, σ = 0.072** (0.5 s, dt = 1/240; CPU and GPU agree):
+
+| blob | h | at the bound in step 1 (C_κ = 2 / 4 / 6.45) | κ in step 1 (1/m) | max κ, none → 6.45 | W (J), none → 6.45 |
+|---|---|---|---|---|---|
+| ball R = 0.15 m | 0.1 | 72/92, 0, 0 | 33.6 | 52.9 → 52.9 | 0.0087 → 0.0087 |
+| ball R = 0.15 m | 0.05 | 230/894, 0, 0 | 56.4 | 86 → 86 | 0.0058 → 0.0058 |
+| cube 0.2 m | 0.1 | 100/124, 8, 0 | 45.3 | 53.8 → 53.8 | 0.0138 → 0.0138 |
+| cube 0.2 m | 0.05 | 348/728, 8, 0 | 106 | 106 → 106 | 0.0105 → 0.0105 |
+| ellipsoid 0.5 × 0.2 × 0.2 m | 0.1 | 46/78, 2, 0 | 41.4 | 102 → 64.5 | 0.0098 → 0.0092 |
+| ellipsoid 0.5 × 0.2 × 0.2 m | 0.05 | 228/652, 0, 0 | 68.7 | 115 → 115 | 0.0073 → 0.0073 |
+
+- With C_κ = 6.45 no surface particle starts at the bound, at either resolution. Ball, cube and
+  the fine ellipsoid get exactly the tension they have without it (step-1 κ, kicks, net, W and
+  σ ΔA identical). Only the coarse ellipsoid reaches 102 1/m while it deforms, and is clipped to
+  64.5 (W −6%).
+- C_κ = 2 clips 25–80% of the surface particles, and C_κ = 4 clips cube edges and corners. Both
+  would suppress resolved tension.
+- **The estimator is biased high on resolved surfaces.** The ball should give 2/R = 13.3 1/m, but
+  the estimate is 34 (h = 0.1) and 56–86 (h = 0.05): 2.5–6 × too high, and higher at the finer
+  resolution (the particle lattice's roughness). This is why C_κ cannot be lower without cutting
+  into resolved tension. It is also an argument for (b) in the long run.
+
+**Capillary relaxation with σ × 100** (7.2 N/m, ellipsoid 2.5:1; axis ratio after 1.5 s; GPU, the
+CPU runs only h = 0.1, dt = 1/240):
+
+| h | dt | σ ≈ 0 | no bound | C_κ = 6.45 |
+|---|---|---|---|---|
+| 0.1 | 1/960 | 1.92 | 1.79 | 1.79 (identical) |
+| 0.05 | 1/240 | 1.53 | 1.12 | 1.12 (identical) |
+| 0.05 | 1/960 | 2.36 | 2.01 | 2.21 |
+| 0.1 | 1/240 | 4.21 (CPU 2.93) | 0.96 (CPU 0.71) | 4.30 (CPU 2.40) |
+
+- In two of four cases the bound changes nothing. At h = 0.05, dt = 1/960 it removes about 60%
+  of the relaxation the tension drives.
+- At h = 0.1, dt = 1/240 even σ ≈ 0 stretches the coarse ellipsoid (79 particles) to 4.2. The
+  unbounded run "relaxes" only through curvatures far above anything the shape resolves. That
+  case cannot be interpreted.
+- At 100 × σ, the high bias of the estimator on deforming tips reaches the bound; at the physical
+  σ it does not (table above).
+
+**Scenes** (4 s; reservoir inputs from the ledger; kicks = liquid particles changing velocity by
+> 1 m/s beyond gravity in one step, from 1 s on). Without → with the bound:
+
+| run | splash input (J) | surface spent (J) | solid impact input (J) | liquid impact input (J) | spray mass fraction | max liquid speed (m/s) |
+|---|---|---|---|---|---|---|
+| fountain, GPU | 23.6 → 15.4 | 31.7 → 22.2 | 11.7 → 10.0 | 354 → 350 | 0.0074 → 0.018 | 12.6 → 14.3 |
+| fountain, CPU | 26.3 → 14.7 | 36.3 → 21.0 | 15.2 → 8.8 | 374 → 353 | 0.029 → 0.0055 | 27.2 → 13.3 |
+| waterfall, GPU | 2.08 → 1.95 | 3.13 → 2.92 | 0.84 → 0.99 | 1279 → 1277 | 0.0049 → 0.0035 | 9.5 → 10.5 |
+| waterfall, CPU | 2.37 → 2.73 | 3.43 → 4.11 | 0.92 → 1.67 | 1280 → 1285 | 0.0053 → 0.0057 | 11.5 → 10.0 |
+
+- In the fountain, the splash input and the surface energy spent fall by about a third (36–44%
+  and 30–42%) on both devices. The liquid impact input changes by only 1–6%.
+- The spray mass fraction moves in opposite directions on CPU and GPU, so a single run does not
+  settle it. The reservoir inputs are the robust measure.
+- The CPU fountain without the bound had a liquid particle at 27 m/s (nozzle: 4 m/s).
+- The waterfall shows no consistent change: −6% splash input on the GPU, +15% on the CPU. That
+  is within the run-to-run scatter. Its liquid stays resolved, so the bound rarely acts there.
+- The "kicks > 1 m/s" count (4.1–4.7 × 10³ /s in the fountain, 9.7 × 10³ /s in the waterfall) is
+  dominated by PBF impacts and hardly changes: the tension kicks were few, but each injected
+  energy.
+- Stretched jet (3 × 3 and 5 × 5, dt = 1/240 and 1/960): the reservoir inputs agree within a few
+  percent, and the 3 × 3 jet's spray (≈ 1 at 1/240, 0.1–0.13 at 1/960) is the same with and without
+  the bound. Its timestep dependence is PBF cohesion, as found above; the bound does not remove it.
+  On the GPU the 3 × 3 jet at 1/960 loses its 15 kicks/s.
+
+## Surface normals near solids (documented, not fixed)
+
+S1 drops the part of ∇c that points away from the ground (within h of `groundZ`) and from the
+terrain. There are no particles below them, so without this the bottom layer of a pool would look
+exposed. Basin boxes and bodies are sampled with wall particles that count as liquid in ∇c, so
+they are not affected.
+
+The consequence: next to the ground, the "surface normal" of a particle is the horizontal remainder
+of ∇c, not the normal of the free surface.
+- A tetrahedron on the ground gets a net tension force of 0.27–0.33 of Σ m|a| at every h, dt and
+  C_κ, including no bound. Its three bottom particles have horizontal normals, the top one a full
+  one, so the forces do not cancel. Near the ground, CSF does not conserve momentum.
+- A pair lying on the ground (horizontal axis) is not affected.
+- Sideways kicks along the ground ("skating" particles) came from this direction combined with
+  the unbounded κ. With the bound their size is ≤ 2 mm/s; the direction is still wrong.
+
+The bound limits the size, not the direction, and is not meant to compensate for this. A fix
+would make ∇c see the ground and the terrain as liquid, the way wall particles already make the
+basin boxes look (mirror or ghost particles below the surface), instead of dropping a component.
+Not done.
 
 ## Proposed corrections (status)
 

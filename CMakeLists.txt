@@ -71,6 +71,7 @@ target_link_libraries(fft_sim PRIVATE fft_core)
 target_compile_definitions(fft_sim PRIVATE FFT_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 add_executable(fft_spray_study apps/spray_study.cpp)  # spray drag/breakup/energy study (docs/validation/spray_drag)
 target_link_libraries(fft_spray_study PRIVATE fft_core)
+target_compile_definitions(fft_spray_study PRIVATE FFT_SOURCE_DIR="${CMAKE_SOURCE_DIR}")  # scenes/ for curvature-scenes
 add_executable(fft_surface apps/surface.cpp)  # surface.bin for an fft_sim run (rendering only)
 target_link_libraries(fft_surface PRIVATE fft_core)
 if(FFT_BUILD_VIEWER)

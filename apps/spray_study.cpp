@@ -1,7 +1,10 @@
 // Quantitative study of the spray model's drag, fragmentation and energy budget (no rendering).
 // Prints markdown tables. Usage: fft_spray_study [experiment ...] [--gpu]
 // Experiments: decay terminal breakup vacuum timestep shielding jet pool fountain resolution sizes
+// cause tension curvature (or one part: curvature-clusters, curvature-blobs, curvature-scenes)
 // (default: all). docs/validation/spray_drag/README.md describes them and keeps the results.
+#include "fft/io/FluidSceneIO.hpp"
+#include "fft/model/FluidSimulation.hpp"
 #include "fft/model/FountainEmitter.hpp"
 #include "fft/solvers/FluidSolver.hpp"
 #include <algorithm>
@@ -493,6 +496,7 @@ void tension() {
     noBreakup(*s);
     s->spray.airViscosity = 0, s->spray.airDensity = 0;
     s->spray.surfaceTension = sigma;
+    s->spray.curvatureBound = 0;  // the estimator as it is, without the bound (see curvature())
     if (ground) s->setGround(0);
     return s;
   };
@@ -611,6 +615,238 @@ void tension() {
   for (auto& r : longRows) std::printf("%s", r.c_str());
 }
 
+// 10. The curvature bound |kappa| <= C_kappa / h (Spray::curvatureBound; C_kappa = 0: none).
+//     Read from the tension itself (tensionAccelerations, a = -sigma kappa A n / m, applied in the
+//     next step as v += dt a): kappa = |a| m / (sigma A), kick = |a| dt, net = |sum m a| / sum m |a|,
+//     and the work W = sum 1/2 m (|v + dt a|^2 - |v|^2) the kicks do (vacuum, no gravity, no breakup).
+namespace {
+const double kBounds[] = {0, 2, 4, 6.45};
+std::unique_ptr<FluidSolver> tensionSolver(double h, double sigma, double bound, bool ground) {
+  auto s = makeSolver(h);
+  noBreakup(*s);
+  s->spray.airViscosity = 0, s->spray.airDensity = 0;
+  s->spray.surfaceTension = sigma, s->spray.curvatureBound = bound;
+  if (ground) s->setGround(0);
+  return s;
+}
+double totalArea(const FluidSolver& s) {
+  double a = 0;
+  for (size_t i = 0; i < s.size(); ++i)
+    if (s.isActive(i)) a += s.exposedAreas()[i];
+  return a;
+}
+std::string boundName(double bound) {
+  char b[16];
+  std::snprintf(b, sizeof b, "%.3g", bound);
+  return bound > 0 ? b : "none";
+}
+// What the tension does in one step (read after the step; applied in the next).
+struct TensionStep {
+  double kappa = 0, kick = 0, work = 0, net = 0, at = 0, surface = 0;
+};
+TensionStep tensionStep(const FluidSolver& s, double dt, double sigma, double bound) {
+  TensionStep r;
+  Vec3 net = Vec3::Zero();
+  double sum = 0, limit = bound > 0 ? bound / (2 * s.particleSpacing()) : 1e30;
+  for (size_t i = 0; i < s.size(); ++i) {
+    if (!s.isActive(i)) continue;
+    auto t = s.tensionAccelerations()[i];
+    Vec3 a(t.x, t.y, t.z), v = s.velocities()[i];
+    double m = s.masses()[i], A = s.exposedAreas()[i];
+    net += m * a, sum += m * a.norm();
+    r.kick = std::max(r.kick, a.norm() * dt);
+    r.work += .5 * m * ((v + dt * a).squaredNorm() - v.squaredNorm());
+    if (A <= 0) continue;
+    double kappa = a.norm() * m / (sigma * A);
+    r.kappa = std::max(r.kappa, kappa), ++r.surface;
+    if (kappa >= .99 * limit) ++r.at;
+  }
+  r.net = sum > 0 ? net.norm() / sum : 0;
+  return r;
+}
+// Pairs, triangles and tetrahedra of side f spacings, f from 5e-4 to 1, for 0.25 s.
+void sparseClusters() {
+  std::printf("\n### Sparse clusters (0.25 s; maxima over sides 0.0005-1 spacing)\n\n"
+              "W = work of the tension kicks over the run, against the surface energy sigma A the cluster has in step 1;\n"
+              "net = |sum m a| / sum m |a| (largest of any step).\n\n"
+              "| cluster | where | h | dt | C_kappa | C_kappa / h (1/m) | max kappa (1/m) | max kick (m/s) | max W (J) | max W / (sigma A) | max net |\n"
+              "|---|---|---|---|---|---|---|---|---|---|---|\n");
+  const char* names[] = {"pair", "triangle", "tetrahedron"};
+  // The CPU (slow for these tiny systems) only cross-checks h = 0.1, dt = 1/240; --gpu sweeps h and dt.
+  std::vector<double> hs = gpu ? std::vector<double>{.1, .05} : std::vector<double>{.1};
+  std::vector<double> stepRates = gpu ? std::vector<double>{240, 960} : std::vector<double>{240};
+  for (int shape = 0; shape < 3; ++shape)
+    for (bool ground : {false, true})
+      for (double h : hs)
+        for (double steps : stepRates)
+          for (double bound : kBounds) {
+            double dt = 1 / steps, kappaMax = 0, kickMax = 0, workMax = 0, ratioMax = 0, netMax = 0;
+            for (double f : {.0005, .002, .01, .05, .1, .25, .5, 1.0}) {
+              auto s = tensionSolver(h, kSigma, bound, ground);
+              double sp = s->particleSpacing(), a = f * sp, z = ground ? sp / 2 : 50;
+              std::vector<Vec3> points = {{0, 0, 0}, {a, 0, 0}};
+              if (shape >= 1) points.push_back({a / 2, a * std::sqrt(3.0) / 2, 0});
+              if (shape == 2) points.push_back({a / 2, a * std::sqrt(3.0) / 6, a * std::sqrt(2.0 / 3)});
+              for (const Vec3& p : points) s->addParticle(p + Vec3(0, 0, z));
+              double area = 0, work = 0;
+              for (int n = 0, count = int(.25 * steps + .5); n < count; ++n) {
+                s->step(dt, Vec3::Zero());
+                if (n == 0) area = totalArea(*s);
+                TensionStep t = tensionStep(*s, dt, kSigma, bound);
+                kappaMax = std::max(kappaMax, t.kappa), kickMax = std::max(kickMax, t.kick), netMax = std::max(netMax, t.net);
+                work += t.work;
+              }
+              workMax = std::max(workMax, work);
+              if (area > 0) ratioMax = std::max(ratioMax, work / (kSigma * area));
+            }
+            std::printf("| %s | %s | %.2f | 1/%.0f | %s | %.3g | %.3g | %.3g | %.3g | %.3g | %.2g |\n", names[shape], ground ? "ground" : "air", h,
+                        steps, boundName(bound).c_str(), bound > 0 ? bound / h : 0.0, kappaMax, kickMax, workMax, ratioMax, netMax);
+          }
+}
+int addBlob(FluidSolver& s, int shape) {
+  double sp = s.particleSpacing();
+  int count = 0, r = int(std::ceil(.25 / sp));
+  for (int i = -r; i <= r; ++i)
+    for (int j = -r; j <= r; ++j)
+      for (int k = -r; k <= r; ++k) {
+        Vec3 o = sp * Vec3(i, j, k);
+        bool in = shape == 0 ? o.norm() <= .15 : shape == 1 ? std::max({std::abs(o.x()), std::abs(o.y()), std::abs(o.z())}) <= .1
+                                                            : std::pow(o.x() / .25, 2) + std::pow(o.y() / .1, 2) + std::pow(o.z() / .1, 2) <= 1;
+        if (in) s.addParticle(Vec3(0, 0, 50) + o), ++count;
+      }
+  return count;
+}
+// Resolved blobs at sigma = 0.072 (0.5 s): does the bound change what the tension does?
+void resolvedBlobs() {
+  std::printf("\n### Resolved blobs (sigma = 0.072, 0.5 s, dt = 1/240)\n\n"
+              "at bound: surface particles with kappa >= 0.99 C_kappa / h in step 1 / all surface particles; kappa 1st: largest in step 1;\n"
+              "W = work of the tension kicks; sigma (A1 - A) = surface energy released (A1 after step 1).\n\n"
+              "| blob | h | particles | C_kappa | at bound | kappa 1st (1/m) | max kappa (1/m) | max kick (m/s) | max net | W (J) | sigma (A1 - A) (J) |\n"
+              "|---|---|---|---|---|---|---|---|---|---|---|\n");
+  const char* names[] = {"ball R = 0.15 m", "cube 0.2 m", "ellipsoid 0.5 x 0.2 x 0.2 m"};
+  const double dt = 1.0 / 240;
+  for (int shape = 0; shape < 3; ++shape)
+    for (double h : {.1, .05})
+      for (double bound : kBounds) {
+        auto s = tensionSolver(h, kSigma, bound, false);
+        int count = addBlob(*s, shape);
+        double a1 = 0, work = 0, kappa = 0, kick = 0, net = 0;
+        TensionStep first;
+        for (int n = 0; n < int(.5 / dt); ++n) {
+          s->step(dt, Vec3::Zero());
+          TensionStep t = tensionStep(*s, dt, kSigma, bound);
+          if (n == 0) a1 = totalArea(*s), first = t;
+          kappa = std::max(kappa, t.kappa), kick = std::max(kick, t.kick), net = std::max(net, t.net), work += t.work;
+        }
+        std::printf("| %s | %.2f | %d | %s | %.0f / %.0f | %.3g | %.3g | %.3g | %.2g | %.3g | %.3g |\n", names[shape], h, count, boundName(bound).c_str(),
+                    first.at, first.surface, first.kappa, kappa, kick, net, work, kSigma * (a1 - totalArea(*s)));
+      }
+}
+// Legitimate tension: an ellipsoid with sigma x 100 (capillary time ~0.4 s) relaxes towards a
+// ball; a bound that suppresses resolved tension slows that. Axis ratio = sqrt(<x^2> / <y^2>).
+void capillaryRelaxation() {
+  std::printf("\n### Capillary relaxation of the ellipsoid 0.5 x 0.2 x 0.2 m, sigma = 7.2 N/m (x 100)\n\n"
+              "Axis ratio sqrt(<x^2> / <y^2>) (2.5 at the start, 1 for a ball); sigma ~ 0 gives the PBF-only reference.\n\n"
+              "| h | dt | C_kappa | 0.25 s | 0.5 s | 1 s | 1.5 s |\n|---|---|---|---|---|---|---|\n");
+  for (double h : {.1, .05})
+    for (double steps : {240.0, 960.0})
+      for (double bound : {-1.0, 0.0, 2.0, 4.0, 6.45}) {
+        auto s = tensionSolver(h, bound < 0 ? 1e-12 : 7.2, std::max(bound, 0.0), false);
+        addBlob(*s, 2);
+        std::string row;
+        int count = int(1.5 * steps + .5);
+        for (int n = 1; n <= count; ++n) {
+          s->step(1 / steps, Vec3::Zero());
+          double t = n / steps;
+          if (std::abs(t - .25) > .5 / steps && std::abs(t - .5) > .5 / steps && std::abs(t - 1) > .5 / steps && n != count) continue;
+          Vec3 c = Vec3::Zero();
+          double m = 0, xx = 0, yy = 0;
+          for (size_t i = 0; i < s->size(); ++i) c += s->masses()[i] * s->positions()[i], m += s->masses()[i];
+          c /= m;
+          for (size_t i = 0; i < s->size(); ++i) {
+            Vec3 d = s->positions()[i] - c;
+            xx += s->masses()[i] * d.x() * d.x(), yy += s->masses()[i] * d.y() * d.y();
+          }
+          char cell[32];
+          std::snprintf(cell, sizeof cell, " %.3f |", std::sqrt(xx / yy));
+          row += cell;
+        }
+        std::printf("| %.2f | 1/%.0f | %s |%s\n", h, steps,
+                    bound < 0 ? "sigma ~ 0" : boundName(bound).c_str(), row.c_str());
+      }
+}
+// The scenes: does the bound change the energy that reaches the fragmentation reservoir?
+// Kicks = liquid particles per second whose velocity changes by more than 1 m/s beyond gravity in one step.
+void sceneEnergy() {
+  std::printf("\n### Scenes and the stretched jet, without and with the bound\n\n"
+              "| run | C_kappa | spray mass fraction | droplets | liquid impact input (J) | solid impact input (J) | aero input (J) | splash input (J) | surface spent (J) | kicks > 1 m/s per s | max liquid speed (m/s) |\n"
+              "|---|---|---|---|---|---|---|---|---|---|---|\n");
+  auto report = [](const char* name, double bound, FluidSolver& s, double kicks, double seconds, double vmax) {
+    Spray r = collect(s);
+    std::printf("| %s | %s | %.3g | %.3g | %.4g | %.4g | %.4g | %.4g | %.4g | %.3g | %.3g |\n", name, boundName(bound).c_str(),
+                r.mass / std::max(r.mass + r.liquid, 1e-30), r.droplets, ledger(s, L::kLiquidImpactInput), ledger(s, L::kSolidImpactInput),
+                ledger(s, L::kAeroInput), ledger(s, L::kSplashInput), ledger(s, L::kSurfaceSpent), kicks / seconds, vmax);
+  };
+  auto watch = [](FluidSolver& s, const Vec3& g, double dt, std::vector<Vec3>& prev, std::vector<char>& wasLiquid, double& kicks, double& vmax) {
+    for (size_t i = 0; i < s.size() && i < prev.size(); ++i) {
+      if (!s.isActive(i)) continue;
+      double v = s.velocities()[i].norm();
+      vmax = std::max(vmax, v);
+      if (wasLiquid[i] && (s.velocities()[i] - prev[i] - dt * g).norm() > 1) ++kicks;
+    }
+    prev = s.velocities();
+    wasLiquid.assign(s.size(), 0);
+    for (size_t i = 0; i < s.size(); ++i) wasLiquid[i] = s.isActive(i);
+  };
+  for (const char* file : {"fountain_spray.json", "waterfall_spray.json"})
+    for (double bound : {0.0, 6.45}) {
+      fft::FluidScene scene = fft::loadFluidScene(std::string(FFT_SOURCE_DIR) + "/scenes/" + file);
+      scene.spray.curvatureBound = bound;
+      scene.spray.ledger = true;
+      fft::FluidSimulation sim(scene, gpu ? FluidSolver::Device::Gpu : FluidSolver::Device::Cpu);
+      const double seconds = 4;
+      std::vector<Vec3> prev;
+      std::vector<char> wasLiquid;
+      double kicks = 0, vmax = 0;
+      while (sim.time() < seconds - 1e-9) {
+        sim.step();
+        if (sim.time() > 1) watch(*sim.solver, scene.gravity, scene.timestep, prev, wasLiquid, kicks, vmax);
+        else prev = sim.solver->velocities(), wasLiquid.assign(sim.solver->size(), 0);
+      }
+      char name[96];
+      std::snprintf(name, sizeof name, "%s %s, 4 s (kicks from 1 s)", gpu ? "GPU" : "CPU", file);
+      report(name, bound, *sim.solver, kicks, seconds - 1, vmax);
+    }
+  for (int half : {1, 2})
+    for (double steps : {240.0, 960.0})
+      for (double bound : {0.0, 6.45}) {
+        auto s = makeSolver(.1);
+        s->spray.curvatureBound = bound;
+        s->addFreeSlots(20000);
+        double sp = s->particleSpacing();
+        for (double x = 0; x < 1; x += sp)
+          for (int y = -half; y <= half; ++y)
+            for (int z = -half; z <= half; ++z) s->addParticle({x, y * sp, 50 + z * sp}, {8 + 8 * x, 0, 0});
+        std::vector<Vec3> prev = s->velocities();
+        std::vector<char> wasLiquid(s->size(), 1);
+        double kicks = 0, vmax = 0;
+        for (int n = 0; n < int(.2 * steps + .5); ++n) {
+          s->step(1 / steps, Vec3::Zero());
+          watch(*s, Vec3::Zero(), 1 / steps, prev, wasLiquid, kicks, vmax);
+        }
+        char name[96];
+        std::snprintf(name, sizeof name, "%dx%d jet h=0.1 dt=1/%.0f, 0.2 s", 2 * half + 1, 2 * half + 1, steps);
+        report(name, bound, *s, kicks, .2, vmax);
+      }
+}
+void curvature(const std::string& part) {
+  std::printf("\n## Curvature bound |kappa| <= C_kappa / h\n");
+  if (part.empty() || part == "clusters") sparseClusters();
+  if (part.empty() || part == "blobs") resolvedBlobs(), capillaryRelaxation();
+  if (part.empty() || part == "scenes") sceneEnergy();
+}
+}  // namespace
+
 int main(int argc, char** argv) {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
   std::vector<std::string> wanted;
@@ -637,5 +873,8 @@ int main(int argc, char** argv) {
   if (run("resolution")) fountain(true);
   if (run("cause")) cause();
   if (run("tension")) tension();
+  if (run("curvature")) curvature("");
+  for (const char* part : {"clusters", "blobs", "scenes"})
+    if (std::find(wanted.begin(), wanted.end(), std::string("curvature-") + part) != wanted.end()) curvature(part);
   return 0;
 }
