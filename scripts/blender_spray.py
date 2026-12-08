@@ -11,7 +11,12 @@ spray parcels: position, droplet diameter d, number of droplets w, speed and kin
     sigma_ext = Q_ext * sum w pi d^2 / 4 / V (1/m, Q_ext = 2 for droplets much larger than the
     wavelength), splatted on a voxel grid, smoothed with a Gaussian over the parcel extent and written as one
     OpenVDB file per frame. The volume material is white and only scatters (forward peaked, as
-    droplets do), it does not reflect.
+    droplets do), it does not reflect. Two smooth rendering-only factors may multiply it (both off
+    by default; the physics and the grid's integral without them are unchanged):
+      - mist_reference rho*: rho_s / (rho_s + rho*), rho_s the local spray mass concentration
+        (kg/m^3, the same splat and blur), so dilute spray fades out without a threshold;
+      - mask_liquid: (1 - c_l) clipped to [0, 1], c_l the liquid volume fraction (liquid particles'
+        rest volumes, blurred over half a spacing), so no mist is drawn inside the bulk liquid.
 
 All of it follows the timeline through a frame-change handler, like the water surface.
 """
@@ -54,6 +59,12 @@ class WaterFile:
 
     def __len__(self):
         return len(self.offsets)
+
+    def liquid(self, index):
+        """Liquid particle positions of frame `index` (n x 3 float32)."""
+        self.file.seek(self.offsets[index])
+        n, = struct.unpack('<I', self.file.read(4))
+        return np.frombuffer(self.file.read(12 * n), '<f4').reshape(-1, 3)
 
     def parcels(self, index):
         """Spray parcels of frame `index`: dict of numpy arrays (empty for FFTWATR1)."""
@@ -133,11 +144,16 @@ def point_cloud_modifier(obj, material):
 class Spray:
     def __init__(self, water_path, scene, add_object, cache_dir, spacing, sphere_diameter=1e-3, max_spheres=32,
                  voxel=None, extinction_efficiency=2.0, style='mist', water_material=None,
-                 spread=1.0, anisotropy=.85, density_scale=1.0, mist_color=(1, 1, 1)):
+                 spread=1.0, anisotropy=.85, density_scale=1.0, mist_color=(1, 1, 1), mist_reference=0.0,
+                 mask_liquid=False):
         """style 'mist': droplets and mist as described above. style 'water': every parcel is one
         sphere holding the parcel's liquid volume (diameter d w^(1/3)) with water_material (the
-        liquid's own material), and no mist volume."""
+        liquid's own material), and no mist volume. mist_reference (kg/m^3, 0: off) and
+        mask_liquid: the rendering-only factors above."""
         self.water = WaterFile(water_path)
+        self.spacing = spacing
+        self.reference = mist_reference
+        self.mask_liquid = mask_liquid
         self.scene = scene
         self.cache_dir = cache_dir
         self.style = style
@@ -184,26 +200,39 @@ class Spray:
             bpy.data.meshes.remove(old)
 
     # ---- mist volume from the droplets that are not drawn as spheres
-    def mist_grid(self, p, big, counts, path):
+    def mist_grid(self, p, big, counts, path, liquid=None):
         import openvdb
-        cross = self.q_ext * np.pi / 4 * p['diameter'].astype('f8') ** 2  # m^2 per droplet
+        d = p['diameter'].astype('f8')
+        cross = self.q_ext * np.pi / 4 * d ** 2  # m^2 per droplet
         number = p['droplets'].astype('f8').copy()
         number[np.flatnonzero(big)] -= counts  # those are drawn as spheres
-        weight = np.clip(number, 0, None) * cross  # extinction cross-section of the parcel, m^2
+        number = np.clip(number, 0, None)
+        weight = number * cross  # extinction cross-section of the parcel, m^2
+        mass = number * 1000 * np.pi / 6 * d ** 3  # kg of drops in the volume (for rho_s)
         keep = weight > 0
         grid = openvdb.FloatGrid()
         grid.name = 'density'
+        totals = np.zeros(3)  # integral of sigma: physical, with rho_s / (rho_s + rho*), and masked
         if keep.any():
             # Sparse: spray spreads over metres, a dense box around it all does not fit in memory.
             # The grid is filled in tiles of 32^3 voxels, only those near parcels; each tile is
             # splatted and blurred with a margin that covers the blur's reach, so the tiles agree.
             v = self.voxel
             voxel = p['xyz'][keep].astype('f8') / v
-            weight = weight[keep]
+            weight, mass = weight[keep], mass[keep]
             # Gaussian of standard deviation spread/2 as three box filters of half-width r per axis
             # (variance r(r+1) voxels^2), mass preserving; reach 3r voxels (+1 for the splat)
             r = max(1, int(round(np.sqrt(.25 + (self.spread / 2 / v) ** 2) - .5)))
             size, margin = 32, 3 * r + 2
+            mask = self.mask_liquid and liquid is not None and len(liquid) > 0
+            if mask:  # liquid volume fraction, blurred over half a spacing; bucketed by tile
+                rl = max(1, int(round(np.sqrt(.25 + (self.spacing / 2 / v) ** 2) - .5)))
+                lvox = liquid.astype('f8') / v
+                ltile = np.floor(lvox / size).astype(np.int64)
+                lkey = ((ltile[:, 0] + (1 << 20)) << 42) | ((ltile[:, 1] + (1 << 20)) << 21) | (ltile[:, 2] + (1 << 20))
+                order = np.argsort(lkey, kind='stable')
+                lkeys, lstart = np.unique(lkey[order], return_index=True)
+                lend = np.append(lstart[1:], len(order))
             tiles = set()
             for corner in np.array(np.meshgrid((-margin, margin), (-margin, margin), (-margin, margin))).T.reshape(-1, 3):
                 tiles.update(map(tuple, np.floor((voxel + corner) / size).astype(int)))
@@ -212,12 +241,36 @@ class Spray:
                 near = np.all((voxel >= origin - 1) & (voxel < origin + size + 2 * margin), axis=1)
                 if not near.any():
                     continue
-                density = self.blurred_splat(voxel[near] - origin, weight[near], size + 2 * margin, r) / v ** 3
+                n = size + 2 * margin
+                density = self.blurred_splat(voxel[near] - origin, weight[near], n, r) / v ** 3
                 inner = density[margin:-margin, margin:-margin, margin:-margin]
+                totals[0] += inner.sum() * v ** 3
+                if self.reference > 0:  # smooth, no threshold: rho_s / (rho_s + rho*)
+                    rho = self.blurred_splat(voxel[near] - origin, mass[near], n, r)[margin:-margin, margin:-margin, margin:-margin] / v ** 3
+                    inner = inner * (rho / (rho + self.reference))
+                totals[1] += inner.sum() * v ** 3
+                if mask:
+                    pick = []
+                    for dt in np.array(np.meshgrid((-1, 0, 1), (-1, 0, 1), (-1, 0, 1))).T.reshape(-1, 3):
+                        t = np.array(tile) + dt
+                        q = ((t[0] + (1 << 20)) << 42) | ((t[1] + (1 << 20)) << 21) | (t[2] + (1 << 20))
+                        i = np.searchsorted(lkeys, q)
+                        if i < len(lkeys) and lkeys[i] == q:
+                            pick.append(order[lstart[i]:lend[i]])
+                    if pick:
+                        lv = lvox[np.concatenate(pick)]
+                        lv = lv[np.all((lv >= origin - 1) & (lv < origin + n + 1), axis=1)]
+                        if len(lv):
+                            volume = self.spacing ** 3  # rest volume of a liquid particle
+                            fraction = self.blurred_splat(lv - origin, np.full(len(lv), volume), n, rl)[margin:-margin, margin:-margin, margin:-margin] / v ** 3
+                            inner = inner * np.clip(1 - fraction, 0, 1)
+                totals[2] += inner.sum() * v ** 3
                 if inner.max() > 0:
                     grid.copyFromArray(inner.astype('f4'), ijk=tuple(int(c) for c in origin + margin))
             grid.transform = openvdb.createLinearTransform(voxelSize=v)
         openvdb.write(path, grids=[grid])
+        print('FFT spray: mist cross-section %.4g m^2, with rho_s / (rho_s + %.3g) %.4g, masked %.4g'
+              % (totals[0], self.reference, totals[1], totals[2]))
 
     @staticmethod
     def blurred_splat(f, weight, n, r):
@@ -255,9 +308,11 @@ class Spray:
         points, radii, big, counts = self.sphere_points(p)
         self.set_droplets(points, radii)
         # the grid depends on the spread and the sphere cut, so they are in the cache name
-        path = os.path.join(self.cache_dir, 'mist_s%.3g_d%.3g_%04d.vdb' % (self.spread, self.sphere_diameter, index + 1))
+        path = os.path.join(self.cache_dir, 'mist_s%.3g_d%.3g%s%s_%04d.vdb' % (
+            self.spread, self.sphere_diameter, '_r%.3g' % self.reference if self.reference > 0 else '',
+            '_m' if self.mask_liquid else '', index + 1))
         if not os.path.exists(path):
-            self.mist_grid(p, big, counts, path)
+            self.mist_grid(p, big, counts, path, self.water.liquid(index) if self.mask_liquid else None)
         self.mist_data.grids.unload()  # free the previous frame's grid (else memory grows per frame)
         self.mist_data.filepath = path
         self.mist_data.grids.load()

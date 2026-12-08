@@ -189,6 +189,11 @@ counts as a run once `run.json` exists (written last). All files are fsynced.
   spray of a 0.1 m resolution run is an opaque cloud, because each parcel's drops sit within
   a few centimetres. `--spray water` draws every parcel as one sphere of its liquid volume
   with the water material instead.
+  Rendering only (off by default; `blender_import.py` options): `--mist-mask` multiplies
+  the density by 1 - c_l (c_l the liquid volume fraction, so no mist inside the water),
+  `--mist-reference RHO` by rho_s / (rho_s + RHO) (rho_s the drops' local mass
+  concentration, kg/m^3), `--mist-spread S` sets the parcel cloud's width in spacings
+  (default 2). Their grids are cached under names with `_rRHO` and `_m`.
 - `particles.bin` (replay), little-endian: `"FFTP"`, uint32 version 1, uint32 frame count;
   per frame uint32 n and n × (x, y, z) float32.
 - `surface.bin` (Blender), little-endian: `"FFTS"`, uint32 version 1, uint32 frame count,

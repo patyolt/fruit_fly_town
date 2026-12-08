@@ -688,6 +688,78 @@ fragmentation. The fine variant (h = 0.3 m) was run and rendered only after the 
 
 The curvature bound was not changed for any of this (C_κ = 6.45 throughout).
 
+## Mist rendering: cloud-like spray at impacts (rendering only)
+
+Question: are the white, cloud-like puffs where the four rivers' lake jets land caused by the
+volume reconstruction? Measured on frame 240 of `four_rivers_spray_fine.json` (h = 0.3 m,
+175 k parcels, 97.7 t of spray; read from water.bin and the cached grids with Blender's Python).
+Nothing in the solver was changed: masses, fragmentation, drag and the energy accounting are
+as they were.
+
+**The reconstruction is correct.** `blender_spray.py` puts every drop that is not drawn as a
+sphere into σ_ext = Q Σ w πd²/4 / V (Q = 2), splats it trilinearly and blurs it with three box
+filters (a Gaussian of sd spread/2, here 0.15 m). The written grid's integral equals the
+parcels' cross-section exactly (6.776e4 m², ratio 1.0000), and σ is proportional to the drops'
+cross-section per volume, σ = 1.5 Q ρ_s / (ρ_w d) for a local spray mass concentration ρ_s.
+One inconsistency of the optical model: Q = 2 includes the diffraction peak, which for
+millimetre drops leaves within ~0.01° and is not visible as scattering, but the material
+scatters with anisotropy 0.5. The delta-Eddington scaling of water drops (g ≈ 0.87) gives
+σ' ≈ 0.24 σ at g' ≈ 0.47. So of the default `density_scale` 0.02, a factor ≈ 0.24 is this
+physics and ≈ 0.08 is artistic. Left as it is (the defaults' look is unchanged); recorded here.
+
+**Where the extinction comes from:**
+
+| | share of the volume's cross-section |
+|---|---|
+| drops ≥ 2 mm (153 k parcels, 94.5 t; only 32 drops per parcel are drawn as spheres, the other 10³–10⁵ go into the volume) | 0.58 |
+| drops 1–2 mm / 0.5–1 mm / 200–500 µm / 50–200 µm / < 50 µm | 0.03 / 0.06 / 0.11 / 0.19 / 0.03 |
+| parcels in the air (no liquid within one spacing) | 0.49 |
+| parcels at the liquid surface (liquid in up to half of the 27 cells of one spacing around them) | 0.45 |
+| parcels inside the bulk liquid | 0.07 |
+| voxels inside the bulk (liquid in more than half of those cells) | 0.05 |
+
+- The jets are dense spray: at the parcels the grid's σ is 67 1/m (median; 166 at 90 %), a
+  local concentration of ~100 kg/m³ of 2–5 mm drops. Physically such a column is optically
+  thick, white water. Even at 0.02 × the physical extinction, the column optical depth seen
+  from above exceeds 3 over 374 m² and lies between 1 and 3 over another 88 m². Only ~200 m²
+  is translucent haze (0.01 < τ < 1).
+- One parcel on its own has a column optical depth of 0.64 (median; 6.2 at 90 %) through its
+  centre, 0.013 / 0.12 at 0.02. 24 k of 175 k parcels would be visible alone (τ > 0.1).
+- So the cloud is mostly not a reconstruction error and not dilute haze. It is the spray's
+  quantity, drawn as a scattering medium. The volume representation and its Gaussian blur
+  (sd = one spacing) give it the soft cotton-wool look; real millimetre drops at that
+  concentration look grainy and glittering.
+
+**Rendering-only factors** (`blender_spray.Spray`, off by default; `blender_import.py`
+`--mist-mask`, `--mist-reference RHO`, `--mist-spread S`). Both factors are smooth functions
+of blurred fields of moving particles, so there are no thresholds to pop:
+- Masking: σ × (1 − c_l), clipped to [0, 1], where c_l is the liquid volume fraction (rest
+  volume s³ per liquid particle, blurred over half a spacing). It removes the mist inside the
+  water and halves it at the surface: −11.7 % of the cross-section.
+- Concentration: σ × ρ_s / (ρ_s + ρ*), where ρ_s is the drops' mass per volume (the same splat
+  and blur). The physical σ ∝ cross-section per volume is kept where ρ_s ≫ ρ*; dilute mist
+  fades as ρ_s².
+
+| grid (frame 240) | cross-section kept | area with τ above / 0.01–1 / 1–3 / > 3 (m²) |
+|---|---|---|
+| as before | 1 | 70 / 205 / 88 / 374 |
+| mask | 0.883 | 74 / 213 / 93 / 355 |
+| ρ* = 1 kg/m³ | 0.962 | — |
+| ρ* = 3, mask | 0.813 | 83 / 180 / 79 / 333 |
+| ρ* = 10, mask | 0.728 | 92 / 181 / 72 / 313 |
+
+(The first area column is τ < 0.01.)
+- Renders (jets close-up and overview, frame 240): the mask makes the feet of the jets
+  clearer. ρ* = 10 kg/m³ trims the soft halo, so the jets' arms and the drawn drops read
+  better; the dense core stays white, as it should. ρ* = 1–3 barely changes the image.
+- Spreading: half the spread (`--mist-spread 1`, sd = half a spacing; the integral is
+  unchanged) does the most against the cloud look: the plume becomes grainy white water.
+  It is not checked over time; a narrower blur shows the individual parcels more, which may
+  flicker (it cannot pop: there are no thresholds).
+
+Recommended for the showcase renders (not made the default): `--mist-mask --mist-reference 10`,
+and `--mist-spread 1` for close views.
+
 ## Proposed corrections (status)
 
 1. Implemented. Feed the liquid's reservoir from η_c of the kinetic energy each particle actually loses in

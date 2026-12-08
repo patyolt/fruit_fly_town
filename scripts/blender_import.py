@@ -2,6 +2,7 @@
 
 blender --factory-startup --python scripts/blender_import.py -- scene.json animation.json [--render OUTDIR]
     [--frames A B] [--camera X Y Z TX TY TZ] [--samples N] [--cpu] [--sky] [--river-water]
+    [--mist-reference RHO] [--mist-mask] [--mist-spread S]
 
 --frames renders only frames A..B; --camera places a perspective camera at X Y Z looking at
 TX TY TZ (the showcase otherwise uses its orthographic overview); --samples sets Cycles' samples;
@@ -9,7 +10,10 @@ TX TY TZ (the showcase otherwise uses its orthographic overview); --samples sets
 (blender_look.py; --river-water keeps lake_render's teal material); --sky uses blender_fluid.py's
 sun and physical sky instead of the HDRI, so water, spray and mist look as in the fluid runs.
 A showcase run whose water.bin holds spray parcels (FFTWATR2) also gets droplets and mist
-(blender_spray.py, with the tuned defaults of blender_fluid.py).
+(blender_spray.py, with the tuned defaults of blender_fluid.py). Rendering only:
+--mist-reference RHO fades dilute mist by rho_s / (rho_s + RHO) (kg/m^3, local spray mass
+concentration); --mist-mask draws no mist inside the bulk liquid (1 - liquid volume fraction); --mist-spread S
+sets the width of a parcel's cloud in particle spacings (Gaussian sd S/2 spacings, default 2).
 
 Blender only renders here; the scene is authored and simulated in C++. Objects are created
 through bpy.data rather than bpy.ops, so the script works both with a Blender window and in
@@ -32,6 +36,8 @@ render_dir = args[args.index('--render') + 1] if '--render' in args else None
 frame_range = (int(args[args.index('--frames') + 1]), int(args[args.index('--frames') + 2])) if '--frames' in args else None
 camera_args = [float(a) for a in args[args.index('--camera') + 1:args.index('--camera') + 7]] if '--camera' in args else None
 samples = int(args[args.index('--samples') + 1]) if '--samples' in args else 32
+mist_reference = float(args[args.index('--mist-reference') + 1]) if '--mist-reference' in args else 0.0
+mist_spread = float(args[args.index('--mist-spread') + 1]) if '--mist-spread' in args else 2.0
 
 COLORS = {'fruit': (.8, .08, .025), 'fly': (.08, .12, .18), 'rigid': (.36, .15, .045)}
 
@@ -145,7 +151,8 @@ if showcase:
         if has_spray:
             import blender_spray
             spray = blender_spray.Spray(run / 'water.bin', scene, add_object, str(run / 'mist'), spacing,
-                                        spread=2.0, anisotropy=.5, density_scale=.02)
+                                        spread=mist_spread, anisotropy=.5, density_scale=.02,
+                                        mist_reference=mist_reference, mask_liquid='--mist-mask' in args)
             bpy.app.handlers.frame_change_pre.append(spray.handler)
     if '--sky' in args:  # blender_fluid.py's sun and physical sky instead of the HDRI
         sun.data.angle = .05
