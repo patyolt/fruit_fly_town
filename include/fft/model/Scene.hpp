@@ -4,6 +4,7 @@
 #include "fft/materials/RigidMaterial.hpp"
 #include "fft/model/Body.hpp"
 #include "fft/model/FluidScene.hpp"
+#include <array>
 #include <map>
 #include <optional>
 #include <variant>
@@ -54,6 +55,13 @@ struct Scene {
   // settings and gravity are the scene's. Empty: no water.
   std::optional<FluidScene> water;
   bool lakeTerrain = false;     // the four-rivers showcase terrain: water and rigid bodies collide with it
+  // Paved roads (scene key "roads"): polylines of (x, y) points, drawn as pavement by the
+  // showcase renderer; the terrain's boulders keep clear of them. No effect on the physics.
+  struct Road {
+    std::vector<std::array<double, 2>> points;
+    double width = 3.5;  // m
+  };
+  std::vector<Road> roads;
   bool water_on_gpu = true;  // when CUDA and an NVIDIA GPU are available
 
   std::map<std::string, Material> materials;  // by name, referenced from Body::material

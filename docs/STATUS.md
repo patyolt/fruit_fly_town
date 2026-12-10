@@ -28,3 +28,11 @@ boulders, deterministically placed outside the meadow, tower buffers, fruit rout
 and protected water features. Rounded caps share the rigid/PBF collision heightfield;
 `terrain.json` exports their transforms (`rocks`). `test_towers` checks crowns,
 placement, collision vertices, local spikes, water/inlet clearance and JSON parity.
+
+`terrain_options.lake_scale` (0.4–1) shrinks the central lake (rivers regraded to the new
+shore, fountain scaled; `lake_jet_ring`, `lake_jet_ring_speed`); `"village"` adds collapsible
+bonded buildings and props (`fft::Village`, fruit on their sills) on level terrain pads, and
+`"roads"` are paved in the render. The final showcase is `scenes/four_rivers_village.json`
+(`scripts/make_four_rivers_village.py`). Tested: `test_lake_scale`, `test_village` (every kind
+standing still, impact collapse), `test_village_terrain` (pads level, bridge clearance, the
+village at rest on the padded terrain).

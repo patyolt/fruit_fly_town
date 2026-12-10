@@ -43,6 +43,8 @@ struct FluidScene {
   Vec3 waterMin, waterMax;       // block of still water at the start
   Fountain fountain;
   double lakeJetScale = 1;       // showcase only: factor on the lake jets' nozzle speeds (SceneWater)
+  double lakeJetRing = 1;        // showcase only: factor on the lake's ring radius (ring speed by its sqrt)
+  double lakeJetRingSpeed = 1;   // showcase only: extra factor on the ring jets' speed only
   std::vector<Body> bodies;      // rigid spheres in the water
   std::vector<Kinematic> motion; // one per body
 

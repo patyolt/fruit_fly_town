@@ -661,7 +661,7 @@ td.what { min-width: 260px; }
             <g class="n"><rect x="280" y="176" width="300" height="40" rx="6"/>
               <text class="t" x="430" y="201" text-anchor="middle">ground, sun, camera, world  :77</text></g>
             <g class="n ext"><rect x="280" y="228" width="300" height="40" rx="6"/>
-              <text class="t" x="430" y="253" text-anchor="middle">Cycles on CUDA/OptiX, else EEVEE  :102</text></g>
+              <text class="t" x="430" y="253" text-anchor="middle">Cycles on OptiX/CUDA, else EEVEE  :102</text></g>
             <g class="n file"><rect x="640" y="92" width="320" height="56" rx="6"/>
               <text class="t" x="800" y="114" text-anchor="middle">Blender window (default)</text>
               <text class="s" x="800" y="134" text-anchor="middle">scrub, adjust, render by hand</text></g>
@@ -670,7 +670,7 @@ td.what { min-width: 260px; }
               <text class="s" x="800" y="232" text-anchor="middle">"Render in background" ticked  :121</text></g>
           </svg>
         </div>
-        <figcaption>Spheres are unit spheres scaled by the cached radius each frame, so shrinking fruit shows up in the render. CUDA is tried before OptiX because OptiX fails with error 7804 under this WSL driver.</figcaption>
+        <figcaption>Spheres are unit spheres scaled by the cached radius each frame, so shrinking fruit shows up in the render. OptiX is tried before CUDA, except under WSL, where OptiX fails with error 7804 and CUDA comes first.</figcaption>
       </figure>
     </div>
 

@@ -8,23 +8,29 @@ namespace {
 // 45 degrees up towards the centre, arcing in to land near it. The nozzles sit about 0.4 m
 // below the settled lake surface (about -0.45 m); like the river heads they are fed by the
 // lakebed intake.
-// `scale` multiplies both speeds (the scene's "lake_jet_scale").
-std::vector<Fountain> lakeFountains(double scale) {
+// `scale` multiplies both speeds (the scene's "lake_jet_scale"). A smaller lake
+// (terrain lake_scale s) shrinks the ring to 13 s m and slows every jet by sqrt(s): the ring
+// jets still land at the centre, the centre jet rises s times as high. `ring` (the scene's
+// "lake_jet_ring") scales the ring radius once more, its jets' speed by sqrt(ring) so the
+// arcs still meet at the centre; `ringSpeed` ("lake_jet_ring_speed") multiplies the ring
+// jets' speed only (below 1 their arcs land short of the centre, a low ring around it).
+std::vector<Fountain> lakeFountains(double scale, double ring, double ringSpeed) {
+  const double lake = LakeTerrain::lakeScale();
   constexpr double nozzleZ = -.85;
   std::vector<Fountain> out;
   Fountain centre;
   centre.nozzle = Vec3(0, 0, nozzleZ);
   centre.direction = Vec3::UnitZ();
-  centre.speed = 17 * scale;  // v^2 / 2g = 14.7 m
+  centre.speed = 17 * std::sqrt(lake) * scale;  // v^2 / 2g = 14.7 m (lake_scale 1)
   centre.radius = .5;
   out.push_back(centre);
   constexpr double pi = 3.14159265358979323846;
   for (int k = 0; k < 8; ++k) {
     double a = 2 * pi * k / 8;
     Fountain f;
-    f.nozzle = Vec3(13 * std::cos(a), 13 * std::sin(a), nozzleZ);
+    f.nozzle = Vec3(13 * lake * ring * std::cos(a), 13 * lake * ring * std::sin(a), nozzleZ);
     f.direction = Vec3(-std::cos(a), -std::sin(a), 1).normalized();
-    f.speed = 11 * scale;  // range v^2 / g = 12.3 m, apex 3.1 m
+    f.speed = 11 * std::sqrt(lake * ring) * scale * ringSpeed;  // range v^2 / g = 12.3 m, apex 3.1 m (all 1)
     f.radius = .3;
     out.push_back(f);
   }
@@ -91,7 +97,7 @@ SceneWater::SceneWater(const Scene& scene, SoftFruits* fruits) : setup(*scene.wa
     solver->setHeightfield(LakeTerrain::heights(), LakeTerrain::width, -LakeTerrain::radius, LakeTerrain::cell);
     LakeTerrain::seed(*solver);
     for (const Fountain& f : LakeTerrain::inlets()) inlets.emplace_back(f,s);
-    for (const Fountain& f : lakeFountains(setup.lakeJetScale)) inlets.emplace_back(f,s);
+    for (const Fountain& f : lakeFountains(setup.lakeJetScale, setup.lakeJetRing, setup.lakeJetRingSpeed)) inlets.emplace_back(f,s);
   } else for (double x = setup.waterMin.x() + s / 2; x < setup.waterMax.x(); x += s)
     for (double y = setup.waterMin.y() + s / 2; y < setup.waterMax.y(); y += s)
       for (double z = setup.waterMin.z() + s / 2; z < setup.waterMax.z(); z += s) {

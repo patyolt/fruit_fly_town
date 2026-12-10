@@ -16,12 +16,21 @@ constexpr River rivers[] = {{-1,0,6,1.6,42,.8},
                             {.76,-.6499230723708769,3,1.1,35,1}};
 constexpr double headT = 106.5, lipT = 73.5, poolLevel = .42;
 double waterfallDropMetres = 10;
+double lakeScaleFactor = 1;
 bool terrainStarted = false;
 std::mutex terrainOptionsMutex;
 void freezeTerrainOptions() {
   std::lock_guard<std::mutex> lock(terrainOptionsMutex);
   terrainStarted = true;
 }
+// Village sites (setSites): none by default, which leaves every sample unchanged.
+std::vector<LakeTerrain::Pad> requestedPads;
+std::vector<LakeTerrain::Strip> requestedRoads;
+constexpr double towerSites[][2]={{-60,-38},{-33,-36},{-8,-40},
+                                  {-45,-62},{-20,-63},{59,-12},{70,16}};
+LakeTerrain::Sample baseSample(double x, double y, double drop=waterfallDropMetres,
+                               bool padded=true, double* clearance=nullptr);
+const std::vector<LakeTerrain::Pad>& resolvedPads();
 constexpr double lipSetback = 4, lipFaceWidth = .75;
 double square(double x) { return x*x; }
 double clamp(double x) { return std::clamp(x,0.,1.); }
@@ -32,15 +41,35 @@ Vec3 downstream(const River& a, double t) {
   double slope=bendSlope(t);
   return Vec3(-a.ux+slope*a.uy,-a.uy-slope*a.ux,0).normalized();
 }
+double lakeEllipse(double x, double y, double scale=lakeScaleFactor) {
+  double angle=std::atan2(y,x);
+  return std::hypot(x/(40*scale),y/(28*scale))*
+         (1+.018*std::sin(3*angle)+.012*std::cos(5*angle));
+}
+// Where a river meets the (scaled) shore. lakeEllipse is proportional to the
+// distance from the centre, so a smaller lake keeps each mouth's clearance
+// past the shore along the river's direction; the river reaches inward.
+double riverMouth(const River& a) {
+  if (lakeScaleFactor == 1) return a.mouth;
+  return a.mouth-(1-lakeScaleFactor)/lakeEllipse(a.ux,a.uy,1);
+}
 double riverLevel(const River& a, double t, double drop=waterfallDropMetres) {
   const double lipLevel=poolLevel+drop;
+  const double mouth=riverMouth(a);
   // Anchor the west valley, banks and buried source to the configured lip.
   // The 35 m near-level approach spans the full 33 m wet upper reach;
   // only the dry source continuation beyond it uses the upstream grade.
-  if (a.ux == -1) return t < lipT ? .03*std::clamp(t-a.mouth,0.,14.)
-      : lipLevel+.001*std::min(t-lipT,35.)+.0045*std::max(0.,t-lipT-35.);
+  if (a.ux == -1) {
+    if (t >= lipT)
+      return lipLevel+.001*std::min(t-lipT,35.)+.0045*std::max(0.,t-lipT-35.);
+    if (mouth == a.mouth) return .03*std::clamp(t-a.mouth,0.,14.);
+    // A smaller lake: the outlet's fall to the pool spreads over the longer reach.
+    return poolLevel*std::clamp((t-mouth)/(a.mouth+14-mouth),0.,1.);
+  }
   // Preserve the small rivers' gentle grades and lake junctions.
-  return .033*std::max(0.,t-a.mouth);
+  if (mouth == a.mouth || t >= headT) return .033*std::max(0.,t-a.mouth);
+  // A smaller lake: the same level at the head, regraded down to the new mouth.
+  return .033*(headT-a.mouth)*std::max(0.,t-mouth)/(headT-mouth);
 }
 double hash(double x, double y) {
   double value=std::sin(x*127.1+y*311.7)*43758.5453;
@@ -109,11 +138,6 @@ double uplandHeight(double x, double y, bool continueSlope=true, bool sourceProf
   double weight=smooth((t-lipT+8)/8)*(1-smooth((std::abs(lateral)-25)/20));
   return h+(drop-10)*weight;
 }
-double lakeEllipse(double x, double y) {
-  double angle=std::atan2(y,x);
-  return std::hypot(x/40,y/28)*
-         (1+.018*std::sin(3*angle)+.012*std::cos(5*angle));
-}
 // A broad clearing between the outlet and south shore. Rounded, slightly
 // uneven edges enclose a 60 x 40 m core (x=-65..-5, y=-70..-30).
 // The short shore bank and outer slopes absorb the grade; the rim is untouched.
@@ -125,9 +149,106 @@ double meadowOutline(double x, double y) {
 }
 double meadowWeight(double x, double y) {
   double clearing=1-smooth((meadowOutline(x,y)-1)/.22);
-  double shore=(lakeEllipse(x,y)-1)*28;
+  double shore=(lakeEllipse(x,y)-1)*28*lakeScaleFactor;
   return clearing*smooth((shore-.5)/1.)*
          (1-smooth((std::hypot(x,y)-96)/4));
+}
+// Distance from (x, y) to a pad's rectangle (0 inside), in metres.
+double padDistance(const LakeTerrain::Pad& pad, double x, double y) {
+  double c=std::cos(pad.yaw), s=std::sin(pad.yaw), dx=x-pad.x, dy=y-pad.y;
+  double u=dx*c+dy*s, v=dy*c-dx*s;
+  return std::hypot(std::max(0.,std::abs(u)-pad.halfX),std::max(0.,std::abs(v)-pad.halfY));
+}
+// Flatten dry ground towards the pads' heights. Inside a rectangle the ground is exactly its
+// z; between pads the target height is an inverse-square blend, so overlapping aprons stay
+// smooth. A pad fades out near water (never a wet cell, nor its bank) and near the towers.
+void applyPads(const std::vector<LakeTerrain::Pad>& pads, double x, double y,
+               double waterClearance, LakeTerrain::Sample& s) {
+  if (s.bed < s.surface) return;
+  double weight=0, core=0, coreSum=0, sum=0, weighted=0;
+  for (const auto& pad : pads) {
+    double d=padDistance(pad,x,y);
+    if (d >= pad.apron) continue;
+    double w=1-smooth(d/pad.apron);
+    w*=pad.bank ? smooth((waterClearance-.5)/1) : smooth((waterClearance-1)/2.5);
+    for (const auto& tower : towerSites)
+      w*=smooth((std::hypot(x-tower[0],y-tower[1])-12)/3);
+    if (w <= 0) continue;
+    weight=std::max(weight,w);
+    if (d == 0) { core+=1; coreSum+=pad.z; continue; }
+    sum+=1/(d*d); weighted+=pad.z/(d*d);
+  }
+  if (weight <= 0) return;
+  double target=core > 0 ? coreSum/core : weighted/sum;
+  s.bed=weight == 1 ? target : s.bed+(target-s.bed)*weight;
+  s.surface=s.bed;
+  s.velocity=Vec3::Zero();
+  if (weight > .5) s.cover=LakeTerrain::Grass;
+}
+// Each heightfield vertex inside a pad's rectangle, as (x, y).
+template <class F> void padVertices(const LakeTerrain::Pad& pad, F&& visit) {
+  double reach=std::hypot(pad.halfX,pad.halfY);
+  constexpr double cell=LakeTerrain::cell, radius=LakeTerrain::radius;
+  for (double gy=std::ceil((pad.y-reach+radius)/cell);gy*cell-radius<=pad.y+reach;++gy)
+    for (double gx=std::ceil((pad.x-reach+radius)/cell);gx*cell-radius<=pad.x+reach;++gx) {
+      double x=gx*cell-radius, y=gy*cell-radius;
+      if (padDistance(pad,x,y) == 0) visit(x,y);
+    }
+}
+const std::vector<LakeTerrain::Pad>& resolvedPads() {
+  static const auto pads=[] {
+    auto result=requestedPads;
+    size_t n=result.size();
+    std::vector<double> area(n);
+    for (size_t k=0;k<n;++k) {
+      auto& pad=result[k];
+      double sum=0, highest=-1e9;
+      int count=0;
+      padVertices(pad,[&](double x, double y) {
+        auto s=baseSample(x,y,waterfallDropMetres,false);
+        if (s.bed < s.surface) return;
+        sum+=s.bed; highest=std::max(highest,s.bed); ++count;
+      });
+      pad.z=count == 0 ? baseSample(pad.x,pad.y,waterfallDropMetres,false).bed
+                       : pad.bank ? highest : sum/count;
+      area[k]=std::max(1,count);
+    }
+    // One height for pads of one group and for pads whose rectangles overlap (a lamp on a
+    // square's hall pad): the highest if a bank pad is among them, else the area-weighted mean.
+    std::vector<size_t> root(n);
+    for (size_t k=0;k<n;++k) root[k]=k;
+    auto find=[&](size_t k) { while (root[k] != k) k=root[k]=root[root[k]]; return k; };
+    for (size_t a=0;a<n;++a)
+      for (size_t b=a+1;b<n;++b) {
+        bool joined=result[a].group >= 0 && result[a].group == result[b].group;
+        if (!joined)
+          padVertices(result[a],[&](double x, double y) { joined|=padDistance(result[b],x,y) == 0; });
+        if (joined) root[find(a)]=find(b);
+      }
+    std::vector<double> sum(n,0), weight(n,0), highest(n,-1e9);
+    std::vector<bool> bank(n,false);
+    for (size_t k=0;k<n;++k) {
+      size_t r=find(k);
+      sum[r]+=result[k].z*area[k]; weight[r]+=area[k];
+      highest[r]=std::max(highest[r],result[k].z);
+      if (result[k].bank) bank[r]=true;
+    }
+    for (size_t k=0;k<n;++k) {
+      size_t r=find(k);
+      result[k].z=bank[r] ? highest[r] : sum[r]/weight[r];
+    }
+    for (auto& pad : result) {
+      padVertices(pad,[&](double x, double y) {
+        double clearance=0;
+        auto s=baseSample(x,y,waterfallDropMetres,false,&clearance);
+        applyPads(result,x,y,clearance,s);
+        pad.error=std::max(pad.error,s.bed < s.surface ? 1e9 : std::abs(s.bed-pad.z));
+      });
+      pad.level=pad.error <= .002;
+    }
+    return result;
+  }();
+  return pads;
 }
 // Height relative to the waterline, shared by the upper channels and outlet.
 double channelBed(double distance, double halfWidth, double depth) {
@@ -161,7 +282,7 @@ double catchmentHeight(double x, double y, double r, double drop) {
   }
   return hills;
 }
-LakeTerrain::Sample baseSample(double x, double y, double drop=waterfallDropMetres) {
+LakeTerrain::Sample baseSample(double x, double y, double drop, bool padded, double* clearance) {
   using Cover=LakeTerrain::Cover;
   constexpr Cover Grass=LakeTerrain::Grass, Mud=LakeTerrain::Mud,
                   Moss=LakeTerrain::Moss, Rock=LakeTerrain::Rock;
@@ -191,10 +312,22 @@ LakeTerrain::Sample baseSample(double x, double y, double drop=waterfallDropMetr
   // Radial distance to the irregular lake shore is conservative: the nearest
   // shore can only be closer. Keep material extent independent of bank height.
   double waterClearance=ellipse > 0 ? std::max(0.,r*(ellipse-1)/ellipse) : 0;
+  // The dry ground's rolls, crags and meadow benches keep their distance from the
+  // original shore, so a smaller lake is ringed by flat ground at the shore level.
+  double landClearance=waterClearance;
+  if (lakeScaleFactor != 1) {
+    double original=lakeEllipse(x,y,1);
+    landClearance=original > 0 ? std::max(0.,r*(original-1)/original) : 0;
+  }
+  auto clearWater=[&](double distance) {
+    waterClearance=std::min(waterClearance,distance);
+    landClearance=std::min(landClearance,distance);
+  };
   double bankClearance=100;
   for (const River& a : rivers) {
     double t=x*a.ux+y*a.uy;
-    if (t < a.mouth-7) continue;
+    const double mouth=riverMouth(a);
+    if (t < mouth-7) continue;
     double lateral=-x*a.uy+y*a.ux-bend(t);
     double level=riverLevel(a,t,drop), halfWidth=a.width, depth=a.depth;
     Vec3 velocity=downstream(a,t)*a.speed;
@@ -238,11 +371,14 @@ LakeTerrain::Sample baseSample(double x, double y, double drop=waterfallDropMetr
       double poolRadius=std::sqrt(q);
       double poolDistance=poolRadius > 0 ? std::max(0.,(poolRadius-1)*
           std::hypot(t-65,lateral)/poolRadius) : 0;
-      waterClearance=std::min(waterClearance,poolDistance);
+      clearWater(poolDistance);
       halfWidth=4;
       depth=1.25;
       double beyond=std::max(0.,std::abs(lateral)-halfWidth);
       double outer=smooth((beyond-8)/6);
+      // A lengthened outlet crosses the old lake floor as a plain channel: no talus
+      // below the original mouth, whose relief would dig pits into the flat ground.
+      if (mouth != a.mouth) outer*=smooth((t-a.mouth)/8);
       double end=2*square(std::max(0.,t-58));
       // The outlet's dry outer sides become broken talus rather than a long
       // quadratic wall. Its bed, banks and connection to the pool are fixed.
@@ -251,7 +387,7 @@ LakeTerrain::Sample baseSample(double x, double y, double drop=waterfallDropMetr
       outlet+=outer*(1.1*ridgeDetail(x,y)+.35*noise(x/3,y/3));
       if (outlet > poolLevel+1.3) gorgeCarve(outlet);
       else carve(outlet,level,velocity);
-      waterClearance=std::min(waterClearance,std::hypot(beyond,std::max(0.,t-58)));
+      clearWater(std::hypot(beyond,std::max(0.,t-58)));
       bankClearance=std::min(bankClearance,beyond);
       double faceWidth=lipFaceWidth*(1-smooth((std::abs(lateral)-a.width)/.5));
       if (t > brinkT-2*LakeTerrain::cell && std::abs(lateral) < a.width+.5)
@@ -324,8 +460,7 @@ LakeTerrain::Sample baseSample(double x, double y, double drop=waterfallDropMetr
     }
     if (face > 0) bed+=(gorgeBed-bed)*face;
     carve(bed,face > 0 ? poolLevel : level,velocity,lip);
-    waterClearance=std::min(waterClearance,
-        std::hypot(beyond,std::max(0.,t-headT)));
+    clearWater(std::hypot(beyond,std::max(0.,t-headT)));
     bankClearance=std::min(bankClearance,beyond);
   }
 
@@ -336,7 +471,7 @@ LakeTerrain::Sample baseSample(double x, double y, double drop=waterfallDropMetr
     // all terms vanish on the original flat clearing and at the outer join.
     double distance=28*std::max(0.,meadowOutline(x,y)-1);
     double escarpment=smooth((-x-42)/22)*smooth((-y-12)/16)*
-                      smooth((waterClearance-6)/6)*(1-smooth((r-94)/13));
+                      smooth((landClearance-6)/6)*(1-smooth((r-94)/13));
     double warp=smooth(distance/5)*(1-smooth((distance-27)/9))*
         (2.5*noise(x/15+7,y/15-4)+1.3*noise(x/6-5,y/6+9));
     double d=distance+warp;
@@ -350,11 +485,11 @@ LakeTerrain::Sample baseSample(double x, double y, double drop=waterfallDropMetr
     double ridge=smooth((-x-15)/45)*smooth((y+38)/35);
     double rolls=.65*noise(x/23+12,y/23-6)+.35*noise(x/15-7,y/15+9)
                 +.10*noise(x/3.5+23,y/3.5-17)+.04*noise(x/2-9,y/2+14);
-    s.bed+=rolls*smooth((waterClearance-6)/6)*(1-clearing)*(1-ridge)*
+    s.bed+=rolls*smooth((landClearance-6)/6)*(1-clearing)*(1-ridge)*
            (1-smooth((r-92)/15));
     double crags=.85*noise(x/9+3,y/9-11)+.28*noise(x/4-7,y/4+19);
     s.bed+=crags*smooth((r-72)/14)*(1-smooth((r-99)/8))*
-           smooth((waterClearance-8)/8)*(1-ridge)*(1-clearing);
+           smooth((landClearance-8)/8)*(1-ridge)*(1-clearing);
     if (clearing == 1) s.cover=Grass;
     s.surface=s.bed;
     s.velocity=Vec3::Zero();
@@ -382,6 +517,8 @@ LakeTerrain::Sample baseSample(double x, double y, double drop=waterfallDropMetr
       s.cover=Grass;
     }
   }
+  if (clearance) *clearance=waterClearance;
+  if (padded && !requestedPads.empty()) applyPads(resolvedPads(),x,y,waterClearance,s);
   return s;
 }
 // Sculpt the same bed consumed by the collision grid, water seeding and export.
@@ -407,6 +544,21 @@ LakeTerrain::Sample terrainSample(double x, double y) {
   return s;
 }
 }
+void LakeTerrain::setLakeScale(double scale) {
+  if (!std::isfinite(scale) || scale < .4 || scale > 1)
+    throw std::invalid_argument("Lake scale must be finite and within 0.4..1");
+  std::lock_guard<std::mutex> lock(terrainOptionsMutex);
+  if (scale == lakeScaleFactor) return;
+  if (terrainStarted)
+    throw std::logic_error("Lake scale must be set before terrain sampling or inlets; restart to change it");
+  lakeScaleFactor = scale;
+}
+
+double LakeTerrain::lakeScale() {
+  std::lock_guard<std::mutex> lock(terrainOptionsMutex);
+  return lakeScaleFactor;
+}
+
 void LakeTerrain::setWaterfallDrop(double metres) {
   if (!std::isfinite(metres) || metres < 6 || metres > 20)
     throw std::invalid_argument("Waterfall drop must be finite and within 6..20 metres");
@@ -415,6 +567,40 @@ void LakeTerrain::setWaterfallDrop(double metres) {
   if (terrainStarted)
     throw std::logic_error("Waterfall drop must be set before terrain sampling or inlets; restart to change it");
   waterfallDropMetres = metres;
+}
+
+void LakeTerrain::setSites(const std::vector<Pad>& pads, const std::vector<Strip>& roads) {
+  for (const auto& pad : pads)
+    if (!std::isfinite(pad.x) || !std::isfinite(pad.y) || !std::isfinite(pad.yaw) || !(pad.halfX > 0) ||
+        !(pad.halfY > 0) || !(pad.apron > 0) || pad.halfX > 50 || pad.halfY > 50 || pad.apron > 20)
+      throw std::invalid_argument("A level pad needs a finite centre and positive half sizes and apron");
+  for (const auto& road : roads)
+    if (!std::isfinite(road.ax+road.ay+road.bx+road.by) || !(road.halfWidth > 0))
+      throw std::invalid_argument("A road needs finite points and a positive width");
+  auto same=[&] {
+    if (pads.size() != requestedPads.size() || roads.size() != requestedRoads.size()) return false;
+    for (size_t k=0;k<pads.size();++k) {
+      const Pad &a=pads[k], &b=requestedPads[k];
+      if (a.x != b.x || a.y != b.y || a.yaw != b.yaw || a.halfX != b.halfX || a.halfY != b.halfY ||
+          a.apron != b.apron || a.bank != b.bank || a.group != b.group) return false;
+    }
+    for (size_t k=0;k<roads.size();++k) {
+      const Strip &a=roads[k], &b=requestedRoads[k];
+      if (a.ax != b.ax || a.ay != b.ay || a.bx != b.bx || a.by != b.by || a.halfWidth != b.halfWidth) return false;
+    }
+    return true;
+  };
+  std::lock_guard<std::mutex> lock(terrainOptionsMutex);
+  if (same()) return;
+  if (terrainStarted)
+    throw std::logic_error("Village pads and roads must be set before terrain sampling or inlets; restart to change them");
+  requestedPads=pads;
+  requestedRoads=roads;
+}
+
+const std::vector<LakeTerrain::Pad>& LakeTerrain::pads() {
+  freezeTerrainOptions();
+  return resolvedPads();
 }
 
 double LakeTerrain::waterfallDrop() {
@@ -432,8 +618,7 @@ const std::vector<LakeTerrain::Boulder>& LakeTerrain::rocks() {
     auto random=[&]() { state=1664525u*state+1013904223u; return double(state)/4294967296.; };
     constexpr double pi=3.14159265358979323846;
     // The tower sites of TowerTown (test_towers checks every rock against them).
-    constexpr double towers[][2]={{-60,-38},{-33,-36},{-8,-40},
-                                  {-45,-62},{-20,-63},{59,-12},{70,16}};
+    const auto& towers=towerSites;
     for (int kind=0;kind<2;++kind) {
       int count=0;
       for (int attempt=0;count<(kind == 0 ? 40 : 60) && attempt<100000;++attempt) {
@@ -447,13 +632,13 @@ const std::vector<LakeTerrain::Boulder>& LakeTerrain::rocks() {
           int reach=int(5*random());
           if (reach == 4) {
             double angle=2*pi*random();
-            rock.x=40*std::cos(angle); rock.y=28*std::sin(angle);
+            rock.x=40*lakeScaleFactor*std::cos(angle); rock.y=28*lakeScaleFactor*std::sin(angle);
             double scale=1.004/lakeEllipse(rock.x,rock.y);
             rock.x*=scale; rock.y*=scale;
             rock.yaw=std::atan2(28*std::cos(angle),-40*std::sin(angle));
           } else {
             const auto& river=rivers[reach];
-            double start=reach == 0 ? 84 : river.mouth+9;
+            double start=reach == 0 ? 84 : riverMouth(river)+9;
             double t=start+(99-start)*random();
             // Consecutive proposals sometimes share a short bank reach, making
             // loose pairs/triples without a regularly spaced row of stones.
@@ -484,7 +669,7 @@ const std::vector<LakeTerrain::Boulder>& LakeTerrain::rocks() {
         for (const auto& river : rivers) {
           double t=x*river.ux+y*river.uy;
           double d=std::abs(-x*river.uy+y*river.ux-bend(t));
-          if (t<river.mouth-7) continue;
+          if (t<riverMouth(river)-7) continue;
           if (river.ux == -1 && t<84+margin && d<13+margin) excluded=true;
           if (t>100-margin && d<river.width+6+margin) excluded=true;
           double width=river.width+(river.ux == -1 ? .9*smooth((t-lipT)/5)*
@@ -504,12 +689,21 @@ const std::vector<LakeTerrain::Boulder>& LakeTerrain::rocks() {
           if (meadowWeight(x+margin*std::cos(angle),y+margin*std::sin(angle))>0)
             excluded=true;
         }
+        // Clear of the village's level pads and roads (by two metres beyond the footprint).
+        for (const auto& pad : requestedPads)
+          if (padDistance(pad,x,y)<2+rock.a) excluded=true;
+        for (const auto& road : requestedRoads) {
+          double dx=road.bx-road.ax, dy=road.by-road.ay, length=dx*dx+dy*dy;
+          double t=length > 0 ? std::clamp(((x-road.ax)*dx+(y-road.ay)*dy)/length,0.,1.) : 0;
+          if (std::hypot(x-road.ax-t*dx,y-road.ay-t*dy)<road.halfWidth+2+rock.a) excluded=true;
+        }
         // Use the original terrain for deterministic placement/rejection so a
         // west-ridge change cannot reshuffle rocks on the other rivers.
         auto ground=baseSample(x,y,10);
         if (ground.bed<ground.surface) excluded=true;
         if (kind == 1) {
-          if (lakeEllipse(x,y)<1+(7+margin)/28) excluded=true;
+          // The original footprint: a smaller lake leaves its ring of flat ground clear.
+          if (lakeEllipse(x,y,1)<1+(7+margin)/28) excluded=true;
           double slope=std::hypot(baseSample(x+.5,y,10).bed-baseSample(x-.5,y,10).bed,
                                   baseSample(x,y+.5,10).bed-baseSample(x,y-.5,10).bed);
           double density=.12+.65*smooth((slope-.12)/.5)+.2*smooth((ground.bed-8)/10);
@@ -620,7 +814,8 @@ void LakeTerrain::writeMesh(const std::string& path) {
   for (const auto& rock : rocks())
     stones.push_back({rock.x,rock.y,rock.z0,rock.a,rock.b,rock.c,rock.yaw,rock.kind});
   std::ofstream out(path);
-  out << json{{"width",width},{"cell",cell},{"radius",radius},{"z",heights()},{"cover",cover},{"rocks",stones}};
+  out << json{{"width",width},{"cell",cell},{"radius",radius},{"z",heights()},{"cover",cover},{"rocks",stones},
+                {"lake_scale",lakeScale()}};
   if (!out) throw std::runtime_error("Cannot write terrain mesh: "+path);
 }
 }

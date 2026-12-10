@@ -102,6 +102,12 @@ FluidScene parseFluidScene(const json& j, const fs::path& directory, const std::
   s.fountain.halfWidth = f.value("half_width", s.fountain.halfWidth);
   s.lakeJetScale = j.value("lake_jet_scale", s.lakeJetScale);
   if (!(s.lakeJetScale > 0)) throw std::runtime_error("\"lake_jet_scale\" must be > 0 in " + path.string());
+  s.lakeJetRing = j.value("lake_jet_ring", s.lakeJetRing);
+  if (!(s.lakeJetRing >= .5 && s.lakeJetRing <= 1.5))
+    throw std::runtime_error("\"lake_jet_ring\" must be in 0.5..1.5 in " + path.string());
+  s.lakeJetRingSpeed = j.value("lake_jet_ring_speed", s.lakeJetRingSpeed);
+  if (!(s.lakeJetRingSpeed >= .3 && s.lakeJetRingSpeed <= 1.5))
+    throw std::runtime_error("\"lake_jet_ring_speed\" must be in 0.3..1.5 in " + path.string());
 
   // Optional breakup into spray and mist (FluidSolver::Spray; README, "Spray and mist").
   json spray = j.value("spray", json::object());
@@ -165,6 +171,8 @@ json fluidSceneToJson(const FluidScene& s) {
                           {"direction", vec(s.fountain.direction)}, {"speed", s.fountain.speed}, {"radius", s.fountain.radius},
                           {"half_width", s.fountain.halfWidth}}}};
   if (s.lakeJetScale != 1) j["lake_jet_scale"] = s.lakeJetScale;
+  if (s.lakeJetRing != 1) j["lake_jet_ring"] = s.lakeJetRing;
+  if (s.lakeJetRingSpeed != 1) j["lake_jet_ring_speed"] = s.lakeJetRingSpeed;
   if (s.spray.enabled) {
     FluidSolver::Spray p = s.spray;
     json spray = {{"enabled", true}, {"slots", s.spraySlots}, {"max_children", p.maxChildren}, {"air_velocity", vec(p.airVelocity)}};

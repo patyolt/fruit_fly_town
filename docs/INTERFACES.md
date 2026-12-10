@@ -212,7 +212,9 @@ welded along shared block faces.
 [--drop-diameter D] [--sky] [--sun W] [--sky-strength F]` builds the Blender
 scene; `scripts/blender_import.py -- scene.json animation.json [--render OUTDIR] [--frames A B]
 [--camera X Y Z TX TY TZ] [--samples N] [--cpu] [--sky] [--river-water]` stays the importer for `fft_app` runs (`--camera`
-replaces the showcase's orthographic overview with a perspective camera; samples default 32;
+replaces the showcase's orthographic overview with a perspective camera; samples default 64,
+OptiX before CUDA (CUDA first under WSL; `--optix` / `--cuda` force one), OpenImageDenoise on
+the GPU (`--no-gpu-denoise`: on the CPU); further options in its docstring;
 `--cpu` renders on the CPU, e.g. while a simulation holds the GPU; the water is the clear
 material of `blender_fluid.py` (`scripts/blender_look.py`) unless `--river-water` keeps the
 showcase's tinted river material; `--sky` adds the same physical sky).
@@ -310,9 +312,23 @@ head and the ridge around it move with it; the plunge pool, the outlet, the lake
 other rivers do not, and the rocks keep their places. The setting is global to the process
 (`LakeTerrain::setWaterfallDrop`, set before the terrain is first sampled): opening a scene
 with another drop needs a new process. A saved `scene.json` repeats it when it is not 10.
+`"terrain_options": {"lake_scale": 0.5}` (0.4–1, default 1; may be combined with
+`waterfall_drop`) shrinks the central lake horizontally to `80 s × 56 s` m. Its 7 m depth
+and the drain pit stay; the four rivers run on to the new shore (same lake and river-head
+levels, lower reaches regraded evenly), the freed ring is flat dry ground at about 0.55 m,
+and the lake's ring jets move to a `13 s` m circle with speed `11 sqrt(s)` m/s (the centre jet:
+`17 sqrt(s)` m/s). Global and
+frozen like the drop (`LakeTerrain::setLakeScale`); written to `scene.json` when not 1.
+The `water_block` of a terrain scene is not used for seeding (the terrain fills the lake and
+rivers), so it need not follow the lake size.
 In the scene's `water` section, optional `"lake_jet_scale"` (default 1) multiplies the
-nozzle speeds of the lake's centre jet (17 m/s) and ring jets (11 m/s), and `"spray"`
-(format as in fluid scenes) turns on the breakup model; parcels then go to `water.bin`
+nozzle speeds of the lake's centre jet (`17 sqrt(s)` m/s, s = `lake_scale`) and ring jets;
+`"lake_jet_ring"` (default 1, 0.5–1.5) scales the ring radius to `13 s ring` m and the ring
+speed to `11 sqrt(s ring)` m/s (the arcs still meet at the centre); `"lake_jet_ring_speed"`
+(default 1, 0.3–1.5) multiplies the ring jets' speed only, on top of everything else (below 1
+the arcs land short of the centre, a low ring around the centre jet). Ring speed in all:
+`11 sqrt(s ring) lake_jet_ring_speed lake_jet_scale`. Each is written back only when not 1.
+`"spray"` (format as in fluid scenes) turns on the breakup model; parcels then go to `water.bin`
 (FFTWATR2) and `blender_import.py` draws them as droplets and mist like `blender_fluid.py`.
 
 A saved showcase run includes `terrain.json`, generated in C++ for Blender.
@@ -327,7 +343,7 @@ Kind 0 is waterside (40 rocks), kind 1 hillside (60 boulders). Placement uses a
 fixed integer seed. The ellipsoid caps, with rounded buried seams/shoulders,
 are already sculpted into `z` and marked rock in `cover`; render models use
 these transforms without adding separate physics bodies. Older exports may omit
-`rocks`. `LakeTerrain::rocks()` returns the same rows as typed boulders.
+`rocks`. `lake_scale` repeats the terrain option (1 when absent). `LakeTerrain::rocks()` returns the same rows as typed boulders.
 The visible water surface: `fft_surface RUN_DIR` (rendering only, the run's physics is not
 touched) reconstructs every frame of `water.bin` with `fft::reconstructSurface` and writes
 `surface.bin` beside it (format above, spacing = smoothing radius / 2). `blender_import.py`
@@ -354,3 +370,71 @@ floats per brick: centre x, y, z, full size x, y, z, yaw about +Z) and `timber`
 (flat, 9 floats per piece: centre, full size, XYZ Euler angles applied as
 Rz*Ry*Rx). Parts are boxes that rest on each other (0.1 mm overlap), ready to become
 rigid bodies; there they are render geometry only (use `"towers": true` for physical ones).
+
+### Village buildings (`"village"`)
+
+Optional top-level `"village"` (any scene, with or without the terrain) adds collapsible
+buildings and props of `fft::Village` as rigid boxes when the scene is read, like `"towers"`:
+
+```json
+"village": [{"kind": "crow_step_cottage", "variant": 1, "position": [x, y], "yaw_degrees": 20, "parameter": 0}, ...]
+```
+
+`kind`: `crow_step_cottage`, `half_timbered_house`, `stone_hut` (each `variant` 0–2: mirrored
+door side, chimney or window position, length, roof pitch), `short_tower` (`parameter`: 1 or 2
+TowerTown sections, default 1), `market_hall`, `well`, `market_stall`, `foot_bridge`
+(`parameter`: span 8–14 m, default 10), `fence` (`parameter`: length, default 8 m, along the
+local y axis) and `lamp_post`. Local frame: +x is the front (the door), the building's footprint
+is centred on `position`; `yaw_degrees` turns it about +z (default 0). It stands at `"z"` if
+given, else on its level pad (`four_rivers_v1`, below) or on `ground_z`. Optional `"fruit": n`
+(default 0) puts a fruit on each of the building's first n sills (`Village::Building::sills`;
+more than it has is an error): bodies `fruit-<group>-<i>`, kind `fruit`, sphere of radius
+0.22 m and mass 40.1 kg like the showcase's `fruit-tower*`, resting on the sill (its centre
+2 cm above the 0.2 m sill spot). Every entry is one bond group, `house<k>` (the five building
+kinds) or `prop<k>` (the props), k = its index in the list. Body ids are
+`<group>-<look>-<n>`: the **look** (`brick`, `plaster`, `timber`, `roof`, `stone`, `slab`,
+`lantern`) is the second-to-last `-`-separated field and tells Blender how to draw the box.
+Materials (added to `physical_materials`): `village_brick` (1900 kg/m³, μ 0.6 / μ_s 0.8,
+e 0.05), `village_wood` (700 kg/m³, μ 0.4 / μ_s 0.6, e 0.1), `village_stone` (2500 kg/m³,
+μ 0.6 / μ_s 0.8, e 0.05); mass from density × volume. The footings of the thin props (fence
+posts, lamp post, bridge abutments) are `fixed`; their other parts are bonded to them. A saved
+`scene.json` lists all of them as ordinary bodies (and no `village` key). With
+`bond_strength` > 0 each building is one mortar-bonded cluster (the market hall's two stall
+tables stand loose, each its own cluster). `Village::make(kind, variant, parameter)` also
+reports the footprint half extents, the height and window-sill / table spots where a
+0.2 m fruit rests (`Village::Building::sills`: position, outward direction).
+`blender_import.py` draws the village bodies (material `village_*`) of any run, plain or
+showcase, as one mesh per look (`lake_render.build_village`), animated like the towers.
+Example: `scenes/four_rivers_village.json` (written by `scripts/make_four_rivers_village.py`).
+Tests: `tests/test_village.cpp` (every kind and variant).
+
+**Level pads (four_rivers_v1).** Before the terrain is first sampled, every village entry
+without `"z"` becomes a level pad of the terrain (`LakeTerrain::setSites`, global and frozen
+like `lake_scale`): its footprint rectangle (turned by the yaw) plus a margin (buildings 1 m,
+props 0.75 m) is flattened to one height, joined to the ground by a smoothstep apron (buildings
+3.5 m, props 1.5 m). The height is the mean of the unpadded dry ground under the rectangle, so a
+pad on a slope is half cut, half fill. Pads whose rectangles overlap (a lamp on the square of a
+hall) share one height (area-weighted mean). A pad never changes a wet cell, fades out between
+1 m and 3.5 m from the water's edge (never touching beds or their 0.9 m banks) and within
+12–15 m of the seven tower centres; loading a scene prints a warning for every pad that could
+therefore not be made level, and for every `tree-*` body standing on a pad or its apron. A
+**foot bridge** gets no pad: each abutment (local x = ±(span/2 + 0.6), 1.2 × 2.6 m) gets a small
+"bank" pad (0.3 m margin, 1.5 m apron, fading out only within 0.5–1.5 m of the water), both at
+the height of the higher bank top under them, and the bridge stands at that height (girder
+undersides 1 m above it). The buildings rest on the collision mesh of the padded terrain.
+Without pads the terrain is bit-identical to before. A saved `scene.json` (which lists the
+village as bodies) repeats the pads as `terrain_options.pads` (`centre`, `yaw` in radians,
+`half_size`, `apron`, `bank`, `group`; exact internal values) so that it loads with the same
+terrain; a scene may also give pads there directly.
+
+### Roads (`"roads"`)
+
+Optional top-level `"roads": [{"points": [[x, y], [x, y], ...], "width": 3.5}, ...]`: paved
+polylines (at least two points; width in m, default 3.5). A square is a short, wide road
+(e.g. two points 6 m apart, width 14). Render-side only (no physics): `lake_render.road_weights`
+paves them (0.5 m soft edge, round joints, never on mud/wet cells: a road crossing a river needs
+a foot bridge), and the 3D grass thins out next to them. Without a `"roads"` key the render adds
+an automatic network joining the meadow towers (x < 0) centre to centre; a scene that gives
+`"roads"` gets no automatic network (its roads are the whole road system). On `four_rivers_v1` the boulders keep
+2 m clear of every road and level pad (only when there are any: the default scene keeps its 100
+boulders unchanged). Saved in `scene.json`. Tests: `tests/test_village_terrain.cpp`.

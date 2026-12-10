@@ -295,9 +295,20 @@ def terrain_material(assets):
     return mat
 
 
-def road_weights(scene_data, points, width=3.5):
+def segment_distance(points, a, b):
+    """Distance of each of `points` (n, 2) to the segment a-b."""
+    a, b = np.asarray(a, np.float64), np.asarray(b, np.float64)
+    d = b - a
+    t = np.clip(((points - a) @ d) / max(d @ d, 1e-12), 0, 1)
+    return np.linalg.norm(points - (a + t[:, None] * d), axis=1)
+
+
+def road_weights(scene_data, points, width=3.5, wet=None):
     """Per-point road weight (1 on a road, 0 off it, a 0.5 m soft edge): roads of `width`
-    along the shortest network joining the houses on the meadow (towers west of x = 0)."""
+    along the shortest network joining the houses on the meadow (towers west of x = 0), and
+    the scene's "roads" (polylines with their own widths; round joints, as the distance to
+    the nearest segment). A scene with its own "roads" gets no automatic network: its roads
+    are the whole road system. `wet`: points never paved (the river beds and the lake)."""
     centres = {}
     for b in scene_data.get("bodies", []) if scene_data else []:
         if b.get("bond_group", "").startswith("tower"):
@@ -305,20 +316,33 @@ def road_weights(scene_data, points, width=3.5):
     houses = [np.mean(v, axis=0) for v in centres.values()]
     houses = [h for h in houses if h[0] < 0]
     weight = np.zeros(len(points), np.float32)
-    if len(houses) < 2:
-        return weight
-    linked, segments = [0], []  # Prim's minimum spanning tree
-    while len(linked) < len(houses):
-        a, b = min(((a, b) for a in linked for b in range(len(houses)) if b not in linked),
-                   key=lambda ab: np.linalg.norm(houses[ab[0]] - houses[ab[1]]))
-        linked.append(b)
-        segments.append((houses[a], houses[b]))
-    for a, b in segments:
-        d = b - a
-        t = np.clip(((points - a) @ d) / (d @ d), 0, 1)
-        distance = np.linalg.norm(points - (a + t[:, None] * d), axis=1)
-        weight = np.maximum(weight, np.clip((width / 2 + .25 - distance) / .5, 0, 1))
+    segments = []  # (a, b, width)
+    if len(houses) >= 2 and not (scene_data and "roads" in scene_data):
+        linked = [0]  # Prim's minimum spanning tree
+        while len(linked) < len(houses):
+            a, b = min(((a, b) for a in linked for b in range(len(houses)) if b not in linked),
+                       key=lambda ab: np.linalg.norm(houses[ab[0]] - houses[ab[1]]))
+            linked.append(b)
+            segments.append((houses[a], houses[b], width))
+    for road in scene_data.get("roads", []) if scene_data else []:
+        pts = road["points"]
+        for a, b in zip(pts[:-1], pts[1:]):
+            segments.append((a, b, road.get("width", 3.5)))
+    for a, b, w in segments:
+        lo = np.minimum(a, b) - w / 2 - 1
+        hi = np.maximum(a, b) + w / 2 + 1
+        near = np.all((points >= lo) & (points <= hi), axis=1)
+        distance = segment_distance(points[near], a, b)
+        weight[near] = np.maximum(weight[near], np.clip((w / 2 + .25 - distance) / .5, 0, 1))
+    if wet is not None:
+        weight[wet] = 0
     return weight
+
+
+def wet_vertices(cover, n):
+    """Vertices touching a mud cell (the wet beds and the waterline), as a flat mask."""
+    mud = np.pad(np.asarray(cover, np.int32).reshape(n - 1, n - 1) == 1, 1)
+    return (mud[:-1, :-1] | mud[1:, :-1] | mud[:-1, 1:] | mud[1:, 1:]).ravel()
 
 
 def bilinear(grid, u, v):
@@ -346,7 +370,8 @@ def cover_weights(cover, n):
 
 
 def build_terrain(run, scene, add_object, material, scene_data=None):
-    assets = load_assets(("grass", "mud", "rock", "stone", "pavement", "hdri"))
+    assets = load_assets(("grass", "mud", "rock", "pavement", "hdri"))
+    assets["stone"] = stone_asset()
     with (run / "terrain.json").open() as file:
         terrain = json.load(file)
     n, cell, radius = terrain["width"], terrain["cell"], terrain["radius"]
@@ -374,7 +399,7 @@ def build_terrain(run, scene, add_object, material, scene_data=None):
     data.polygons.foreach_set("use_smooth", np.ones(len(quads), dtype=bool))
     weights = data.color_attributes.new("cover", 'FLOAT_COLOR', 'POINT')
     colours = cover_weights(terrain["cover"], n)
-    colours[:, 3] = road_weights(scene_data, np.asarray(vertices)[:, :2])
+    colours[:, 3] = road_weights(scene_data, np.asarray(vertices)[:, :2], wet=wet_vertices(terrain["cover"], n))
     weights.data.foreach_set("color", colours.ravel())
     uv = data.uv_layers.new(name="Terrain metres")
     uv_coords = np.asarray(vertices, dtype=np.float32)[:, :2] / 2
@@ -508,10 +533,11 @@ def animate_surface(path, scene, add_object, water, frame_count):
     update(scene)
 
 
-def box_mesh(name, centres, sizes, rotations):
+def box_mesh(name, centres, sizes, rotations, flat=False):
     """One mesh of oriented boxes (N centres, full sizes, 3x3 rotations), with UVs in
     metres along each face (u along the face's longer side, e.g. the wood grain) and a
-    per-face random 'tone' that is constant over each box."""
+    per-face random 'tone' that is constant over each box. Its 8 corners per box are shared
+    by the faces, so smooth shading rounds each box (the towers' bricks); `flat`: flat faces."""
     n = len(centres)
     corner = np.array([[x, y, z] for z in (0, 1) for y in (0, 1) for x in (0, 1)], np.float32) - .5
     local = corner[None] * sizes[:, None]                     # (n, 8, 3)
@@ -533,6 +559,8 @@ def box_mesh(name, centres, sizes, rotations):
     data.polygons.foreach_set('loop_start', np.arange(0, 4 * len(polygons), 4, dtype=np.int32))
     data.update(calc_edges=True)
     data.uv_layers.new(name='Metres').data.foreach_set('uv', uv.ravel())
+    if flat:
+        data.polygons.foreach_set('use_smooth', np.zeros(len(polygons), bool))
     tone = data.attributes.new('tone', 'FLOAT', 'FACE')
     tone.data.foreach_set('value', np.repeat(np.random.default_rng(7).random(n, dtype=np.float32), 6))
     data.validate()
@@ -596,16 +624,13 @@ def quaternion_matrices(q):
                      2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)], 1).reshape(-1, 3, 3).astype(np.float32)
 
 
-def animate_tower_bodies(scene_data, cache, scene, add_object):
-    """The physical towers: every brick and timber a rigid body of the run. One mesh for the
-    bricks and one for the timber; each frame moves the boxes the (sparse) animation lists."""
-    groups = {'tower_brick': [], 'tower_wood': []}
-    for b in scene_data['bodies']:
-        if is_tower_body(b):
-            groups['tower_wood' if b.get('material') == 'tower_wood' else 'tower_brick'].append(b)
+def animate_box_bodies(groups, cache, scene, add_object):
+    """Rigid boxes of a run drawn as merged meshes: `groups` maps an object name to (bodies,
+    material) or (bodies, material, flat), one mesh per group (box_mesh); each frame moves the
+    boxes the (sparse) animation lists."""
     slot = {}
     meshes = []
-    for name, bodies in groups.items():
+    for name, (bodies, material, *flat) in groups.items():
         if not bodies:
             continue
         for k, b in enumerate(bodies):
@@ -613,12 +638,12 @@ def animate_tower_bodies(scene_data, cache, scene, add_object):
         centres = np.array([b['position'] for b in bodies], np.float32)
         rotations = np.array([b['rotation'] for b in bodies], np.float64)
         sizes = np.array([b['size'] for b in bodies], np.float32)
-        data = box_mesh(name, centres, sizes, quaternion_matrices(rotations))
-        data.materials.append(brick_material() if name == 'tower_brick' else wood_material(load_assets(('wood',))))
-        add_object('Tower bricks' if name == 'tower_brick' else 'Tower timber', data)
+        data = box_mesh(name, centres, sizes, quaternion_matrices(rotations), *flat)
+        data.materials.append(material)
+        add_object(name, data)
         meshes.append({'data': data, 'centres': centres, 'rotations': rotations, 'sizes': sizes,
                        'start': (centres.copy(), rotations.copy())})
-    # Per frame: the tower bodies it lists (mesh, box, position, rotation).
+    # Per frame: the bodies it lists (mesh, box, position, rotation).
     changes = [[(*slot[s['id']], s['position'], s['rotation']) for s in state['bodies'] if s['id'] in slot]
                for state in cache['frames']]
     if not any(changes[1:]):
@@ -649,6 +674,277 @@ def animate_tower_bodies(scene_data, cache, scene, add_object):
     update(scene)
 
 
+def animate_tower_bodies(scene_data, cache, scene, add_object):
+    """The physical towers: every brick and timber a rigid body of the run. One mesh for the
+    bricks and one for the timber."""
+    bricks = [b for b in scene_data['bodies'] if is_tower_body(b) and b.get('material') != 'tower_wood']
+    timber = [b for b in scene_data['bodies'] if is_tower_body(b) and b.get('material') == 'tower_wood']
+    animate_box_bodies({'Tower bricks': (bricks, brick_material()),
+                        'Tower timber': (timber, blenderkit_wood(download=True) if timber else None)},
+                       cache, scene, add_object)
+
+
+def village_look(body):
+    """The look of a village building's part (fft::Village: material village_*, id
+    "<group>-<look>-<k>"): brick, plaster, timber, roof, stone, slab or lantern; else None."""
+    if not body.get('material', '').startswith('village_'):
+        return None
+    return body['id'].split('-')[-2]
+
+
+def tone_ramp(tree, colours):
+    """Each box its own colour: the mesh's per-box 'tone' through a ramp of (position, RGBA)."""
+    tone = tree.nodes.new('ShaderNodeAttribute')
+    tone.attribute_type, tone.attribute_name = 'GEOMETRY', 'tone'
+    ramp = tree.nodes.new('ShaderNodeValToRGB')
+    ramp.color_ramp.elements[0].position, ramp.color_ramp.elements[0].color = colours[0]
+    ramp.color_ramp.elements[1].position, ramp.color_ramp.elements[1].color = colours[-1]
+    for position, colour in colours[1:-1]:
+        ramp.color_ramp.elements.new(position).color = colour
+    tree.links.new(tone.outputs['Fac'], ramp.inputs['Fac'])
+    return tone.outputs['Fac'], ramp.outputs['Color']
+
+
+def multiply(tree, a, b, factor=1.0):
+    mix = tree.nodes.new('ShaderNodeMix')
+    mix.data_type, mix.blend_type = 'RGBA', 'MULTIPLY'
+    mix.inputs['Factor'].default_value = factor
+    tree.links.new(a, mix.inputs['A'])
+    tree.links.new(b, mix.inputs['B'])
+    return mix.outputs['Result']
+
+
+def plank_material(name, colours, roughness=.65, grain=1.0, specular=.5):
+    """Procedural timber along the box UVs (metres, u along the longer side, the grain): wavy
+    growth rings in bands across v, fine streaks, each box its own shade (`colours`: tone ramp)."""
+    mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    tree = mat.node_tree
+    bsdf = tree.nodes['Principled BSDF']
+    tone, colour = tone_ramp(tree, colours)
+    uv = tree.nodes.new('ShaderNodeUVMap')
+    offset = tree.nodes.new('ShaderNodeVectorMath')  # a different piece of the trunk per box
+    offset.operation = 'MULTIPLY_ADD'
+    tree.links.new(tone, offset.inputs[0])
+    offset.inputs[1].default_value = (17.3, 5.1, 3.7)
+    tree.links.new(uv.outputs['UV'], offset.inputs[2])
+    stretch = tree.nodes.new('ShaderNodeMapping')  # long along the grain
+    stretch.inputs['Scale'].default_value = (.08, 1, 1)
+    tree.links.new(offset.outputs['Vector'], stretch.inputs['Vector'])
+    rings = tree.nodes.new('ShaderNodeTexWave')
+    rings.wave_type, rings.bands_direction = 'BANDS', 'Y'
+    rings.inputs['Scale'].default_value = 3.5 * grain
+    rings.inputs['Distortion'].default_value = 6
+    rings.inputs['Detail'].default_value = 3
+    tree.links.new(stretch.outputs['Vector'], rings.inputs['Vector'])
+    streak = tree.nodes.new('ShaderNodeTexNoise')
+    streak.inputs['Scale'].default_value = 60 * grain
+    streak.inputs['Detail'].default_value = 6
+    tree.links.new(stretch.outputs['Vector'], streak.inputs['Vector'])
+    grain_mix = tree.nodes.new('ShaderNodeMix')
+    grain_mix.data_type = 'FLOAT'
+    grain_mix.inputs['Factor'].default_value = .5
+    tree.links.new(rings.outputs['Fac'], grain_mix.inputs[2])
+    tree.links.new(streak.outputs['Fac'], grain_mix.inputs[3])
+    shade = tree.nodes.new('ShaderNodeMapRange')
+    shade.inputs['To Min'].default_value, shade.inputs['To Max'].default_value = .62, 1.12
+    tree.links.new(grain_mix.outputs[0], shade.inputs['Value'])
+    shaded = tree.nodes.new('ShaderNodeMix')
+    shaded.data_type, shaded.blend_type = 'RGBA', 'MULTIPLY'
+    shaded.inputs['Factor'].default_value = 1
+    tree.links.new(colour, shaded.inputs['A'])
+    tree.links.new(shade.outputs['Result'], shaded.inputs['B'])
+    tree.links.new(shaded.outputs['Result'], bsdf.inputs['Base Color'])
+    bsdf.inputs['Roughness'].default_value = roughness
+    bsdf.inputs['Specular IOR Level'].default_value = specular
+    bump = tree.nodes.new('ShaderNodeBump')
+    bump.inputs['Strength'].default_value = .3
+    bump.inputs['Distance'].default_value = .002
+    tree.links.new(grain_mix.outputs[0], bump.inputs['Height'])
+    tree.links.new(bump.outputs['Normal'], bsdf.inputs['Normal'])
+    return mat
+
+
+def plaster_material():
+    """Whitewashed lime plaster: off-white, faintly clouded, rough, a slightly uneven surface."""
+    mat = bpy.data.materials.new('Village plaster')
+    mat.use_nodes = True
+    tree = mat.node_tree
+    bsdf = tree.nodes['Principled BSDF']
+    coords = tree.nodes.new('ShaderNodeTexCoord')
+    cloud = tree.nodes.new('ShaderNodeTexNoise')
+    cloud.inputs['Scale'].default_value = .9
+    cloud.inputs['Detail'].default_value = 6
+    tree.links.new(coords.outputs['Object'], cloud.inputs['Vector'])
+    ramp = tree.nodes.new('ShaderNodeValToRGB')
+    ramp.color_ramp.elements[0].position, ramp.color_ramp.elements[0].color = .35, (.60, .56, .48, 1)
+    ramp.color_ramp.elements[1].position, ramp.color_ramp.elements[1].color = .7, (.78, .74, .65, 1)
+    tree.links.new(cloud.outputs['Fac'], ramp.inputs['Fac'])
+    tree.links.new(ramp.outputs['Color'], bsdf.inputs['Base Color'])
+    bsdf.inputs['Roughness'].default_value = .92
+    fine = tree.nodes.new('ShaderNodeTexNoise')
+    fine.inputs['Scale'].default_value = 25
+    fine.inputs['Detail'].default_value = 8
+    tree.links.new(coords.outputs['Object'], fine.inputs['Vector'])
+    bump = tree.nodes.new('ShaderNodeBump')
+    bump.inputs['Strength'].default_value = .2
+    bump.inputs['Distance'].default_value = .004
+    tree.links.new(fine.outputs['Fac'], bump.inputs['Height'])
+    tree.links.new(bump.outputs['Normal'], bsdf.inputs['Normal'])
+    return mat
+
+
+def stone_asset():
+    """The BlenderKit stone, loaded once for the terrain's banks and the village: a second
+    load would rename its images (.001), which the image lookups match by name."""
+    stone = bpy.data.materials.get('FFT stone asset')
+    if stone is None:
+        stone = load_assets(('stone',))['stone']
+        stone.name = 'FFT stone asset'
+    return stone
+
+
+def stone_material(name, metres, tint):
+    """The BlenderKit stone on the box UVs (metres; each block a different part of the image),
+    tinted per block between the colours of `tint` (tone ramp)."""
+    images = images_of(stone_asset())
+    image = lambda suffix: next(img for n, img in images.items() if n.endswith(suffix))
+    mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    tree = mat.node_tree
+    bsdf = tree.nodes['Principled BSDF']
+    tone, colour = tone_ramp(tree, tint)
+    uv = tree.nodes.new('ShaderNodeUVMap')
+    coords = tree.nodes.new('ShaderNodeVectorMath')
+    coords.operation = 'MULTIPLY_ADD'
+    tree.links.new(tone, coords.inputs[0])
+    coords.inputs[1].default_value = (7.31, 3.17, 0)
+    scaled = tree.nodes.new('ShaderNodeVectorMath')
+    scaled.operation = 'SCALE'
+    scaled.inputs['Scale'].default_value = 1 / metres
+    tree.links.new(uv.outputs['UV'], scaled.inputs[0])
+    tree.links.new(scaled.outputs['Vector'], coords.inputs[2])
+    def texture(suffix, colour=True):
+        node = tree.nodes.new('ShaderNodeTexImage')
+        node.image = image(suffix)
+        if not colour:
+            node.image.colorspace_settings.name = 'Non-Color'
+        tree.links.new(coords.outputs['Vector'], node.inputs['Vector'])
+        return node.outputs['Color']
+    tree.links.new(multiply(tree, texture('stone-137_diffuse.jpg'), colour), bsdf.inputs['Base Color'])
+    tree.links.new(texture('_roughness.jpg', False), bsdf.inputs['Roughness'])
+    normal = tree.nodes.new('ShaderNodeNormalMap')
+    normal.inputs['Strength'].default_value = .5
+    tree.links.new(texture('stone-137_normal.jpg', False), normal.inputs['Color'])
+    tree.links.new(normal.outputs['Normal'], bsdf.inputs['Normal'])
+    return mat
+
+
+def lantern_material():
+    """A lantern: warm glass glowing with a modest light."""
+    mat = bpy.data.materials.new('Village lantern')
+    mat.use_nodes = True
+    bsdf = mat.node_tree.nodes['Principled BSDF']
+    bsdf.inputs['Base Color'].default_value = (.35, .2, .06, 1)
+    bsdf.inputs['Roughness'].default_value = .3
+    for name in ('Emission Color', 'Emission'):
+        if name in bsdf.inputs:
+            bsdf.inputs[name].default_value = (1, .62, .28, 1)
+            break
+    bsdf.inputs['Emission Strength'].default_value = 6
+    return mat
+
+
+def cached(role):
+    """Is the BlenderKit asset already on this machine (no download needed)?"""
+    from lake_blenderkit import ASSETS, CACHE
+    return (CACHE / (ASSETS[role] + '.blend')).exists()
+
+
+_wood = []
+
+
+def blenderkit_wood(download=False):
+    """The BlenderKit wood of the towers (wood_material), loaded once; it is downloaded if
+    `download` (showcase runs), else used only when already cached. None if unavailable."""
+    if not _wood:
+        try:
+            if download or cached('wood'):
+                _wood.append(wood_material(load_assets(('wood',))))
+        except Exception as error:  # offline or no BlenderKit: the procedural timber
+            print('FFT: BlenderKit wood unavailable:', error)
+        if not _wood:
+            _wood.append(None)
+    return _wood[0]
+
+
+def weathered(wood, name):
+    """A copy of `wood` with its colour greyed and darkened (weathered roof boards)."""
+    mat = wood.copy()
+    mat.name = name
+    tree = mat.node_tree
+    for bsdf in [n for n in tree.nodes if n.type == 'BSDF_PRINCIPLED']:
+        socket = bsdf.inputs['Base Color']
+        grey = tree.nodes.new('ShaderNodeHueSaturation')
+        grey.inputs['Saturation'].default_value = .3
+        grey.inputs['Value'].default_value = .2
+        if socket.links:
+            tree.links.new(socket.links[0].from_socket, grey.inputs['Color'])
+        else:
+            grey.inputs['Color'].default_value = socket.default_value
+        tree.links.new(grey.outputs['Color'], socket)
+        bsdf.inputs['Roughness'].default_value = .85
+        for link in list(bsdf.inputs['Roughness'].links):
+            tree.links.remove(link)
+    return mat
+
+
+def village_material(look, showcase=False):
+    if look == 'brick':
+        return brick_material()
+    if look == 'plaster':
+        return plaster_material()
+    if look == 'timber':
+        wood = blenderkit_wood(download=showcase)
+        if wood:
+            return wood
+        return plank_material('Village timber', [(0, (.075, .035, .016, 1)), (.6, (.12, .06, .027, 1)), (1, (.10, .06, .035, 1))],
+                              specular=.3)
+    if look == 'roof':  # weathered dark boards: the timber's wood, greyer and darker
+        wood = blenderkit_wood(download=showcase)
+        if wood:
+            return weathered(wood, 'Village roof')
+        return plank_material('Village roof', [(0, (.035, .03, .026, 1)), (.5, (.065, .052, .042, 1)), (1, (.09, .075, .06, 1))],
+                              roughness=.9, grain=1.4, specular=.15)
+    if look == 'stone':  # warm grey sandstone ashlar
+        return stone_material('Village stone', 1.2, [(0, (.80, .72, .62, 1)), (.5, (.95, .87, .75, 1)), (1, (.86, .83, .78, 1))])
+    if look == 'slab':
+        return stone_material('Village slab', 2.0, [(0, (.55, .52, .48, 1)), (1, (.72, .67, .60, 1))])
+    if look == 'lantern':
+        return lantern_material()
+    return brick_material()
+
+
+def build_village(scene_data, cache, scene, add_object):
+    """The village buildings and props of a run (fft::Village): one mesh per look, animated
+    like the tower bodies."""
+    groups = {}
+    for b in scene_data['bodies']:
+        look = village_look(b)
+        if look == 'plaster':  # drawn 12 mm larger: the plaster covers the 1 cm joints of its infill;
+            # across the wall (its 0.18 m side) a little thicker the lower it is, so rows' faces are
+            # not coplanar and no row's edge shades the row below
+            extra = .0003 * (-b['position'][2] % 12)
+            b = dict(b, size=[x + (.012 + extra if abs(x - .18) < 1e-6 else .012) for x in b['size']])
+        if look:
+            groups.setdefault(look, []).append(b)
+    showcase = scene_data.get('terrain') == 'four_rivers_v1'
+    if groups:
+        # Bricks rounded like the towers' bricks, everything else with flat faces.
+        animate_box_bodies({'Village ' + look: (bodies, village_material(look, showcase), look != 'brick')
+                            for look, bodies in groups.items()}, cache, scene, add_object)
+
+
 def build_towers(run, add_object, scene_data=None, cache=None, scene=None):
     """The tower houses of a showcase run: physical (rigid bodies of the run, animated) when
     the scene lists them, otherwise the static model of towers.json."""
@@ -676,7 +972,7 @@ def build_towers(run, add_object, scene_data=None, cache=None, scene=None):
         return m
     rotation = axis(timber[:, 8], 0, 1) @ axis(timber[:, 7], 2, 0) @ axis(timber[:, 6], 1, 2)  # XYZ Euler
     data = box_mesh('Tower timber', timber[:, :3], timber[:, 3:6], rotation)
-    data.materials.append(wood_material(load_assets(('wood',))))
+    data.materials.append(blenderkit_wood(download=True))
     add_object('Tower timber', data)
 
 
@@ -727,8 +1023,9 @@ def build_trees(run, scene_data, cache, scene):
 
 def grass_fields(terrain, scene_data, roads):
     """Per-vertex weights for the 3D grass (render only): 'lawn' is 1 on open grass at least
-    ~8 m from any river, bank, rock or road and ~32 m from the houses, falling to 0 at those
-    edges; 'edge' marks the 0.5-8 m band next to them, where the wild grass clumps grow."""
+    ~8 m from any river, bank, rock or road, ~32 m from the tower houses, 3 m from village
+    buildings and 0.6 m from village props, falling to 0 at those edges; 'edge' marks the
+    0.5-8 m band next to them, where the wild grass clumps grow."""
     n, cell, radius = terrain["width"], terrain["cell"], terrain["radius"]
     bare = np.asarray(terrain["cover"], np.int32).reshape(n - 1, n - 1) != 0
     bare = np.pad(bare, 1, mode='edge')
@@ -752,9 +1049,48 @@ def grass_fields(terrain, scene_data, roads):
         town = np.minimum(town, np.hypot(x - c[0], y - c[1]))
     smooth = lambda v: np.clip(v, 0, 1) ** 2 * (3 - 2 * np.clip(v, 0, 1))
     away = smooth((town - 22) / 10) * (np.hypot(x, y) < radius - 2)
+    # Village buildings (bond groups house*) clear the grass up to 2-3 m from their walls,
+    # props (prop*: wells, stalls, fences, lamps, bridges) only up to 0.3-0.6 m.
+    house, prop = village_distance(scene_data, x, y, "house"), village_distance(scene_data, x, y, "prop")
+    away *= smooth((house - 2) / 1) * smooth((prop - .3) / .3)
     lawn = smooth((distance - 1) / 7) * away
     edge = smooth((distance - .5) / 1.5) * (1 - smooth((distance - 6) / 3)) * smooth((town - 18) / 6)
+    edge *= smooth((house - 1.5) / 1) * smooth((prop - .3) / .3)
     return lawn.ravel().astype(np.float32), edge.ravel().astype(np.float32), distance.ravel()
+
+
+def village_distance(scene_data, x, y, prefix, reach=4.0):
+    """Distance of the grid points (x, y) to the footprints of the village buildings whose
+    bond group starts with `prefix`: each group's oriented bounding rectangle (turned like
+    most of its boxes), up to `reach` m (99 beyond)."""
+    out = np.full(x.shape, 99.)
+    groups = {}
+    for b in (scene_data or {}).get("bodies", []):
+        if b.get("bond_group", "").startswith(prefix) and b.get("material", "").startswith("village_"):
+            groups.setdefault(b["bond_group"], []).append(b)
+    if not groups:
+        return out
+    cell, x0, y0, n = x[0, 1] - x[0, 0], x[0, 0], y[0, 0], x.shape[0]
+    unit = np.array([[sx, sy, sz] for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)]) / 2
+    for bodies in groups.values():
+        r = quaternion_matrices([b.get("rotation", [1, 0, 0, 0]) for b in bodies])
+        corners = np.concatenate([(unit * np.asarray(b["size"])) @ m.T + b["position"] for b, m in zip(bodies, r)])[:, :2]
+        yaw = np.arctan2(r[:, 1, 0], r[:, 0, 0])  # each box's x axis; the group's mean modulo 90 degrees
+        yaw = np.angle(np.exp(4j * yaw).sum()) / 4
+        axis, normal = np.array([np.cos(yaw), np.sin(yaw)]), np.array([-np.sin(yaw), np.cos(yaw)])
+        u, v = corners @ axis, corners @ normal
+        lo, hi = corners.min(axis=0) - reach, corners.max(axis=0) + reach
+        i0, i1 = max(int((lo[0] - x0) / cell), 0), min(int((hi[0] - x0) / cell) + 2, n)
+        j0, j1 = max(int((lo[1] - y0) / cell), 0), min(int((hi[1] - y0) / cell) + 2, n)
+        if i0 >= i1 or j0 >= j1:
+            continue
+        px, py = x[j0:j1, i0:i1], y[j0:j1, i0:i1]
+        pu, pv = px * axis[0] + py * axis[1], px * normal[0] + py * normal[1]
+        du = np.maximum(np.maximum(u.min() - pu, pu - u.max()), 0)
+        dv = np.maximum(np.maximum(v.min() - pv, pv - v.max()), 0)
+        d = np.hypot(du, dv)
+        out[j0:j1, i0:i1] = np.minimum(out[j0:j1, i0:i1], np.where(d < reach, d, 99.))
+    return out
 
 
 def lawn_node_group(clusters):

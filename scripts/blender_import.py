@@ -2,11 +2,20 @@
 
 blender --factory-startup --python scripts/blender_import.py -- scene.json animation.json [--render OUTDIR]
     [--frames A B] [--camera X Y Z TX TY TZ] [--samples N] [--cpu] [--sky] [--river-water]
-    [--mist-reference RHO] [--no-mist-mask] [--mist-spread S]
+    [--mist-reference RHO] [--no-mist-mask] [--mist-spread S] [--resolution W H] [--lens MM]
+    [--optix | --cuda] [--no-gpu-denoise] [--persistent]
 
 --frames renders only frames A..B; --camera places a perspective camera at X Y Z looking at
-TX TY TZ (the showcase otherwise uses its orthographic overview); --samples sets Cycles' samples;
---cpu renders with Cycles on the CPU. Showcase water is the clear water of blender_fluid.py
+TX TY TZ (the showcase otherwise uses its orthographic overview), --lens sets its focal length
+(default 32 mm); --resolution sets the output size (default 1280 720); --samples sets Cycles'
+samples (default 64). Cycles runs on the NVIDIA GPU with OptiX, or CUDA if OptiX is not
+available; under WSL CUDA comes first, because OptiX fails there at render time (error 7804).
+--optix / --cuda force that backend first; --cpu renders with Cycles on the CPU. The image is
+denoised with OpenImageDenoise (albedo + normal passes) on the GPU when Cycles renders there,
+else on the CPU; --no-gpu-denoise keeps the denoiser on the CPU. --persistent keeps static
+geometry between frames (use_persistent_data, a few percent faster). The effective settings are
+printed ("FFT: render settings"). Village buildings (fft::Village, materials village_*) are drawn
+as one mesh per look by lake_render.build_village. Showcase water is the clear water of blender_fluid.py
 (blender_look.py; --river-water keeps lake_render's teal material); --sky uses blender_fluid.py's
 sun and physical sky instead of the HDRI, so water, spray and mist look as in the fluid runs.
 A showcase run whose water.bin holds spray parcels (FFTWATR2) also gets droplets and mist
@@ -36,9 +45,11 @@ with open(args[1]) as f:
 render_dir = args[args.index('--render') + 1] if '--render' in args else None
 frame_range = (int(args[args.index('--frames') + 1]), int(args[args.index('--frames') + 2])) if '--frames' in args else None
 camera_args = [float(a) for a in args[args.index('--camera') + 1:args.index('--camera') + 7]] if '--camera' in args else None
-samples = int(args[args.index('--samples') + 1]) if '--samples' in args else 32
+samples = int(args[args.index('--samples') + 1]) if '--samples' in args else 64
 mist_reference = float(args[args.index('--mist-reference') + 1]) if '--mist-reference' in args else 10.0
 mist_spread = float(args[args.index('--mist-spread') + 1]) if '--mist-spread' in args else 2.0
+resolution = (int(args[args.index('--resolution') + 1]), int(args[args.index('--resolution') + 2])) if '--resolution' in args else (1280, 720)
+lens = float(args[args.index('--lens') + 1]) if '--lens' in args else 32
 
 COLORS = {'fruit': (.8, .08, .025), 'fly': (.08, .12, .18), 'rigid': (.36, .15, .045)}
 
@@ -70,11 +81,13 @@ def add_object(name, data):
 
 
 # One object per body: unit sphere (scaled by the cached radius) or unit cube (scaled by size).
-# The showcase's tower bricks (bond group tower*) are drawn as whole meshes by lake_render,
-# its trees (fixed bodies tree-*, the trunks) as the BlenderKit pine.
+# The showcase's tower bricks (bond group tower*) and village buildings (materials village_*)
+# are drawn as whole meshes by lake_render, its trees (fixed bodies tree-*, the trunks) as the
+# BlenderKit pine.
 objects = {}
 for b in scene_data['bodies']:
-    if b.get('bond_group', '').startswith('tower') or b['id'].startswith('tree-'):
+    if (b.get('bond_group', '').startswith('tower') or b['id'].startswith('tree-')
+            or b.get('material', '').startswith('village_')):
         continue
     if b['shape'] == 'sphere':
         data = mesh(b['id'], lambda bm: bmesh.ops.create_uvsphere(bm, u_segments=32, v_segments=16, radius=1))
@@ -129,8 +142,11 @@ scene.camera = camera
 scene.world = bpy.data.worlds.new('FFT world')
 scene.world.color = (.18, .22, .3)
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+if any(b.get('material', '').startswith('village_') for b in scene_data['bodies']):
+    import lake_render
+    lake_render.build_village(scene_data, cache, scene, add_object)
 if showcase:
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
     import lake_render
     run = Path(args[1]).resolve().parent
     lake_render.build_terrain(run, scene, add_object, material, scene_data)
@@ -162,7 +178,7 @@ if showcase:
         blender_look.physical_sky(scene, sun)
     if camera_args:  # replaces lake_render's orthographic overview
         scene.camera.data.type = 'PERSP'
-        scene.camera.data.lens = 32
+        scene.camera.data.lens = lens
         scene.camera.data.clip_end = 2000
         scene.camera.location = camera_args[:3]
         scene.camera.rotation_euler = (Vector(camera_args[3:]) - scene.camera.location).to_track_quat('-Z', 'Y').to_euler()
@@ -171,10 +187,10 @@ if showcase:
 scene.render.fps = cache['fps']
 scene.frame_start, scene.frame_end = frame_range or (1, cache['frames'][-1]['frame'])
 scene.frame_set(scene.frame_start)
-scene.render.resolution_x, scene.render.resolution_y = 1280, 720
+scene.render.resolution_x, scene.render.resolution_y = resolution
 
 # Render engine: Cycles on the NVIDIA GPU when available, otherwise EEVEE.
-# CUDA is tried first because OptiX fails (error 7804) under this WSL driver.
+# OptiX first, except under WSL, where OptiX fails at render time (error 7804) and CUDA comes first.
 engines = {e.identifier for e in bpy.types.RenderSettings.bl_rna.properties['engine'].enum_items}
 scene.render.engine = 'BLENDER_EEVEE_NEXT' if 'BLENDER_EEVEE_NEXT' in engines else 'BLENDER_EEVEE'
 prefs = bpy.context.preferences.addons['cycles'].preferences
@@ -183,7 +199,17 @@ if '--cpu' in args:  # Cycles on the CPU, e.g. while a simulation holds the GPU'
     scene.cycles.device = 'CPU'
     scene.cycles.samples = samples
     scene.cycles.volume_bounces = 16
-for backend in (() if '--cpu' in args else ('CUDA', 'OPTIX')):
+try:
+    wsl = 'microsoft' in Path('/proc/sys/kernel/osrelease').read_text().lower()
+except OSError:
+    wsl = False
+if '--cpu' in args:
+    backends = ()
+elif '--cuda' in args or (wsl and '--optix' not in args):
+    backends = ('CUDA', 'OPTIX')
+else:
+    backends = ('OPTIX', 'CUDA')
+for backend in backends:
     try:
         prefs.compute_device_type = backend
         prefs.refresh_devices()
@@ -198,6 +224,22 @@ for backend in (() if '--cpu' in args else ('CUDA', 'OPTIX')):
             break
     except (TypeError, RuntimeError):
         pass
+
+if scene.render.engine == 'CYCLES':  # OpenImageDenoise, on the GPU when Cycles renders there
+    scene.cycles.use_denoising = True
+    scene.cycles.denoiser = 'OPENIMAGEDENOISE'
+    scene.cycles.denoising_input_passes = 'RGB_ALBEDO_NORMAL'
+    scene.cycles.denoising_prefilter = 'ACCURATE'
+    if hasattr(scene.cycles, 'denoising_use_gpu'):
+        scene.cycles.denoising_use_gpu = scene.cycles.device == 'GPU' and '--no-gpu-denoise' not in args
+if '--persistent' in args:
+    scene.render.use_persistent_data = True
+c = scene.cycles
+print('FFT: render settings engine', scene.render.engine, 'device', c.device, 'backend', prefs.compute_device_type,
+      'samples', c.samples, 'use_denoising', c.use_denoising, 'denoiser', c.denoiser,
+      'denoising_use_gpu', getattr(c, 'denoising_use_gpu', None), 'passes', c.denoising_input_passes,
+      'prefilter', c.denoising_prefilter, 'use_adaptive_sampling', c.use_adaptive_sampling,
+      'adaptive_threshold', c.adaptive_threshold, 'use_persistent_data', scene.render.use_persistent_data)
 
 print('FFT: loaded', len(objects), 'bodies,', len(cache['frames']), 'frames')
 if render_dir:

@@ -12,12 +12,26 @@ TowerTown::TowerTown() {
            {-8,-40,0,13*pi/180,5,23}, {-45,-62,0,-12*pi/180,5,23},
            {-20,-63,0,4*pi/180,4,19}, {59,-12,0,-9*pi/180,6,27},
            {70,16,0,15*pi/180,5,23}}};
-  constexpr double slop=1e-4, pitch=.16-slop;
   for (size_t tower=0;tower<towers.size();++tower) {
     auto& t=towers[tower];
     brickRanges_[tower][0]=bricks.size();
     timberRanges_[tower][0]=timber.size();
     t.z=LakeTerrain::sample(t.x,t.y).bed;
+    Parts parts=build(t);
+    bricks.insert(bricks.end(),parts.bricks.begin(),parts.bricks.end());
+    timber.insert(timber.end(),parts.timber.begin(),parts.timber.end());
+    brickRanges_[tower][1]=bricks.size();
+    timberRanges_[tower][1]=timber.size();
+  }
+}
+
+TowerTown::Parts TowerTown::build(const Tower& t) {
+  constexpr double pi=3.14159265358979323846;
+  constexpr double slop=1e-4, pitch=.16-slop;
+  Parts out;
+  std::vector<Box>& bricks=out.bricks;
+  std::vector<Box>& timber=out.timber;
+  {
     auto box=[&](std::vector<Box>& parts, Vec3 p, Vec3 size, Vec3 rotation=Vec3::Zero()) {
       double c=std::cos(t.yaw), s=std::sin(t.yaw);
       p=Vec3(t.x+c*p.x()-s*p.y(),t.y+s*p.x()+c*p.y(),t.z+p.z());
@@ -104,9 +118,8 @@ TowerTown::TowerTown() {
     }
     for (int i=0;i<18;++i)
       wood({-3.3+(i+.5)*6.6/18,0,supportTop-slop+.10},{6.6/18-.01,6.6,.20});
-    brickRanges_[tower][1]=bricks.size();
-    timberRanges_[tower][1]=timber.size();
   }
+  return out;
 }
 
 TowerTown::Parts TowerTown::partsForTower(size_t index) const {

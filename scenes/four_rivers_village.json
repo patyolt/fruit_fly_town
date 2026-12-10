@@ -1,0 +1,1888 @@
+{
+ "schema_version": 1,
+ "terrain": "four_rivers_v1",
+ "terrain_options": {
+  "lake_scale": 0.5
+ },
+ "towers": true,
+ "settings": {
+  "frames": 301,
+  "fps": 30,
+  "timestep": 0.008333333333333333,
+  "ground_z": -12,
+  "water_on_gpu": true,
+  "rigid_substeps": 3,
+  "solver_iterations": 10,
+  "bond_strength": 10000,
+  "sleeping": true,
+  "enable_fly": true,
+  "enable_biting": true,
+  "fly_vision_range": 18
+ },
+ "water": {
+  "material": {
+   "smoothing_radius": 0.3,
+   "iterations": 4,
+   "viscosity": 0.015
+  },
+  "tuning": {
+   "epsilon": 166.66666666666669,
+   "cohesion": 0.015
+  },
+  "basin": {
+   "solids": [],
+   "drain": {
+    "min": [
+     -3,
+     -3,
+     -10.5
+    ],
+    "max": [
+     3,
+     3,
+     -9.4
+    ]
+   }
+  },
+  "water_block": {
+   "min": [
+    -40,
+    -28,
+    -7
+   ],
+   "max": [
+    40,
+    28,
+    0
+   ]
+  },
+  "fountain": {
+   "enabled": false
+  },
+  "lake_jet_ring": 0.8,
+  "lake_jet_ring_speed": 0.85,
+  "spray": {
+   "enabled": true,
+   "slots": 900000
+  }
+ },
+ "village": [
+  {
+   "kind": "foot_bridge",
+   "position": [
+    14.4,
+    14.95
+   ],
+   "yaw_degrees": 140.0,
+   "parameter": 10
+  },
+  {
+   "kind": "foot_bridge",
+   "position": [
+    -2.26,
+    18.42
+   ],
+   "yaw_degrees": -169.7,
+   "parameter": 10
+  },
+  {
+   "kind": "foot_bridge",
+   "position": [
+    -24.4,
+    1.45
+   ],
+   "yaw_degrees": -88.4,
+   "parameter": 13
+  },
+  {
+   "kind": "foot_bridge",
+   "position": [
+    14.91,
+    -14.72
+   ],
+   "yaw_degrees": 49.4,
+   "parameter": 10
+  },
+  {
+   "kind": "market_hall",
+   "position": [
+    37.5,
+    -5.5
+   ],
+   "yaw_degrees": 170.2
+  },
+  {
+   "kind": "well",
+   "position": [
+    29.62,
+    -4.14
+   ],
+   "yaw_degrees": 170.2
+  },
+  {
+   "kind": "market_stall",
+   "position": [
+    28.85,
+    -8.57
+   ],
+   "yaw_degrees": 170.2,
+   "fruit": 3
+  },
+  {
+   "kind": "market_stall",
+   "position": [
+    30.38,
+    0.3
+   ],
+   "yaw_degrees": 170.2,
+   "fruit": 3
+  },
+  {
+   "kind": "half_timbered_house",
+   "variant": 2,
+   "position": [
+    -26.0,
+    19.0
+   ],
+   "yaw_degrees": -48.0,
+   "fruit": 1
+  },
+  {
+   "kind": "fence",
+   "position": [
+    -33.1,
+    15.9
+   ],
+   "yaw_degrees": -48.0,
+   "parameter": 4.0
+  },
+  {
+   "kind": "fence",
+   "position": [
+    -29.09,
+    11.44
+   ],
+   "yaw_degrees": -48.0,
+   "parameter": 4.0
+  },
+  {
+   "kind": "fence",
+   "position": [
+    -32.58,
+    12.33
+   ],
+   "yaw_degrees": 42.0,
+   "parameter": 6.0
+  },
+  {
+   "kind": "crow_step_cottage",
+   "variant": 0,
+   "position": [
+    8.5,
+    33.0
+   ],
+   "yaw_degrees": -99.7
+  },
+  {
+   "kind": "fence",
+   "position": [
+    15.38,
+    35.27
+   ],
+   "yaw_degrees": -99.7,
+   "parameter": 4.0
+  },
+  {
+   "kind": "fence",
+   "position": [
+    14.29,
+    28.87
+   ],
+   "yaw_degrees": -99.7,
+   "parameter": 4.0
+  },
+  {
+   "kind": "fence",
+   "position": [
+    16.81,
+    31.73
+   ],
+   "yaw_degrees": -9.7,
+   "parameter": 6.5
+  },
+  {
+   "kind": "crow_step_cottage",
+   "variant": 1,
+   "position": [
+    31.0,
+    13.5
+   ],
+   "yaw_degrees": -145.3,
+   "fruit": 1
+  },
+  {
+   "kind": "stone_hut",
+   "variant": 2,
+   "position": [
+    48.0,
+    10.5
+   ],
+   "yaw_degrees": -139.9
+  },
+  {
+   "kind": "half_timbered_house",
+   "variant": 1,
+   "position": [
+    15.5,
+    -34.0
+   ],
+   "yaw_degrees": -177.7
+  },
+  {
+   "kind": "half_timbered_house",
+   "variant": 0,
+   "position": [
+    11.5,
+    -51.0
+   ],
+   "yaw_degrees": -176.0,
+   "fruit": 1
+  },
+  {
+   "kind": "short_tower",
+   "position": [
+    1.5,
+    -68.4
+   ],
+   "yaw_degrees": 89.6,
+   "parameter": 1
+  },
+  {
+   "kind": "crow_step_cottage",
+   "variant": 0,
+   "position": [
+    -31.6,
+    -13.5
+   ],
+   "yaw_degrees": 34.6
+  },
+  {
+   "kind": "stone_hut",
+   "variant": 0,
+   "position": [
+    -17.5,
+    -20.0
+   ],
+   "yaw_degrees": 57.7,
+   "fruit": 1
+  },
+  {
+   "kind": "lamp_post",
+   "position": [
+    26.6,
+    4.65
+   ],
+   "yaw_degrees": -165.2
+  },
+  {
+   "kind": "lamp_post",
+   "position": [
+    -12.71,
+    18.83
+   ],
+   "yaw_degrees": -69.7
+  },
+  {
+   "kind": "lamp_post",
+   "position": [
+    -23.89,
+    -10.74
+   ],
+   "yaw_degrees": 53.2
+  },
+  {
+   "kind": "lamp_post",
+   "position": [
+    -10.97,
+    -19.48
+   ],
+   "yaw_degrees": 69.6
+  },
+  {
+   "kind": "lamp_post",
+   "position": [
+    22.24,
+    -10.84
+   ],
+   "yaw_degrees": 126.3
+  },
+  {
+   "kind": "lamp_post",
+   "position": [
+    10.49,
+    -25.03
+   ],
+   "yaw_degrees": -167.6
+  },
+  {
+   "kind": "lamp_post",
+   "position": [
+    10.55,
+    -41.17
+   ],
+   "yaw_degrees": 164.8
+  },
+  {
+   "kind": "lamp_post",
+   "position": [
+    7.84,
+    -58.21
+   ],
+   "yaw_degrees": -177.7
+  }
+ ],
+ "roads": [
+  {
+   "points": [
+    [
+     24.5,
+     0.0
+    ],
+    [
+     24.29,
+     2.41
+    ],
+    [
+     23.67,
+     4.79
+    ],
+    [
+     22.64,
+     7.08
+    ],
+    [
+     19.77,
+     10.45
+    ],
+    [
+     9.03,
+     19.44
+    ],
+    [
+     4.63,
+     19.67
+    ],
+    [
+     -9.14,
+     17.17
+    ],
+    [
+     -12.25,
+     16.02
+    ],
+    [
+     -14.91,
+     14.68
+    ],
+    [
+     -17.32,
+     13.08
+    ],
+    [
+     -19.44,
+     11.26
+    ],
+    [
+     -24.64,
+     9.95
+    ],
+    [
+     -24.16,
+     -7.04
+    ],
+    [
+     -21.22,
+     -9.25
+    ],
+    [
+     -19.44,
+     -11.26
+    ],
+    [
+     -17.32,
+     -13.08
+    ],
+    [
+     -14.91,
+     -14.68
+    ],
+    [
+     -12.25,
+     -16.02
+    ],
+    [
+     -9.38,
+     -17.09
+    ],
+    [
+     -6.34,
+     -17.87
+    ],
+    [
+     -3.2,
+     -18.34
+    ],
+    [
+     -0.0,
+     -18.5
+    ],
+    [
+     3.2,
+     -18.34
+    ],
+    [
+     6.34,
+     -17.87
+    ],
+    [
+     10.35,
+     -20.04
+    ],
+    [
+     19.47,
+     -9.41
+    ],
+    [
+     22.64,
+     -7.08
+    ],
+    [
+     23.67,
+     -4.79
+    ],
+    [
+     24.29,
+     -2.41
+    ],
+    [
+     24.5,
+     -0.0
+    ]
+   ],
+   "width": 3.0
+  },
+  {
+   "points": [
+    [
+     36.71,
+     -5.01
+    ],
+    [
+     30.79,
+     -3.99
+    ]
+   ],
+   "width": 16.0
+  },
+  {
+   "points": [
+    [
+     37.5,
+     -5.5
+    ],
+    [
+     46.0,
+     -7.0
+    ],
+    [
+     50.5,
+     -8.8
+    ],
+    [
+     53.4,
+     -10.0
+    ]
+   ],
+   "width": 3.5
+  },
+  {
+   "points": [
+    [
+     50.5,
+     -8.8
+    ],
+    [
+     53.5,
+     -4.6
+    ],
+    [
+     58.0,
+     -1.8
+    ],
+    [
+     64.0,
+     0.2
+    ],
+    [
+     68.4,
+     4.0
+    ],
+    [
+     70.0,
+     10.3
+    ]
+   ],
+   "width": 3.0
+  },
+  {
+   "points": [
+    [
+     5.09,
+     -18.1
+    ],
+    [
+     6.72,
+     -22.08
+    ],
+    [
+     7.56,
+     -24.74
+    ],
+    [
+     8.14,
+     -27.4
+    ],
+    [
+     8.54,
+     -31.5
+    ],
+    [
+     8.77,
+     -37.05
+    ],
+    [
+     7.7,
+     -40.98
+    ],
+    [
+     5.35,
+     -43.29
+    ],
+    [
+     4.42,
+     -47.96
+    ],
+    [
+     4.91,
+     -54.99
+    ],
+    [
+     5.06,
+     -58.66
+    ],
+    [
+     4.86,
+     -58.95
+    ],
+    [
+     3.96,
+     -59.35
+    ],
+    [
+     2.36,
+     -59.85
+    ],
+    [
+     0.3,
+     -60.09
+    ],
+    [
+     -2.23,
+     -60.07
+    ],
+    [
+     -6.17,
+     -60.57
+    ],
+    [
+     -14.2,
+     -62.1
+    ]
+   ],
+   "width": 3.0
+  },
+  {
+   "points": [
+    [
+     -63.5,
+     -48.4
+    ],
+    [
+     -57.03,
+     -49.08
+    ],
+    [
+     -53.41,
+     -49.45
+    ],
+    [
+     -50.47,
+     -49.75
+    ],
+    [
+     -47.5,
+     -50.05
+    ],
+    [
+     -44.5,
+     -50.35
+    ],
+    [
+     -41.5,
+     -50.55
+    ],
+    [
+     -38.5,
+     -50.65
+    ],
+    [
+     -35.5,
+     -50.65
+    ],
+    [
+     -32.5,
+     -50.55
+    ],
+    [
+     -29.5,
+     -50.54
+    ],
+    [
+     -26.5,
+     -50.61
+    ],
+    [
+     -23.5,
+     -50.77
+    ],
+    [
+     -20.5,
+     -51.02
+    ],
+    [
+     -17.81,
+     -51.27
+    ],
+    [
+     -15.44,
+     -51.52
+    ],
+    [
+     -13.38,
+     -51.77
+    ],
+    [
+     -11.62,
+     -52.02
+    ],
+    [
+     -9.95,
+     -52.3
+    ],
+    [
+     -8.35,
+     -52.6
+    ],
+    [
+     -6.82,
+     -52.92
+    ],
+    [
+     -5.38,
+     -53.27
+    ],
+    [
+     -4.24,
+     -53.9
+    ],
+    [
+     -3.43,
+     -54.8
+    ],
+    [
+     -2.88,
+     -56.34
+    ],
+    [
+     -2.47,
+     -59.6
+    ]
+   ],
+   "width": 3.8
+  },
+  {
+   "points": [
+    [
+     -58.47,
+     -48.91
+    ],
+    [
+     -59.19,
+     -43.74
+    ]
+   ],
+   "width": 2.8
+  },
+  {
+   "points": [
+    [
+     -34.53,
+     -50.6
+    ],
+    [
+     -33.61,
+     -41.77
+    ]
+   ],
+   "width": 2.8
+  },
+  {
+   "points": [
+    [
+     -4.88,
+     -53.53
+    ],
+    [
+     -6.7,
+     -45.65
+    ]
+   ],
+   "width": 2.8
+  },
+  {
+   "points": [
+    [
+     -42.55,
+     -50.5
+    ],
+    [
+     -43.79,
+     -56.33
+    ]
+   ],
+   "width": 2.8
+  },
+  {
+   "points": [
+    [
+     -20.84,
+     -51.01
+    ],
+    [
+     -20.4,
+     -57.21
+    ]
+   ],
+   "width": 2.8
+  },
+  {
+   "points": [
+    [
+     -2.14,
+     -18.43
+    ],
+    [
+     -10.0,
+     -28.0
+    ],
+    [
+     -16.5,
+     -32.5
+    ],
+    [
+     -20.5,
+     -38.0
+    ],
+    [
+     -21.0,
+     -44.0
+    ],
+    [
+     -20.84,
+     -51.01
+    ]
+   ],
+   "width": 3.5
+  },
+  {
+   "points": [
+    [
+     -22.39,
+     14.99
+    ],
+    [
+     -21.45,
+     11.27
+    ]
+   ],
+   "width": 2.4
+  },
+  {
+   "points": [
+    [
+     7.63,
+     27.92
+    ],
+    [
+     7.22,
+     20.04
+    ]
+   ],
+   "width": 2.4
+  },
+  {
+   "points": [
+    [
+     26.77,
+     10.57
+    ],
+    [
+     23.02,
+     7.4
+    ]
+   ],
+   "width": 2.4
+  },
+  {
+   "points": [
+    [
+     44.44,
+     7.5
+    ],
+    [
+     40.39,
+     0.94
+    ]
+   ],
+   "width": 2.4
+  },
+  {
+   "points": [
+    [
+     1.55,
+     -61.55
+    ],
+    [
+     1.42,
+     -60.46
+    ]
+   ],
+   "width": 2.4
+  },
+  {
+   "points": [
+    [
+     -27.36,
+     -10.58
+    ],
+    [
+     -24.5,
+     -7.41
+    ]
+   ],
+   "width": 2.4
+  },
+  {
+   "points": [
+    [
+     -15.26,
+     -16.45
+    ],
+    [
+     -14.7,
+     -15.35
+    ]
+   ],
+   "width": 2.4
+  }
+ ],
+ "bodies": [
+  {
+   "id": "fruit-tower0",
+   "kind": "fruit",
+   "shape": "sphere",
+   "radius": 0.22,
+   "mass": 40.1,
+   "position": [
+    -60.681,
+    -33.158,
+    2.504
+   ]
+  },
+  {
+   "id": "fruit-tower1",
+   "kind": "fruit",
+   "shape": "sphere",
+   "radius": 0.18,
+   "mass": 22.0,
+   "position": [
+    -32.489,
+    -31.137,
+    6.464
+   ]
+  },
+  {
+   "id": "fruit-tower2",
+   "kind": "fruit",
+   "shape": "sphere",
+   "radius": 0.25,
+   "mass": 58.9,
+   "position": [
+    -9.1,
+    -35.235,
+    2.534
+   ]
+  },
+  {
+   "id": "fruit-tower3",
+   "kind": "fruit",
+   "shape": "sphere",
+   "radius": 0.2,
+   "mass": 30.2,
+   "position": [
+    -46.017,
+    -66.783,
+    2.484
+   ]
+  },
+  {
+   "id": "fruit-tower4",
+   "kind": "fruit",
+   "shape": "sphere",
+   "radius": 0.17,
+   "mass": 18.5,
+   "position": [
+    -19.659,
+    -67.878,
+    6.454
+   ]
+  },
+  {
+   "id": "fruit-tower5",
+   "kind": "fruit",
+   "shape": "sphere",
+   "radius": 0.24,
+   "mass": 52.1,
+   "position": [
+    54.17,
+    -11.235,
+    4.024
+   ]
+  },
+  {
+   "id": "fruit-tower6",
+   "kind": "fruit",
+   "shape": "sphere",
+   "radius": 0.21,
+   "mass": 34.9,
+   "position": [
+    68.734,
+    20.723,
+    8.994
+   ]
+  },
+  {
+   "id": "fly-tower0-heavy",
+   "kind": "fly",
+   "fly_type": "drifter",
+   "shape": "sphere",
+   "radius": 1.5,
+   "mass": 100000,
+   "position": [
+    -60.0,
+    -27.0,
+    5.0
+   ]
+  },
+  {
+   "id": "fly-tower0-light",
+   "kind": "fly",
+   "fly_type": "thruster",
+   "shape": "sphere",
+   "radius": 0.1,
+   "mass": 4,
+   "position": [
+    -54.0,
+    -23.0,
+    3.6
+   ]
+  },
+  {
+   "id": "fly-tower0-medium",
+   "kind": "fly",
+   "fly_type": "drifter",
+   "shape": "sphere",
+   "radius": 0.3,
+   "mass": 150,
+   "position": [
+    -67.0,
+    -22.0,
+    4.478
+   ]
+  },
+  {
+   "id": "fly-tower1-light",
+   "kind": "fly",
+   "fly_type": "thruster",
+   "shape": "sphere",
+   "radius": 0.13,
+   "mass": 7,
+   "position": [
+    -27.0,
+    -21.0,
+    3.63
+   ]
+  },
+  {
+   "id": "fly-tower1-medium",
+   "kind": "fly",
+   "fly_type": "drifter",
+   "shape": "sphere",
+   "radius": 0.34,
+   "mass": 210,
+   "position": [
+    -40.0,
+    -20.0,
+    3.876
+   ]
+  },
+  {
+   "id": "fly-tower1-tiny",
+   "kind": "fly",
+   "fly_type": "thruster",
+   "shape": "sphere",
+   "radius": 0.07,
+   "mass": 1.5,
+   "position": [
+    -35.0,
+    -22.0,
+    3.57
+   ]
+  },
+  {
+   "id": "fly-tower2-heavy",
+   "kind": "fly",
+   "fly_type": "drifter",
+   "shape": "sphere",
+   "radius": 1.6,
+   "mass": 120000,
+   "position": [
+    -8.0,
+    -29.0,
+    5.1
+   ]
+  },
+  {
+   "id": "fly-tower2-light",
+   "kind": "fly",
+   "fly_type": "thruster",
+   "shape": "sphere",
+   "radius": 0.16,
+   "mass": 10,
+   "position": [
+    -2.0,
+    -25.0,
+    3.66
+   ]
+  },
+  {
+   "id": "fly-tower2-medium",
+   "kind": "fly",
+   "fly_type": "drifter",
+   "shape": "sphere",
+   "radius": 0.38,
+   "mass": 270,
+   "position": [
+    -15.0,
+    -24.0,
+    3.88
+   ]
+  },
+  {
+   "id": "fly-tower3-light",
+   "kind": "fly",
+   "fly_type": "thruster",
+   "shape": "sphere",
+   "radius": 0.19,
+   "mass": 13,
+   "position": [
+    -51.0,
+    -77.0,
+    3.69
+   ]
+  },
+  {
+   "id": "fly-tower3-medium",
+   "kind": "fly",
+   "fly_type": "drifter",
+   "shape": "sphere",
+   "radius": 0.42,
+   "mass": 330,
+   "position": [
+    -38.0,
+    -78.0,
+    3.933
+   ]
+  },
+  {
+   "id": "fly-tower3-tiny",
+   "kind": "fly",
+   "fly_type": "thruster",
+   "shape": "sphere",
+   "radius": 0.07,
+   "mass": 1.5,
+   "position": [
+    -43.0,
+    -76.0,
+    3.57
+   ]
+  },
+  {
+   "id": "fly-tower4-light",
+   "kind": "fly",
+   "fly_type": "thruster",
+   "shape": "sphere",
+   "radius": 0.22,
+   "mass": 16,
+   "position": [
+    -26.0,
+    -78.0,
+    3.72
+   ]
+  },
+  {
+   "id": "fly-tower4-medium",
+   "kind": "fly",
+   "fly_type": "drifter",
+   "shape": "sphere",
+   "radius": 0.46,
+   "mass": 390,
+   "position": [
+    -13.0,
+    -79.0,
+    4.09
+   ]
+  },
+  {
+   "id": "fly-tower5-heavy",
+   "kind": "fly",
+   "fly_type": "drifter",
+   "shape": "sphere",
+   "radius": 1.8,
+   "mass": 150000,
+   "position": [
+    48.0,
+    -12.0,
+    6.8
+   ]
+  },
+  {
+   "id": "fly-tower5-light",
+   "kind": "fly",
+   "fly_type": "thruster",
+   "shape": "sphere",
+   "radius": 0.25,
+   "mass": 19,
+   "position": [
+    44.0,
+    -6.0,
+    5.25
+   ]
+  },
+  {
+   "id": "fly-tower5-medium",
+   "kind": "fly",
+   "fly_type": "drifter",
+   "shape": "sphere",
+   "radius": 0.5,
+   "mass": 450,
+   "position": [
+    43.0,
+    -19.0,
+    5.5
+   ]
+  },
+  {
+   "id": "fly-tower5-tiny",
+   "kind": "fly",
+   "fly_type": "thruster",
+   "shape": "sphere",
+   "radius": 0.07,
+   "mass": 1.5,
+   "position": [
+    45.0,
+    -14.0,
+    5.07
+   ]
+  },
+  {
+   "id": "fly-tower6-light",
+   "kind": "fly",
+   "fly_type": "thruster",
+   "shape": "sphere",
+   "radius": 0.28,
+   "mass": 22,
+   "position": [
+    76.0,
+    31.0,
+    8.67
+   ]
+  },
+  {
+   "id": "fly-tower6-medium",
+   "kind": "fly",
+   "fly_type": "drifter",
+   "shape": "sphere",
+   "radius": 0.54,
+   "mass": 510,
+   "position": [
+    63.0,
+    32.0,
+    7.506
+   ]
+  },
+  {
+   "id": "apple-rolling",
+   "kind": "fruit",
+   "shape": "sphere",
+   "radius": 0.3,
+   "mass": 90.5,
+   "position": [
+    -46,
+    38.6,
+    8.567
+   ]
+  },
+  {
+   "id": "tree-0",
+   "kind": "rigid",
+   "shape": "box",
+   "fixed": true,
+   "size": [
+    0.5,
+    0.5,
+    3.66
+   ],
+   "position": [
+    93.326,
+    -7.557,
+    6.452
+   ],
+   "rotation": [
+    0.867325,
+    0,
+    0,
+    0.497742
+   ],
+   "mass": 1000
+  },
+  {
+   "id": "tree-1",
+   "kind": "rigid",
+   "shape": "box",
+   "fixed": true,
+   "size": [
+    0.5,
+    0.5,
+    4.54
+   ],
+   "position": [
+    89.259,
+    35.198,
+    9.705
+   ],
+   "rotation": [
+    0.37498,
+    0,
+    0,
+    0.927033
+   ],
+   "mass": 1000
+  },
+  {
+   "id": "tree-2",
+   "kind": "rigid",
+   "shape": "box",
+   "fixed": true,
+   "size": [
+    0.5,
+    0.5,
+    3.19
+   ],
+   "position": [
+    83.659,
+    -25.428,
+    6.356
+   ],
+   "rotation": [
+    0.747848,
+    0,
+    0,
+    0.66387
+   ],
+   "mass": 1000
+  },
+  {
+   "id": "tree-3",
+   "kind": "rigid",
+   "shape": "box",
+   "fixed": true,
+   "size": [
+    0.5,
+    0.5,
+    4.28
+   ],
+   "position": [
+    78.272,
+    -33.328,
+    7.501
+   ],
+   "rotation": [
+    -0.527224,
+    0,
+    0,
+    0.849726
+   ],
+   "mass": 1000
+  },
+  {
+   "id": "tree-4",
+   "kind": "rigid",
+   "shape": "box",
+   "fixed": true,
+   "size": [
+    0.5,
+    0.5,
+    4.64
+   ],
+   "position": [
+    74.795,
+    41.662,
+    8.862
+   ],
+   "rotation": [
+    -0.963884,
+    0,
+    0,
+    0.266323
+   ],
+   "mass": 1000
+  },
+  {
+   "id": "tree-5",
+   "kind": "rigid",
+   "shape": "box",
+   "fixed": true,
+   "size": [
+    0.5,
+    0.5,
+    3.22
+   ],
+   "position": [
+    88.589,
+    -40.508,
+    7.913
+   ],
+   "rotation": [
+    -0.989003,
+    0,
+    0,
+    0.147894
+   ],
+   "mass": 1000
+  },
+  {
+   "id": "tree-6",
+   "kind": "rigid",
+   "shape": "box",
+   "fixed": true,
+   "size": [
+    0.5,
+    0.5,
+    3.3
+   ],
+   "position": [
+    97.96,
+    -17.445,
+    6.541
+   ],
+   "rotation": [
+    0.96381,
+    0,
+    0,
+    0.266592
+   ],
+   "mass": 1000
+  },
+  {
+   "id": "tree-7",
+   "kind": "rigid",
+   "shape": "box",
+   "fixed": true,
+   "size": [
+    0.5,
+    0.5,
+    3.78
+   ],
+   "position": [
+    22.797,
+    -84.679,
+    6.067
+   ],
+   "rotation": [
+    -0.941701,
+    0,
+    0,
+    0.336452
+   ],
+   "mass": 1000
+  },
+  {
+   "id": "tree-8",
+   "kind": "rigid",
+   "shape": "box",
+   "fixed": true,
+   "size": [
+    0.5,
+    0.5,
+    3.44
+   ],
+   "position": [
+    97.908,
+    13.818,
+    6.38
+   ],
+   "rotation": [
+    -1.0,
+    0,
+    0,
+    0.000562
+   ],
+   "mass": 1000
+  },
+  {
+   "id": "tree-9",
+   "kind": "rigid",
+   "shape": "box",
+   "fixed": true,
+   "size": [
+    0.5,
+    0.5,
+    3.97
+   ],
+   "position": [
+    -20.495,
+    -94.01,
+    5.927
+   ],
+   "rotation": [
+    0.848732,
+    0,
+    0,
+    0.528824
+   ],
+   "mass": 1000
+  },
+  {
+   "id": "tree-10",
+   "kind": "rigid",
+   "shape": "box",
+   "fixed": true,
+   "size": [
+    0.5,
+    0.5,
+    4.27
+   ],
+   "position": [
+    27.965,
+    -66.462,
+    5.889
+   ],
+   "rotation": [
+    0.989678,
+    0,
+    0,
+    0.14331
+   ],
+   "mass": 1000
+  },
+  {
+   "id": "tree-11",
+   "kind": "rigid",
+   "shape": "box",
+   "fixed": true,
+   "size": [
+    0.5,
+    0.5,
+    3.12
+   ],
+   "position": [
+    20.556,
+    -94.644,
+    5.592
+   ],
+   "rotation": [
+    0.881832,
+    0,
+    0,
+    0.471563
+   ],
+   "mass": 1000
+  },
+  {
+   "id": "tree-12",
+   "kind": "rigid",
+   "shape": "box",
+   "fixed": true,
+   "size": [
+    0.5,
+    0.5,
+    4.55
+   ],
+   "position": [
+    14.506,
+    67.929,
+    8.121
+   ],
+   "rotation": [
+    -0.643022,
+    0,
+    0,
+    0.765848
+   ],
+   "mass": 1000
+  },
+  {
+   "id": "tree-13",
+   "kind": "rigid",
+   "shape": "box",
+   "fixed": true,
+   "size": [
+    0.5,
+    0.5,
+    4.66
+   ],
+   "position": [
+    18.816,
+    97.021,
+    15.158
+   ],
+   "rotation": [
+    0.905526,
+    0,
+    0,
+    0.424291
+   ],
+   "mass": 1000
+  },
+  {
+   "id": "tree-14",
+   "kind": "rigid",
+   "shape": "box",
+   "fixed": true,
+   "size": [
+    0.5,
+    0.5,
+    3.16
+   ],
+   "position": [
+    45.33,
+    -70.881,
+    6.648
+   ],
+   "rotation": [
+    -0.115995,
+    0,
+    0,
+    0.99325
+   ],
+   "mass": 1000
+  },
+  {
+   "id": "tree-15",
+   "kind": "rigid",
+   "shape": "box",
+   "fixed": true,
+   "size": [
+    0.5,
+    0.5,
+    3.91
+   ],
+   "position": [
+    25.752,
+    88.395,
+    12.575
+   ],
+   "rotation": [
+    -0.933032,
+    0,
+    0,
+    0.359794
+   ],
+   "mass": 1000
+  },
+  {
+   "id": "tree-16",
+   "kind": "rigid",
+   "shape": "box",
+   "fixed": true,
+   "size": [
+    0.5,
+    0.5,
+    4.14
+   ],
+   "position": [
+    82.844,
+    50.084,
+    9.676
+   ],
+   "rotation": [
+    -0.879717,
+    0,
+    0,
+    0.475498
+   ],
+   "mass": 1000
+  },
+  {
+   "id": "tree-17",
+   "kind": "rigid",
+   "shape": "box",
+   "fixed": true,
+   "size": [
+    0.5,
+    0.5,
+    4.44
+   ],
+   "position": [
+    97.599,
+    1.242,
+    7.195
+   ],
+   "rotation": [
+    -0.367087,
+    0,
+    0,
+    0.930187
+   ],
+   "mass": 1000
+  },
+  {
+   "id": "tree-18",
+   "kind": "rigid",
+   "shape": "box",
+   "fixed": true,
+   "size": [
+    0.5,
+    0.5,
+    3.41
+   ],
+   "position": [
+    38.614,
+    -86.52,
+    7.356
+   ],
+   "rotation": [
+    -0.358715,
+    0,
+    0,
+    0.933447
+   ],
+   "mass": 1000
+  },
+  {
+   "id": "tree-19",
+   "kind": "rigid",
+   "shape": "box",
+   "fixed": true,
+   "size": [
+    0.5,
+    0.5,
+    4.19
+   ],
+   "position": [
+    30.692,
+    -95.081,
+    6.921
+   ],
+   "rotation": [
+    0.980918,
+    0,
+    0,
+    0.194421
+   ],
+   "mass": 1000
+  },
+  {
+   "id": "tree-20",
+   "kind": "rigid",
+   "shape": "box",
+   "fixed": true,
+   "size": [
+    0.5,
+    0.5,
+    3.97
+   ],
+   "position": [
+    -32.2,
+    -91.903,
+    5.221
+   ],
+   "rotation": [
+    -0.98868,
+    0,
+    0,
+    0.15004
+   ],
+   "mass": 1000
+  },
+  {
+   "id": "tree-21",
+   "kind": "rigid",
+   "shape": "box",
+   "fixed": true,
+   "size": [
+    0.5,
+    0.5,
+    3.91
+   ],
+   "position": [
+    -10.746,
+    -98.891,
+    5.394
+   ],
+   "rotation": [
+    0.975074,
+    0,
+    0,
+    0.22188
+   ],
+   "mass": 1000
+  },
+  {
+   "id": "tree-22",
+   "kind": "rigid",
+   "shape": "box",
+   "fixed": true,
+   "size": [
+    0.5,
+    0.5,
+    3.34
+   ],
+   "position": [
+    95.24,
+    28.219,
+    7.442
+   ],
+   "rotation": [
+    -0.199269,
+    0,
+    0,
+    0.979945
+   ],
+   "mass": 1000
+  },
+  {
+   "id": "tree-23",
+   "kind": "rigid",
+   "shape": "box",
+   "fixed": true,
+   "size": [
+    0.5,
+    0.5,
+    4.25
+   ],
+   "position": [
+    26.346,
+    -76.085,
+    6.548
+   ],
+   "rotation": [
+    0.989432,
+    0,
+    0,
+    0.144995
+   ],
+   "mass": 1000
+  },
+  {
+   "id": "tree-24",
+   "kind": "rigid",
+   "shape": "box",
+   "fixed": true,
+   "size": [
+    0.5,
+    0.5,
+    3.04
+   ],
+   "position": [
+    93.568,
+    -29.179,
+    7.481
+   ],
+   "rotation": [
+    -0.811267,
+    0,
+    0,
+    0.584676
+   ],
+   "mass": 1000
+  },
+  {
+   "id": "tree-25",
+   "kind": "rigid",
+   "shape": "box",
+   "fixed": true,
+   "size": [
+    0.5,
+    0.5,
+    3.11
+   ],
+   "position": [
+    56.849,
+    -78.499,
+    8.241
+   ],
+   "rotation": [
+    -0.960625,
+    0,
+    0,
+    0.277848
+   ],
+   "mass": 1000
+  },
+  {
+   "id": "tree-26",
+   "kind": "rigid",
+   "shape": "box",
+   "fixed": true,
+   "size": [
+    0.5,
+    0.5,
+    4.16
+   ],
+   "position": [
+    84.569,
+    -14.944,
+    6.249
+   ],
+   "rotation": [
+    0.200563,
+    0,
+    0,
+    0.979681
+   ],
+   "mass": 1000
+  }
+ ]
+}

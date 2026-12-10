@@ -1064,6 +1064,14 @@ WAYLAND_DISPLAY= ~/.local/bin/blender --factory-startup --gpu-backend opengl \
   --render runs/<run>/render
 ```
 
+Cycles renders on the NVIDIA GPU with OptiX (CUDA if OptiX is not available; under WSL CUDA
+first, since OptiX fails there at render time) with 64 samples, denoised by OpenImageDenoise
+(albedo and normal passes) on the GPU. Options: `--samples N`, `--optix` / `--cuda` (that
+backend first), `--cpu`, `--no-gpu-denoise` (denoise on the CPU), `--persistent` (keep static
+geometry between frames, a few percent faster), `--resolution W H` (default 1280 720) and
+`--lens MM` for `--camera` (default 32). Each run prints its effective settings
+(`FFT: render settings`).
+
 The water surface of a run can also be built once beforehand, outside Blender (rendering
 only; the physics of the run is not touched). Blender then only loads it per frame; render
 time per frame stays about the same (see docs/INTERFACES.md):
@@ -1239,7 +1247,9 @@ the water animation. Headless simulation uses
 `runs/` (a run of this scene is large). The scene's `water` section can add `"spray"`
 (breakup into droplets and mist, see "Spray and mist") and `"lake_jet_scale"` (factor on the
 lake jets' speeds); top-level `"terrain_options": {"waterfall_drop": 15}` changes the west
-waterfall's 10 m drop (docs/INTERFACES.md).
+waterfall's 10 m drop (docs/INTERFACES.md). `"lake_scale": 0.5` in the same object halves the
+lake's length and width (same depth): the rivers run on to the smaller shore across flat dry
+ground (about 41% of the default seeded water).
 
 The two spray runs of the report are water-only variants of this scene (no bodies, towers or
 flies; 241 frames = 8 s): `scenes/four_rivers_spray_coarse.json` (h = 0.4 m, 400k spray
@@ -1257,6 +1267,21 @@ By default (rendering only) no mist is drawn inside the water and dilute mist fa
 rho_s / (rho_s + 10 kg/m^3); `--no-mist-mask` and `--mist-reference 0` turn these off, and
 `--mist-spread 1` narrows the parcel clouds for close views; see "Mist rendering" in
 `docs/validation/spray_drag/README.md`.
+
+`scenes/four_rivers_village.json` (written by `python3 scripts/make_four_rivers_village.py`
+from `four_rivers.json`) is the final showcase: the lake at `lake_scale` 0.5 ringed by a
+village (`"village"`, docs/INTERFACES.md) of six houses, two stone huts, a short tower, a
+market hall with a well and two stalls, four foot bridges, fences and lamp posts, standing on
+level pads of the terrain, joined by 19 `"roads"` (a promenade round the lake with the market
+square, lanes and spurs to every tower, the meadow street, door paths; paved in the render,
+boulders and grass keep clear), a smaller lake fountain (`lake_jet_ring` 0.8,
+`lake_jet_ring_speed` 0.85) and the fine water of the spray run above (h = 0.3 m, 120 steps/s,
+spray); towers, fruit, flies and trees as in `four_rivers.json`: 71 710 rigid bodies (11 791
+of them the village and its fruit), about 1.9 M water particles, 301 frames. Simulate with
+`FFT_RUNS_DIR=<big disk> build/dev/fft_sim scenes/four_rivers_village.json all` and render
+(in chunks of frames, as above) with `blender --background --factory-startup --python
+scripts/blender_import.py -- <run>/scene.json <run>/animation.json --render <run>/video
+--frames A B --camera 4 -46 15 0 0 3 --lens 35 --sky --resolution 1920 1080`.
 
 Each of the seven brick towers has a fruit on a window sill, and flies of very
 different sizes and weights come for it: light thrusters, medium drifters and,

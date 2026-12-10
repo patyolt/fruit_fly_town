@@ -1,12 +1,14 @@
 #include "fft/io/SceneIO.hpp"
 #include "fft/model/LakeTerrain.hpp"
 #include "fft/model/TowerTown.hpp"
+#include "fft/model/Village.hpp"
 #include "fft/io/FluidSceneIO.hpp"
 #include "fft/io/WaterFrames.hpp"
 #include "fft/model/Simulation.hpp"
 #include <fcntl.h>
 #include <unistd.h>
 #include <ctime>
+#include <iostream>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -238,6 +240,120 @@ void addTowers(Scene& s) {
     for (size_t k = 0; k < parts.timber.size(); ++k) add(parts.timber[k], "t", "tower_wood", wood.density, k);
   }
 }
+
+// Level pads under the village (LakeTerrain::Pad): a building or prop gets its footprint plus a
+// margin (houses 1 m with a 3.5 m apron, props 0.75 m with 1.5 m), a foot bridge none but a
+// small "bank" pad under each abutment, both at the higher bank. Entries with an explicit "z"
+// get none. Returns, per entry, the index of its (first) pad in `pads`, or -1; `owner`: the
+// entry of each added pad.
+constexpr double kPi = 3.14159265358979323846;
+std::vector<int> villagePads(const json& list, std::vector<LakeTerrain::Pad>& pads, std::vector<int>& owner) {
+  if (!list.is_array()) throw std::runtime_error("\"village\" must be a list");
+  std::vector<int> first;
+  for (size_t k = 0; k < list.size(); ++k) {
+    const json& e = list[k];
+    if (e.contains("z")) {
+      first.push_back(-1);
+      continue;
+    }
+    Village::Kind kind = Village::kind(e.at("kind").get<std::string>());
+    const json& p = e.at("position");
+    if (!p.is_array() || p.size() != 2) throw std::runtime_error("village position must be [x, y]");
+    Village::Building building = Village::make(kind, e.value("variant", 0), e.value("parameter", 0.));
+    LakeTerrain::Pad pad;
+    pad.x = p[0].get<double>(), pad.y = p[1].get<double>();
+    pad.yaw = e.value("yaw_degrees", 0.) * kPi / 180;
+    first.push_back(int(pads.size()));
+    if (kind == Village::Kind::FootBridge) {
+      // Abutments: 1.2 m long, beyond the girders' span, at local x = +-(halfX - 0.6).
+      pad.halfX = .6 + .3, pad.halfY = building.halfY + .3, pad.apron = 1.5, pad.bank = true;
+      pad.group = int(k);
+      for (int side : {-1, 1}) {
+        LakeTerrain::Pad abutment = pad;
+        double along = side * (building.halfX - .6);
+        abutment.x += along * std::cos(pad.yaw), abutment.y += along * std::sin(pad.yaw);
+        pads.push_back(abutment), owner.push_back(int(k));
+      }
+      continue;
+    }
+    double margin = Village::isHouse(kind) ? 1 : .75;
+    pad.halfX = building.halfX + margin, pad.halfY = building.halfY + margin;
+    pad.apron = Village::isHouse(kind) ? 3.5 : 1.5;
+    pads.push_back(pad), owner.push_back(int(k));
+  }
+  return first;
+}
+
+// Village buildings and props (Village), one bond group each: house<k> or prop<k>, k = the
+// entry's index in the list. Each stands at "z" if given, else (four_rivers_v1) on its level pad
+// (`pad`: villagePads), else on ground_z. "fruit": n puts a fruit on each of its first n sills.
+void addVillage(Scene& s, const json& list, const std::vector<int>& pad) {
+  Village::addMaterials(s);
+  for (size_t k = 0; k < list.size(); ++k) {
+    const json& e = list[k];
+    Village::Kind kind = Village::kind(e.at("kind").get<std::string>());
+    const json& p = e.at("position");
+    double x = p[0].get<double>(), y = p[1].get<double>();
+    double z = e.contains("z") ? e.at("z").get<double>()
+               : s.lakeTerrain ? (pad[k] >= 0 ? LakeTerrain::pads()[pad[k]].z : LakeTerrain::sample(x, y).bed)
+                               : s.ground_z;
+    double yaw = e.value("yaw_degrees", 0.) * kPi / 180;
+    Village::Building building = Village::make(kind, e.value("variant", 0), e.value("parameter", 0.));
+    std::string group = (Village::isHouse(kind) ? "house" : "prop") + std::to_string(k);
+    for (Body& b : Village::bodies(building, group, {x, y, z}, yaw)) s.bodies.push_back(std::move(b));
+    // Fruit like the showcase's fruit-tower* (0.22 m, 40.1 kg) on the sills, which are made for
+    // a 0.2 m fruit: 2 cm higher, so it rests on the sill.
+    int fruit = e.value("fruit", 0);
+    if (fruit < 0 || size_t(fruit) > building.sills.size())
+      throw std::runtime_error("village entry " + std::to_string(k) + ": \"fruit\" must be 0.." +
+                               std::to_string(building.sills.size()) + " (its sills)");
+    Eigen::Matrix3d turn = Eigen::AngleAxisd(yaw, Vec3::UnitZ()).toRotationMatrix();
+    for (int i = 0; i < fruit; ++i) {
+      Body b;
+      b.id = "fruit-" + group + "-" + std::to_string(i);
+      b.kind = "fruit", b.shape = "sphere", b.radius = .22, b.mass = 40.1;
+      b.position = Vec3(x, y, z) + turn * (building.sills[i].position + Vec3(0, 0, .22 - .2));
+      s.bodies.push_back(b);
+    }
+  }
+}
+
+// "roads": [{"points": [[x, y], ...], "width": w}, ...]
+void readRoads(const json& list, Scene& s) {
+  if (!list.is_array()) throw std::runtime_error("\"roads\" must be a list");
+  for (const json& r : list) {
+    Scene::Road road;
+    road.width = r.value("width", road.width);
+    if (!std::isfinite(road.width) || road.width <= 0) throw std::runtime_error("road width must be positive");
+    for (const json& p : r.at("points")) {
+      if (!p.is_array() || p.size() != 2) throw std::runtime_error("road points must be [x, y]");
+      road.points.push_back({p[0].get<double>(), p[1].get<double>()});
+    }
+    if (road.points.size() < 2) throw std::runtime_error("a road needs at least two points");
+    s.roads.push_back(road);
+  }
+}
+
+std::vector<LakeTerrain::Strip> roadStrips(const Scene& s) {
+  std::vector<LakeTerrain::Strip> out;
+  for (const auto& r : s.roads)
+    for (size_t k = 0; k + 1 < r.points.size(); ++k)
+      out.push_back({r.points[k][0], r.points[k][1], r.points[k + 1][0], r.points[k + 1][1], r.width / 2});
+  return out;
+}
+
+// Pads of a saved run (terrain_options.pads, written by sceneToJson): exact internal values.
+LakeTerrain::Pad readPad(const json& p) {
+  LakeTerrain::Pad pad;
+  pad.x = p.at("centre").at(0), pad.y = p.at("centre").at(1), pad.yaw = p.value("yaw", 0.);
+  pad.halfX = p.at("half_size").at(0), pad.halfY = p.at("half_size").at(1);
+  pad.apron = p.value("apron", pad.apron), pad.bank = p.value("bank", false), pad.group = p.value("group", -1);
+  return pad;
+}
+json padToJson(const LakeTerrain::Pad& pad) {
+  return {{"centre", {pad.x, pad.y}}, {"yaw", pad.yaw}, {"half_size", {pad.halfX, pad.halfY}},
+          {"apron", pad.apron},       {"bank", pad.bank}, {"group", pad.group}};
+}
 }  // namespace
 
 // ---------------------------------------------------------------- scene files
@@ -247,7 +363,7 @@ Scene parseScene(const json& j, const std::string& directory) {
     if (j.at("terrain") != "four_rivers_v1") throw std::runtime_error("Unknown terrain preset");
     s.lakeTerrain = true;
   }
-  double waterfallDrop = 10;
+  double waterfallDrop = 10, lakeScale = 1;
   if (j.contains("terrain_options")) {
     if (!s.lakeTerrain) throw std::runtime_error("terrain_options requires four_rivers_v1 terrain");
     const auto& options = j.at("terrain_options");
@@ -259,9 +375,26 @@ Scene parseScene(const json& j, const std::string& directory) {
     }
     if (!std::isfinite(waterfallDrop) || waterfallDrop < 6 || waterfallDrop > 20)
       throw std::runtime_error("terrain_options.waterfall_drop must be within 6..20 metres");
+    if (options.contains("lake_scale")) {
+      if (!options.at("lake_scale").is_number())
+        throw std::runtime_error("terrain_options.lake_scale must be a number");
+      lakeScale = options.at("lake_scale").get<double>();
+    }
+    if (!std::isfinite(lakeScale) || lakeScale < .4 || lakeScale > 1)
+      throw std::runtime_error("terrain_options.lake_scale must be within 0.4..1");
   }
+  if (j.contains("roads")) readRoads(j.at("roads"), s);
+  std::vector<LakeTerrain::Pad> pads;
+  if (j.contains("terrain_options") && j.at("terrain_options").contains("pads"))
+    for (const json& p : j.at("terrain_options").at("pads")) pads.push_back(readPad(p));
+  size_t explicitPads = pads.size();
+  std::vector<int> villagePad, padOwner;
+  if (j.contains("village")) villagePad = villagePads(j.at("village"), pads, padOwner);
   // Set before water parsing, tower construction or validation can sample terrain.
-  if (s.lakeTerrain) LakeTerrain::setWaterfallDrop(waterfallDrop);
+  if (s.lakeTerrain) {
+    LakeTerrain::setWaterfallDrop(waterfallDrop), LakeTerrain::setLakeScale(lakeScale);
+    LakeTerrain::setSites(pads, roadStrips(s));
+  }
   readSettings(j.value("settings", json::object()), s);
   // Water: the fluid-scene format inline, or the path of a fluid scene file (relative to the
   // scene file). Its time settings and gravity are replaced by the scene's.
@@ -275,6 +408,30 @@ Scene parseScene(const json& j, const std::string& directory) {
   for (const auto& [name, m] : materials.items()) s.materials[name] = readMaterial(m);
   for (const auto& o : j.at("bodies")) s.bodies.push_back(readBody(o));
   if (j.value("towers", false)) addTowers(s);
+  if (j.contains("village")) addVillage(s, j.at("village"), villagePad);
+  if (s.lakeTerrain && !pads.empty()) {
+    // Tell the scene author about pads that could not be made level (water, towers) and about
+    // the trees whose trunk stands on a pad or its apron (the ground moved under them).
+    const auto& resolved = LakeTerrain::pads();
+    for (size_t k = 0; k < resolved.size(); ++k) {
+      if (resolved[k].level) continue;
+      std::cerr << "Warning: level pad " << k;
+      if (k >= explicitPads) std::cerr << " (village entry " << padOwner[k - explicitPads] << ")";
+      std::cerr << " at (" << resolved[k].x << ", " << resolved[k].y << ") is not level (off by up to "
+                << (resolved[k].error > 1e6 ? std::string("a wet cell") : std::to_string(resolved[k].error) + " m")
+                << "): keep its rectangle 3.5 m from water (bridge abutments 1.5 m) and 15 m from the tower centres\n";
+    }
+    for (const Body& b : s.bodies) {
+      if (b.id.rfind("tree-", 0) != 0) continue;
+      for (size_t k = 0; k < resolved.size(); ++k) {
+        const auto& pad = resolved[k];
+        double dx = b.position.x() - pad.x, dy = b.position.y() - pad.y, c = std::cos(pad.yaw), n = std::sin(pad.yaw);
+        double u = std::max(0., std::abs(dx * c + dy * n) - pad.halfX), v = std::max(0., std::abs(dy * c - dx * n) - pad.halfY);
+        if (std::hypot(u, v) < pad.apron + .5)
+          std::cerr << "Warning: " << b.id << " stands on level pad " << k << " or its apron; remove or move it\n";
+      }
+    }
+  }
   s.validate();
   for (auto& b : s.bodies) b.rotation.normalize();
   return s;
@@ -288,8 +445,24 @@ json sceneToJson(const Scene& s) {
   json j = {{"schema_version", 1}, {"settings", settingsToJson(s)}, {"physical_materials", materials}, {"bodies", bodies}};
   if (s.lakeTerrain) {
     j["terrain"] = "four_rivers_v1";
-    if (LakeTerrain::waterfallDrop() != 10)
-      j["terrain_options"] = {{"waterfall_drop", LakeTerrain::waterfallDrop()}};
+    json options = json::object();
+    if (LakeTerrain::waterfallDrop() != 10) options["waterfall_drop"] = LakeTerrain::waterfallDrop();
+    if (LakeTerrain::lakeScale() != 1) options["lake_scale"] = LakeTerrain::lakeScale();
+    if (!LakeTerrain::pads().empty()) {  // the village's pads, as the saved bodies stand on them
+      json pads = json::array();
+      for (const auto& pad : LakeTerrain::pads()) pads.push_back(padToJson(pad));
+      options["pads"] = pads;
+    }
+    if (!options.empty()) j["terrain_options"] = options;
+  }
+  if (!s.roads.empty()) {
+    json roads = json::array();
+    for (const auto& r : s.roads) {
+      json points = json::array();
+      for (const auto& p : r.points) points.push_back({p[0], p[1]});
+      roads.push_back({{"points", points}, {"width", r.width}});
+    }
+    j["roads"] = roads;
   }
   if (s.water) j["water"] = fluidSceneToJson(*s.water);  // inline, so the file is self-contained
   return j;
