@@ -14,10 +14,13 @@
 
 namespace fft_view {
 struct WorldView {
-  int colorBy = 0;  // 0 = speed, 1 = density error
-  bool showWater = true, showWalls = false, showBodyParticles = false;
+  int colorBy = 0;  // 0 = speed, 1 = density error, 2 = one colour
+  bool showWater = true, showSpray = true, showWalls = false, showBodyParticles = false;
   double spacing = .05;          // particle spacing of the water drawn (radius = spacing / 2)
+  double pointScale = 1;         // replay at reduced detail: larger points, so the lake looks filled
   fft::WaterFrame lastWater;     // what is drawn now (for the statistics)
+  size_t waterPoints = 0, sprayPoints = 0;  // the point clouds' sizes (see pointCloud)
+  int drawnColor = -1;           // colorBy of the water's colour quantity
 
   static Eigen::MatrixXd matrix(const std::vector<float>& xyz) {
     Eigen::MatrixXd m(xyz.size() / 3, 3);
@@ -30,19 +33,59 @@ struct WorldView {
     return m;
   }
 
-  // The water of one frame. The block preview of the edited scene is hidden from then on.
-  void drawWater(const fft::WaterFrame& f) {
-    lastWater = f;
+  // Points as a Polyscope point cloud that is kept between frames: registered again only when the
+  // count grows or shrinks by a lot; in between the unused points repeat the last one (drawn on
+  // top of it). Returns the cloud and the point count it is padded to.
+  static polyscope::PointCloud* pointCloud(const std::string& name, const std::vector<float>& xyz, size_t& padded) {
+    size_t n = std::max<size_t>(1, xyz.size() / 3);
+    bool fits = polyscope::hasPointCloud(name) && n <= padded && n >= padded * 4 / 5;
+    if (!fits) padded = n + n / 10;
+    std::vector<glm::vec3> p(padded);
+    for (size_t i = 0; i < padded; ++i) {
+      size_t k = 3 * std::min(i, xyz.size() / 3 - 1);
+      p[i] = xyz.empty() ? glm::vec3(0) : glm::vec3(xyz[k], xyz[k + 1], xyz[k + 2]);
+    }
+    if (!fits) return polyscope::registerPointCloud(name, p);
+    polyscope::PointCloud* cloud = polyscope::getPointCloud(name);
+    cloud->updatePointPositions(p);
+    return cloud;
+  }
+
+  // The water of one frame: the liquid particles and the spray parcels (white, droplets and mist).
+  // The block preview of the edited scene is hidden from then on.
+  void drawWater(fft::WaterFrame f) {
+    lastWater = std::move(f);
+    const fft::WaterFrame& w = lastWater;
     if (polyscope::hasSurfaceMesh("water (start)")) polyscope::getSurfaceMesh("water (start)")->setEnabled(false);
-    auto* cloud = polyscope::registerPointCloud("water", matrix(f.xyz));
-    cloud->setPointRadius(spacing / 2, false);
-    cloud->setEnabled(showWater);
-    std::vector<double> value(f.size());
-    for (size_t i = 0; i < f.size(); ++i) value[i] = colorBy == 0 ? f.speedOf(i) : f.densityErrorOf(i);
-    auto* q = cloud->addScalarQuantity(colorBy == 0 ? "speed (m/s)" : "density error", value);
-    q->setColorMap(colorBy == 0 ? "blues" : "coolwarm");
-    if (colorBy == 1) q->setMapRange({-.05, .05});  // blue: 5% too thin, red: 5% too dense
-    q->setEnabled(true);
+    auto* cloud = pointCloud("water", w.xyz, waterPoints);
+    cloud->setPointRadius(spacing / 2 * pointScale, false);
+    cloud->setEnabled(showWater && w.size() > 0);
+    if (colorBy == 2) {
+      cloud->setPointColor({.2f, .45f, .75f});
+      if (auto* q = cloud->getQuantity("water colour")) q->setEnabled(false);
+    } else {
+      std::vector<float> value(waterPoints);
+      for (size_t i = 0; i < waterPoints; ++i) {
+        size_t k = std::min(i, w.size() - 1);
+        value[i] = w.size() == 0 ? 0 : colorBy == 0 ? w.speedOf(k) : w.densityErrorOf(k);
+      }
+      auto* q = dynamic_cast<polyscope::PointCloudScalarQuantity*>(cloud->getQuantity("water colour"));
+      if (q && colorBy == drawnColor) {
+        q->updateData(value);  // same quantity: only the values are uploaded
+      } else {                 // a new cloud, or the colouring changed
+        q = cloud->addScalarQuantity("water colour", value);
+        q->setColorMap(colorBy == 0 ? "blues" : "coolwarm");
+        // Fixed ranges, so the colours mean the same in every frame: still water mid blue (the range starts at
+        // -2 m/s), dark blue 4 m/s or more; density: blue 5% too thin, red 5% too dense.
+        q->setMapRange(colorBy == 0 ? std::pair<double, double>{-2, 4} : std::pair<double, double>{-.05, .05});
+        q->setEnabled(true);
+        drawnColor = colorBy;
+      }
+    }
+    auto* spray = pointCloud("spray", w.parcelXyz, sprayPoints);
+    spray->setPointRadius(spacing / 4, false);
+    spray->setPointColor({.92f, .95f, 1});
+    spray->setEnabled(showWater && showSpray && w.parcels() > 0);
   }
 
   // Live: the basin's wall particles (fixed) and the bodies' surface particles in the water.
@@ -93,14 +136,19 @@ struct WorldView {
     redraw |= ImGui::RadioButton("Water colour by speed", colorBy == 0) && (colorBy = 0, true);
     ImGui::SameLine();
     redraw |= ImGui::RadioButton("by density error", colorBy == 1) && (colorBy = 1, true);
+    ImGui::SameLine();
+    redraw |= ImGui::RadioButton("plain", colorBy == 2) && (colorBy = 2, true);
+    if (colorBy == 0) ImGui::TextDisabled("speed: light blue still, dark blue 4 m/s or more");
     if (colorBy == 1) ImGui::TextDisabled("rho / rho0 - 1: blue -5%% (too thin), white 0, red +5%% (squeezed)");
     redraw |= ImGui::Checkbox("Show water", &showWater);
+    ImGui::SameLine();
+    redraw |= ImGui::Checkbox("spray", &showSpray);
     ImGui::SameLine();
     redraw |= ImGui::Checkbox("wall particles", &showWalls);
     ImGui::SameLine();
     redraw |= ImGui::Checkbox("body particles", &showBodyParticles);
     ImGui::TextDisabled("Body particles: how rigid bodies near the water and soft fruit take part in it.");
-    if (redraw && lastWater.size() > 0) drawWater(lastWater);
+    if (redraw && lastWater.size() > 0) drawWater(fft::WaterFrame(lastWater));
     if (redraw && sim && sim->water) drawCoupling(*sim->water->solver);
     if (redraw && !sim) {
       if (polyscope::hasPointCloud("water: wall particles")) polyscope::getPointCloud("water: wall particles")->setEnabled(showWalls);
@@ -109,8 +157,8 @@ struct WorldView {
     if (lastWater.size() > 0) {
       double sum = 0, worst = 0;
       for (size_t i = 0; i < lastWater.size(); ++i) sum += lastWater.densityErrorOf(i), worst = std::max(worst, double(std::abs(lastWater.densityErrorOf(i))));
-      ImGui::Text("Water: %zu particles shown, density error mean %+.2f%%, worst %.1f%%", lastWater.size(),
-                  100 * sum / double(lastWater.size()), 100 * worst);
+      ImGui::Text("Water: %zu particles shown, density error mean %+.2f%%, worst %.1f%%; %zu spray parcels", lastWater.size(),
+                  100 * sum / double(lastWater.size()), 100 * worst, lastWater.parcels());
     }
   }
 };

@@ -161,13 +161,20 @@ inline void rebuild(const fft::Scene& s) {
 // Move the registered structures to the bodies' current poses (and sizes, for shrinking fruit).
 // The basin's boxes are drawn once (rebuild); a soft fruit is drawn by its mesh (world_view.hpp)
 // once that exists, so its sphere is hidden then.
-inline void update(const fft::Scene& s) {
-  for (const BoxGroup& g : boxGroups) polyscope::getSurfaceMesh(g.name)->updateVertexPositions(groupVertices(s, g));
-  for (const auto& b : s.bodies) {
-    if (b.kind == "basin") continue;
+// moved (replay): per body whether it changed; only those bodies and the groups holding one are
+// sent to Polyscope again (resting towers stay as they are).
+inline void update(const fft::Scene& s, const std::vector<char>* moved = nullptr) {
+  auto changed = [&](size_t i) { return !moved || (*moved)[i]; };
+  for (const BoxGroup& g : boxGroups)
+    if (std::any_of(g.bodies.begin(), g.bodies.end(), changed))
+      polyscope::getSurfaceMesh(g.name)->updateVertexPositions(groupVertices(s, g));
+  for (size_t i = 0; i < s.bodies.size(); ++i) {
+    const fft::Body& b = s.bodies[i];
+    if (b.kind == "basin" || !changed(i)) continue;
     if (b.shape == "box" && !b.bond_group.empty()) continue;  // moved with its group's mesh
     if (b.shape == "box") {
       polyscope::getSurfaceMesh(b.id)->updateVertexPositions(boxVertices(b));
+      polyscope::getSurfaceMesh(b.id)->setEnabled(!b.removed);  // not spawned yet (or eaten): hidden
     } else {
       Eigen::MatrixXd p = b.position.transpose();
       auto* cloud = polyscope::getPointCloud(b.id);

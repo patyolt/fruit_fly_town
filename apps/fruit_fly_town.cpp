@@ -104,6 +104,7 @@ struct App {
   fft::Scene scene;         // the edited start state; the simulation runs on its own copy
   std::vector<Vec3> euler;  // per-body rotation shown in the editor, in degrees
   char bodySearch[64] = "";  // Bodies panel: show only ids containing this
+  bool bodiesOpen = true;    // the Bodies panel starts open (not with --replay: 70 000 bodies cost time every frame)
 
   // Polyscope playback
   std::optional<fft::Simulation> sim;  // created on the first Play or Step
@@ -788,11 +789,8 @@ struct App {
       ImGui::BeginDisabled(selectedRun.empty());
       if (ImGui::Button("Replay the selected run")) {
         fs::path dir = runs / selectedRun;
-        fft::Scene s = fft::loadScene((dir / "scene.json").string());
-        std::ifstream in(dir / "animation.json");
-        nlohmann::json animation = nlohmann::json::parse(in);
         playing = false;
-        r.open(s, animation["frames"], dir, selectedRun, dir / "water.bin");
+        r.open(fft::loadScene((dir / "scene.json").string()), dir);
         replayView.loadCamera();
       }
       ImGui::EndDisabled();
@@ -807,6 +805,30 @@ struct App {
       return;
     }
     replayView.panel([&] { return fs::path(runSaved ? savedRunDir : saveCurrentRun()); });
+  }
+
+  // fft_app --replay: the run's scene becomes the edited scene (not drawn for editing), and the
+  // run opens in the replay, playing and looping, with the mouse camera on the whole lake.
+  void startReplay(const fs::path& dir, int waterDetail) {
+    scenePath = dir / "scene.json";
+    scene = fft::loadScene(scenePath.string());
+    euler.clear();
+    for (const auto& b : scene.bodies) euler.push_back(toEuler(b.rotation));
+    bodiesOpen = false;
+    fft_view::Replay& r = replayView.replay;
+    r.water.setStride(waterDetail);
+    r.open(scene, dir);
+    replayView.loadCamera();
+    replayView.video.camera.mode = fft_view::CameraRig::Free;
+    r.playing = r.loop = true;
+    startView();
+  }
+  // From the south-east, looking at the centre of the lake (z up): the whole scene in view.
+  static void startView() {
+    auto [lo, hi] = polyscope::state::boundingBox;
+    float size = std::max(10.f, std::max(hi.x - lo.x, hi.y - lo.y));
+    glm::vec3 centre((lo.x + hi.x) / 2, (lo.y + hi.y) / 2, 0);
+    fft_view::applyShot(centre + glm::vec3(.65f, -.65f, .42f) * size, centre, 45);
   }
 
   // Called by Polyscope once per drawn frame.
@@ -829,7 +851,7 @@ struct App {
       if (ImGui::CollapsingHeader("Settings")) settingsUi(changed);
       if (ImGui::CollapsingHeader("Materials")) materialsUi(changed);
       if (ImGui::CollapsingHeader("Water")) waterUi(changed);
-      if (ImGui::CollapsingHeader("Bodies", ImGuiTreeNodeFlags_DefaultOpen)) bodiesUi(changed);
+      if (ImGui::CollapsingHeader("Bodies", bodiesOpen ? ImGuiTreeNodeFlags_DefaultOpen : 0)) bodiesUi(changed);
       if (changed) {
         if (replayView.replay.active) replayView.close();  // editing the scene ends a replay
         resetPlayback();
@@ -838,7 +860,7 @@ struct App {
 
       ImGui::SeparatorText("Renderer");
       renderUi();
-      if ((sim && (sim->water || sim->soft)) || (replayView.replay.active && replayView.replay.water))
+      if ((sim && (sim->water || sim->soft)) || (replayView.replay.active && replayView.replay.water.has()))
         if (ImGui::CollapsingHeader("Water and soft fruit (live)", ImGuiTreeNodeFlags_DefaultOpen)) liveWaterUi();
       ImGui::SeparatorText("Runs");
       runsUi();
@@ -853,13 +875,103 @@ struct App {
 };
 }  // namespace
 
-int main(int argc, char** argv) {
-  if (argc > 2) {
-    std::cerr << "Usage: fft_app [scene.json]\n";
-    return 2;
+namespace {
+// fft_app --replay RUN --replay-benchmark N: shows N frames from the start (0: the whole run), one
+// after the other, with the fixed start view, then prints how long each part took and exits.
+// Runs without a window (Polyscope's EGL backend) when it can.
+struct ReplayBenchmark {
+  int frames = -1;  // < 0: off
+  fs::path screenshot;
+  int phase = 0;    // 0: wait for the water in memory, 1: playing, 2: done
+  int done = 0;
+  std::chrono::steady_clock::time_point opened, started, previous;
+  double sum[5] = {}, max[5] = {};  // bodies, meshes, water read, water draw, whole drawn frame
+
+  void tick(App& app) {
+    using Clock = std::chrono::steady_clock;
+    auto ms = [](Clock::time_point a, Clock::time_point b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
+    fft_view::Replay& r = app.replayView.replay;
+    r.playing = false;
+    auto now = Clock::now();
+    if (phase == 0) {
+      if (r.water.has() && r.water.stride() > 1 && r.water.preloaded() < r.water.frames()) return;
+      if (r.water.stride() > 1) std::printf("water in memory %.1f s after the start (detail 1/%d)\n", ms(opened, now) / 1000, r.water.stride());
+      std::printf("view for Blender: %s (window %dx%d, vertical fov %.1f deg)\n", fft_view::ReplayView::blenderCamera().c_str(),
+                  polyscope::view::windowWidth, polyscope::view::windowHeight, polyscope::view::getVerticalFieldOfViewDegrees());
+      if (frames == 0 || frames > r.last()) frames = r.last();
+      phase = 1, started = previous = now;
+      r.show(0);
+      return;
+    }
+    if (phase != 1) return;
+    double whole = ms(previous, now);
+    previous = now;
+    if (done > 0) {  // the frame shown last time has been drawn now
+      const auto& t = r.timing;
+      double part[5] = {t.bodies, t.meshes, t.waterRead, t.waterDraw, whole};
+      for (int i = 0; i < 5; ++i) sum[i] += part[i], max[i] = std::max(max[i], part[i]);
+    }
+    if (done == frames / 2 && !screenshot.empty()) {
+      polyscope::ScreenshotOptions options;
+      options.transparentBackground = false;
+      polyscope::screenshot(screenshot.string(), options);
+      started += Clock::now() - now, previous = Clock::now();  // not counted
+    }
+    if (done == frames) {
+      double seconds = ms(started, now) / 1000;
+      const char* names[] = {"bodies (poses applied)", "meshes (boxes to Polyscope)", "water read", "water draw (to Polyscope)",
+                             "whole frame (incl. render + UI)"};
+      std::printf("replay benchmark: %d frames of %s, %zu water points + %zu spray drawn (detail 1/%d), window %dx%d\n", frames,
+                  r.label.c_str(), r.world.lastWater.size(), r.world.lastWater.parcels(), std::max(1, r.water.stride()),
+                  polyscope::view::windowWidth, polyscope::view::windowHeight);
+      for (int i = 0; i < 5; ++i) std::printf("  %-32s mean %7.2f ms   max %7.2f ms\n", names[i], sum[i] / frames, max[i]);
+      std::printf("  achieved %.1f frames/s (real time: %.0f)\n", frames / seconds, r.fps());
+      std::fflush(stdout);
+      phase = 2;
+      polyscope::unshow();
+      return;
+    }
+    r.show(r.frame + 1);
+    ++done;
   }
+};
+
+int usage() {
+  std::cerr << "Usage: fft_app [scene.json]\n"
+               "       fft_app --replay RUN [--water-detail K] [--replay-benchmark N [--screenshot FILE.png]]\n"
+               "  RUN: a run folder (scene.json, animation.json, water.bin) or a name under runs/\n"
+               "  K: draw every K-th water particle (1, 2, 4, 8, 16; default 8)\n"
+               "  N: play N frames (0: the whole run) with a fixed camera, print the timing, exit\n";
+  return 2;
+}
+}  // namespace
+
+int main(int argc, char** argv) {
   App app;
-  app.scenePath = fs::absolute(argc == 2 ? fs::path(argv[1]) : root / "scenes" / "contact_lab.json");
+  fs::path scenePath = root / "scenes" / "contact_lab.json", replayRun;
+  int waterDetail = 8;
+  ReplayBenchmark benchmark;
+  for (int i = 1; i < argc; ++i) {
+    std::string a = argv[i];
+    bool hasValue = i + 1 < argc;
+    if (a == "--replay" && hasValue) replayRun = argv[++i];
+    else if (a == "--water-detail" && hasValue) waterDetail = std::atoi(argv[++i]);
+    else if (a == "--replay-benchmark" && hasValue) benchmark.frames = std::atoi(argv[++i]);
+    else if (a == "--screenshot" && hasValue) benchmark.screenshot = argv[++i];
+    else if (a.starts_with("-") || i != 1 || argc != 2) return usage();
+    else scenePath = a;
+  }
+  if ((benchmark.frames >= 0 || !benchmark.screenshot.empty()) && replayRun.empty()) return usage();
+  if (waterDetail < 1 || waterDetail > 16 || benchmark.frames < -1) return usage();
+  if (!replayRun.empty()) {  // a folder anywhere, else a name under runs/
+    if (!fs::is_directory(replayRun) && fs::is_directory(runs / replayRun)) replayRun = runs / replayRun;
+    replayRun = fs::absolute(replayRun);
+    if (!fs::exists(replayRun / "scene.json") || !fs::exists(replayRun / "animation.json")) {
+      std::cerr << "Not a run (needs scene.json and animation.json): " << replayRun << '\n';
+      return usage();
+    }
+  }
+  app.scenePath = fs::absolute(scenePath);
   try {
     polyscope::options::programName = "Fruit Fly Town";
     polyscope::view::upDir = polyscope::UpDir::ZUp;
@@ -870,10 +982,35 @@ int main(int argc, char** argv) {
       glfwInitHint(GLFW_PLATFORM, GLFW_PLATFORM_X11);
     }
 #endif
-    polyscope::init();
-    app.load();
-    polyscope::state::userCallback = [&] { app.ui(); };
+    if (benchmark.frames >= 0) {  // as fast as it goes, without a window if possible
+      polyscope::options::maxFPS = -1;
+      polyscope::options::enableVSync = false;
+      polyscope::options::usePrefsFile = false;
+      polyscope::view::windowWidth = 1920, polyscope::view::windowHeight = 1080;
+      try {
+        polyscope::init("openGL3_egl");
+      } catch (const std::exception& e) {
+        std::cerr << "No EGL (" << e.what() << "): benchmark in a window\n";
+        polyscope::init();
+      }
+    } else {
+      polyscope::init();
+    }
+    if (replayRun.empty()) {
+      app.load();
+    } else {
+      benchmark.opened = std::chrono::steady_clock::now();
+      app.startReplay(replayRun, waterDetail);
+      std::printf("opened %s in %.1f s\n", replayRun.c_str(),
+                  std::chrono::duration<double>(std::chrono::steady_clock::now() - benchmark.opened).count());
+      std::fflush(stdout);
+    }
+    polyscope::state::userCallback = [&] {
+      if (benchmark.frames >= 0) benchmark.tick(app);
+      app.ui();
+    };
     polyscope::show();
+    if (benchmark.frames >= 0) polyscope::shutdown();  // before the EGL context goes away
   } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
     return 1;
