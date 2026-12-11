@@ -22,6 +22,10 @@ Simulation::Simulation(Scene s, std::string m) : world(std::move(s)), module(std
     }
   }
 
+  // A body with a spawn time is out of the simulation until then (step 7).
+  for (size_t i = 0; i < world.bodies.size(); ++i)
+    if (world.bodies[i].spawn_time > 0) pending.emplace_back(i, world.bodies[i]), world.bodies[i].removed = true;
+
   if (module == "all" || module == "deformable") {
     soft = std::make_unique<SoftFruits>(world);
     if (soft->fruits.empty()) soft.reset();
@@ -56,6 +60,25 @@ void Simulation::step() {
   }
   if (soft) soft->updateStandIns(world);
   ++steps;
+  for (auto it = pending.begin(); it != pending.end();)
+    if (time() >= it->second.spawn_time - 1e-9) spawn(it->first, it->second), it = pending.erase(it);
+    else ++it;
+}
+
+// The body appears as it is in the scene. A soft fruit gets its mesh now (and SoftFruits, if
+// it is the first one) and is coupled with the water from now on.
+void Simulation::spawn(size_t i, const Body& body) {
+  world.bodies[i] = body;
+  if (module != "all" && module != "deformable") return;
+  bool created = !soft;
+  if (created) soft = std::make_unique<SoftFruits>(world);  // no other soft fruit is in the simulation
+  else soft->add(world, i);
+  if (soft->fruits.empty() || soft->fruits.back().body != i) {  // not a soft fruit
+    if (created) soft.reset();
+    return;
+  }
+  soft->updateStandIns(world);
+  if (water) water->addFruit(soft->fruits.back().mesh);
 }
 
 // The output frames (fps) never change the physics step. A frame at time `seconds` shows

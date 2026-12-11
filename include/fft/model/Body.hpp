@@ -28,6 +28,11 @@ struct Body {
   std::string bond_group;       // boxes of one group touching each other are bonded with mortar
                                 // (Scene::bond_strength > 0, BondNetwork); empty: no bonds
   std::string fly_type = "thruster";  // flies only: thruster | drifter (FlyController)
+  double spawn_time = 0;        // s: the body exists from this time on (Simulation); before it, it
+                                // is out of the simulation like a removed one. 0: from the start
+  bool super = false;           // fruit only: seen by every fly at any distance and always its
+                                // target (FlyController); eaten whole by the first fly in reach,
+                                // which grows to Scene::super_fly_radius (FruitInteraction)
   bool removed = false;         // runtime only (not saved): an eaten fruit, out of the simulation:
                                 // no gravity, motion or contacts, invisible to flies and the viewer
   bool soft = false;            // runtime only: the stand-in of a soft (FEM) fruit (SoftFruits):

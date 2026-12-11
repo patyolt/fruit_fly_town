@@ -72,6 +72,10 @@ std::vector<FlyController::Seen> FlyController::see(const Scene& s, const Body& 
   std::vector<Seen> seen;
   for (const Body& fruit : s.bodies) {
     if (fruit.kind != "fruit" || fruit.removed || !(fruit.radius > kEdibleRadius + 1e-9)) continue;
+    if (fruit.super) {  // seen at any distance, exactly
+      seen.push_back({fruit.id, fruit.position, fruit.radius, true, true});
+      continue;
+    }
     double distance = (fruit.position - fly.position).norm();
     if (distance > s.fly_vision_range) continue;  // too far: invisible
     if (distance <= s.fly_clear_range) {           // close: exact
@@ -91,19 +95,22 @@ std::vector<FlyController::Seen> FlyController::see(const Scene& s, const Body& 
 
 void FlyController::step(Scene& s, double dt) {
   for (Body& fly : s.bodies) {
-    if (fly.kind != "fly" || fly.fixed) continue;
+    if (fly.kind != "fly" || fly.fixed || fly.removed) continue;  // removed: not spawned yet
     Memory& m = memoryOf(fly);
     std::vector<Seen> seen = see(s, fly);
 
     // Target: the nearest seen fruit, but keep the current one unless another is clearly nearer
-    // (noisy glimpses would otherwise make it switch back and forth).
+    // (noisy glimpses would otherwise make it switch back and forth). A super fruit (the nearest,
+    // if there are several) always wins.
     auto distance = [&](const Seen& f) { return (f.position - fly.position).norm(); };
-    const Seen *current = nullptr, *nearest = nullptr;
+    const Seen *current = nullptr, *nearest = nullptr, *super = nullptr;
     for (const Seen& f : seen) {
       if (f.id == m.target) current = &f;
       if (!nearest || distance(f) < distance(*nearest)) nearest = &f;
+      if (f.super && (!super || distance(f) < distance(*super))) super = &f;
     }
     const Seen* target = current && !(nearest && distance(*nearest) < kSwitch * distance(*current)) ? current : nearest;
+    if (super) target = super;
     std::string targetId = target ? target->id : "";
     if (targetId != m.target) m.integral.setZero(), m.stuckTime = 0;  // a new goal
     m.target = targetId;

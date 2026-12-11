@@ -1,4 +1,5 @@
 #include "fft/interactions/DeformableContact.hpp"
+#include "fft/model/LakeTerrain.hpp"
 #include <cmath>
 #include <limits>
 namespace fft {
@@ -31,6 +32,10 @@ bool DeformableContact::find(const Vec3& p, Hit& hit) const {
   if (p.z() < groundZ) consider(Vec3::UnitZ(), groundZ - p.z(), Vec3::Zero(), -1, -1);
   Vec3 normal;
   double depth;
+  if (terrain) {  // distance below the triangle's plane, as RigidBodySolver's ground
+    depth = (LakeTerrain::surfaceAt(p.x(), p.y(), normal) - p.z()) * normal.z();
+    if (depth > 0) consider(normal, depth, Vec3::Zero(), -1, -1);
+  }
   for (const SolidBox& box : solids)
     if (insideBox(box, p, normal, depth)) consider(normal, depth, Vec3::Zero(), -1, -1);
   for (size_t k = 0; k < plates.size(); ++k)

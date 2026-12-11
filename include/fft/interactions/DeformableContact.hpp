@@ -5,7 +5,8 @@
 #include <vector>
 namespace fft {
 
-// What a deformable body's vertices can touch: the ground plane, static axis-aligned boxes
+// What a deformable body's vertices can touch: the ground plane (and, with `terrain`, the
+// showcase terrain's collision mesh, the surface the rigid bodies stand on), static axis-aligned boxes
 // (basin walls, buildings), moving contact plates with prescribed motion, and rigid boxes and
 // spheres (Body). The solvers ask it for the obstacle a predicted vertex position lies in:
 // DeformableSolver turns every such contact into a velocity constraint of its implicit solve,
@@ -45,6 +46,10 @@ class DeformableContact {
   Vec3 rigidImpulse() const { return fromRigid; }    // on the deformable, from rigid bodies (N s)
   Vec3 staticImpulse() const { return fromStatic; }  // from the ground and static boxes (N s)
   Vec3 plateImpulse() const { return fromPlates; }   // from the contact plates (N s)
+
+  // The ground is also the showcase terrain (LakeTerrain::surfaceAt): a vertex below a triangle's
+  // plane touches it along the triangle's normal, like the plane z = groundZ (Scene::lakeTerrain).
+  bool terrain = false;
 
  private:
   double groundZ;

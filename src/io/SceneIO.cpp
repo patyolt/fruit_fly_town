@@ -79,6 +79,7 @@ void readSettings(const json& p, Scene& s) {
   s.fly_vision_noise = p.value("fly_vision_noise", s.fly_vision_noise);
   s.bite_rate = p.value("bite_rate", s.bite_rate);
   s.bite_distance = p.value("bite_distance", s.bite_distance);
+  s.super_fly_radius = p.value("super_fly_radius", s.super_fly_radius);
   s.fruit_mesh_refinement = p.value("fruit_mesh_refinement", s.fruit_mesh_refinement);
   s.fruit_mesh_layers = p.value("fruit_mesh_layers", s.fruit_mesh_layers);
   s.water_on_gpu = p.value("water_on_gpu", s.water_on_gpu);
@@ -138,6 +139,8 @@ Body readBody(const json& o) {
   b.fixed = o.value("fixed", b.fixed);
   b.bond_group = o.value("bond_group", b.bond_group);
   b.fly_type = o.value("fly_type", b.fly_type);
+  b.spawn_time = o.value("spawn_time", b.spawn_time);
+  b.super = o.value("super", b.super);
   return b;
 }
 
@@ -165,6 +168,7 @@ json settingsToJson(const Scene& s) {
           {"fly_vision_noise", s.fly_vision_noise},
           {"bite_rate", s.bite_rate},
           {"bite_distance", s.bite_distance},
+          {"super_fly_radius", s.super_fly_radius},
           {"fruit_mesh_refinement", s.fruit_mesh_refinement},
           {"fruit_mesh_layers", s.fruit_mesh_layers},
           {"water_on_gpu", s.water_on_gpu}};
@@ -211,6 +215,8 @@ json bodyToJson(const Body& b) {
   if (!b.material.empty()) o["material"] = b.material;
   if (b.kind == "fly") o["fly_type"] = b.fly_type;
   if (!b.bond_group.empty()) o["bond_group"] = b.bond_group;
+  if (b.spawn_time > 0) o["spawn_time"] = b.spawn_time;
+  if (b.super) o["super"] = true;
   return o;
 }
 

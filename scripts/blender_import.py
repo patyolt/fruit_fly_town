@@ -105,7 +105,8 @@ for b in scene_data['bodies']:
 def key(obj, b, s, frame):
     obj.location = s['position']
     obj.rotation_quaternion = s['rotation']
-    obj.scale = (s['radius'],) * 3 if b['shape'] == 'sphere' else b['size']
+    # radius 0: eaten, or not spawned yet (spawn_time): a box is hidden by scale 0 as well
+    obj.scale = (s['radius'],) * 3 if b['shape'] == 'sphere' else (b['size'] if s['radius'] > 0 else (0, 0, 0))
     for path in ('location', 'rotation_quaternion', 'scale'):
         obj.keyframe_insert(path, frame=frame)
 

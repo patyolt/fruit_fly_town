@@ -27,6 +27,8 @@ void validateBody(const Body& b, const Scene& s) {
   require(finite(b.static_friction) && b.static_friction >= b.friction, id + ": static_friction must be >= friction");
   require(b.restitution >= 0 && b.restitution <= 1, id + ": restitution must be in [0, 1]");
   require(nonNegative(b.rolling_resistance), id + ": rolling_resistance must be >= 0");
+  require(nonNegative(b.spawn_time), id + ": spawn_time must be >= 0");
+  require(!b.super || b.kind == "fruit", id + ": only a fruit can be super");
   require(b.kind != "fly" || b.fly_type == "thruster" || b.fly_type == "drifter", id + ": fly_type must be thruster or drifter");
   if (!b.material.empty() && std::holds_alternative<DeformableMaterial>(s.materials.at(b.material)))
     require(b.kind == "fruit" && b.shape == "sphere", id + ": a DEFORMABLE material is for soft fruit: kind fruit, shape sphere");
@@ -42,7 +44,7 @@ void Scene::validate() const {
   require(nonNegative(bond_strength), "bond_strength must be >= 0");
   require(rigid_substeps >= 1 && rigid_substeps <= 16, "rigid_substeps must be in [1, 16]");
   require(solver_iterations >= 1 && solver_iterations <= 100, "Contact iterations must be in [1, 100]");
-  require(nonNegative(bite_rate) && nonNegative(bite_distance), "Invalid bite parameters");
+  require(nonNegative(bite_rate) && nonNegative(bite_distance) && positive(super_fly_radius), "Invalid bite parameters");
   require(positive(drifter_damping), "Drifter damping must be > 0");
   require(nonNegative(drifter_thrust) && nonNegative(thruster_min_thrust) && thruster_max_thrust >= thruster_min_thrust &&
               finite(thruster_max_thrust) && positive(thruster_flap_interval),

@@ -18,7 +18,10 @@ namespace fft {
 // Two soft fruits do not touch each other (no deformable-deformable contact).
 class SoftFruits {
  public:
-  explicit SoftFruits(Scene& scene);
+  explicit SoftFruits(Scene& scene);  // every soft fruit not removed (add)
+  // Body i becomes a soft fruit (if it is one: kind "fruit", DEFORMABLE material); false if not.
+  // Also used for a fruit that appears later (Body::spawn_time, Simulation).
+  bool add(Scene& scene, size_t i);
 
   struct Fruit {
     size_t body;           // index of the stand-in in Scene::bodies

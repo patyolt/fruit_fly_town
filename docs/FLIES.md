@@ -41,7 +41,9 @@ decides what it actually perceives of each fruit (`FlyController::see`), by the 
   shrinks. Inside 1 m the position is exact.
 - **Moving fruit.** A fruit seen exactly in two consecutive steps also gives its velocity
   (difference of the positions). Both controllers use it to follow moving fruit.
-- **Gone.** Eaten fruit (section 7) is not seen.
+- **Gone.** Eaten fruit (section 7) is not seen, nor a body before its `spawn_time`.
+- **Super fruit** (`"super": true`): every fly sees it at any distance, exactly (no vision range,
+  no noise).
 - **Reproducible.** Every fly has its own random generator, seeded from its id.
 - **No occlusion.** A fly sees through walls; it only learns about obstacles by bumping into
   them (section 4).
@@ -51,6 +53,8 @@ decides what it actually perceives of each fruit (`FlyController::see`), by the 
 - **Target:** the nearest perceived fruit. A fly keeps its current target unless another fruit
   is nearer than 75 % of its distance; otherwise noisy glimpses would make it switch back and
   forth.
+  While a super fruit exists (spawned, not eaten) it is every fly's target (the nearest one if
+  there are several), whatever else it sees; once it is eaten the rule above applies again.
 - **Goal:** the point of the biting zone around the fruit that is **closest to the fly**, at the
   distance `r_fruit + r_fly + bite_distance/2` from the fruit's centre (biting reach is
   `r_fruit + r_fly + bite_distance`), but at least 45° above the fruit. Two flies coming from
@@ -176,6 +180,12 @@ fruit is out of the simulation:
 
 It stays in the body list (a runtime flag, not saved in the scene file), so ids and indices do
 not change.
+
+A **super fruit** is not bitten down: the first fly within biting reach (the nearest, if several
+reach it in the same step) eats it whole in that step (removed as above) and becomes a large fly:
+its radius becomes `super_fly_radius` (default 2 m) if it was smaller, its mass grows with the
+volume (constant density), id, type, position and velocity stay; it is lifted if it would now
+reach into the ground or terrain. The animation's per-frame radius shows the growth.
 
 ## 8. Parameters
 

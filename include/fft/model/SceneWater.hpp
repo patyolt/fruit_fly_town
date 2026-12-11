@@ -25,6 +25,7 @@ class SceneWater {
   // then the water and the coupled bodies correct each other.
   void step(Scene& scene, SoftFruits* fruits, double dt);
   void removeFruit(size_t index) { solver->removeDeformable(index); }  // an eaten soft fruit
+  void addFruit(const DeformableBody& mesh) { solver->addDeformable(mesh); }  // a soft fruit that appeared
   void scaleFruit(size_t index, double factor) { solver->scaleDeformable(index, factor); }
 
   FluidScene setup;  // the scene's water section as the solver was built from it

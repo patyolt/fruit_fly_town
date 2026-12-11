@@ -3,12 +3,13 @@
 
     python3 scripts/make_four_rivers_village.py
 
-Reads scenes/four_rivers.json and keeps its towers, fruit, flies, trees and settings (frames,
-fps). Adds "terrain_options": {"lake_scale": 0.5}, a "village" (fft::Village entries) and its
+Reads scenes/four_rivers.json and keeps its towers, fruit, flies, trees and settings (fps).
+Adds "terrain_options": {"lake_scale": 0.5}, a "village" (fft::Village entries) and its
 "roads", and sets the water for the smaller lake: the lake fountain's ring of jets closer in and
 slower (lake_jet_ring 0.8, lake_jet_ring_speed 0.85), finer water (smoothing radius 0.3 m,
 epsilon scaled with 1/h^2, steps of 1/120 s) and spray. The pine trees are asserted to stand
-clear of the village.
+clear of the village. 45 s (FRAMES); a light drifter by the market (BAZAAR_FLY) and the soft
+super fruit thrown in at 20 s over a stone hut into the lake (SUPER_FRUIT, check_super).
 
 The village is a promenade: a ring path 4.5 m outside the shore with four foot bridges, a market
 square with a hall, a well and two stalls on the east shore, houses and huts in a loose ring with
@@ -71,6 +72,29 @@ RIVERS = {  # upstream direction u, channel half-width (west: the outlet below t
 }
 MOUTH_T = {"west": 21.8, "north": 15.5, "northeast": 17.3, "southeast": 17.9}   # at lake_scale 0.5
 WEST_POOL_T, WEST_POOL_R = 65.0, 8.0   # plunge pool; rocky gorge for t > 56
+
+# The super fruit: a soft ball (radius 1 m) thrown in at 20 s from 30 m above the low hills north
+# of the lake. It bounces on the north-west shore (its first rebound arc over a stone hut, the
+# second impact beyond it, the third on the promenade), hops into the lake and is every fly's
+# target from the moment it appears (docs/FLIES.md). Start and velocity were tuned in runs
+# without water (village_review/SUPER_FRUIT_TEST); SUPER_TRACK is the ground track measured there
+# (start, the centre at the three impacts, where it lands in the lake) and SUPER_ARC the first
+# rebound (centre height at impact 1, then the apex: m along the track from impact 1, height).
+SUPER_MATERIAL = {"type": "DEFORMABLE", "density": 700.0, "youngs_modulus": 1.0e6, "poisson_ratio": 0.3,
+                  "damping": 0.0, "friction": 0.5}
+SUPER_FRUIT = {"id": "super-fruit", "kind": "fruit", "shape": "sphere", "material": "super_fruit_flesh",
+               "radius": 1.0, "position": [-17.44, 67.48, 31.7], "velocity": [-0.489, -13.991, -8.0],
+               "spawn_time": 20.0, "super": True}
+SUPER_TRACK = [(-17.44, 67.48), (-18.3, 42.8), (-15.4, 25.2), (-13.9, 14.9), (-12.7, 7.3)]
+SUPER_ARC = (2.6, 9.0, 10.5)
+SUPER_HUT = (-17.9, 33.8, -80.0)   # stone hut (variant 0) under the first rebound: x, y, yaw
+SUPER_HUT_BASE, HUT_HEIGHT = 0.77, 3.7   # its level pad's height (measured), roof top above it
+BALL_CLEAR = 2.5    # m from the ball's surface to every other entry, trees and the hut's walls
+# A light drifter (it eats the stall fruit and only nudges the stalls; 150 kg pushed a stall's roof
+# 0.2 m) by the south-east foot bridge, in sight of the market stalls' fruit
+BAZAAR_FLY = {"id": "fly-bazaar", "kind": "fly", "fly_type": "drifter", "shape": "sphere", "radius": 0.2,
+              "mass": 44, "position": [19.5, -8.5, 3.0]}
+FRAMES = 1351       # 45 s at 30 fps: the super fruit is eaten at about 38 s, the grown fly gets 7 s
 
 
 def bend(t):
@@ -728,6 +752,70 @@ def in_corridor(margin):
     return lambda x, y: seg_dist(x, y, c0[0], c0[1], c1[0], c1[1]) < FRUIT_HALF + margin
 
 
+def in_ball_path(margin):
+    return lambda x, y: polyline_dist(x, y, SUPER_TRACK) < SUPER_FRUIT["radius"] + BALL_CLEAR + margin
+
+
+def check_super(v, trees, vision):
+    """The super fruit's path: every entry but the hut, and every tree trunk, BALL_CLEAR m from the
+    ball's surface along the whole track (plan view, so also in the air); the hut across the first
+    rebound arc with 1.5 m between the ball's bottom and its roof top and the second impact at
+    least 3 m beyond it; the landing in the lake 8 m or more from the fountain's centre jet (the
+    ring of jets stands at 5.2 m); the bazaar fly within sight of a stall's fruit."""
+    fail = []
+    r = SUPER_FRUIT["radius"]
+    out = {"gap": 1e9}
+    hut = None
+    for i, (e, m) in enumerate(zip(v.entries, v.meta)):
+        if m.get("super_hut"):
+            hut = m["poly"]
+            continue
+        g = polyline_gap(m["poly"], SUPER_TRACK)
+        if m["yard"]:
+            g = min(g, polyline_gap(m["yard"], SUPER_TRACK))
+        out["gap"] = min(out["gap"], g - r)
+        if g - r < BALL_CLEAR:
+            fail.append("%d %s (%.1f, %.1f) only %.1f m from the super fruit" % (i, e["kind"], e["position"][0], e["position"][1], g - r))
+    for x, y, name in trees:
+        g = polyline_dist(x, y, SUPER_TRACK) - 0.25 - r
+        if g < BALL_CLEAR:
+            fail.append("%s only %.1f m from the super fruit" % (name, g))
+    # the hut across the first rebound arc (impact 1 -> impact 2)
+    (ax, ay), (bx, by) = SUPER_TRACK[1], SUPER_TRACK[2]
+    length = math.hypot(bx - ax, by - ay)
+    ux, uy = (bx - ax) / length, (by - ay) / length
+    along = [(px - ax) * ux + (py - ay) * uy for px, py in hut]
+    side = (SUPER_HUT[0] - ax) * -uy + (SUPER_HUT[1] - ay) * ux
+    z0, sa, za = SUPER_ARC
+    top = SUPER_HUT_BASE + HUT_HEIGHT
+    s0, s1 = min(along) - r, max(along) + r   # the ball is over the roof while its centre is within r
+    out["roof"] = min(za - (za - z0) * ((s0 + (s1 - s0) * k / 50 - sa) / sa) ** 2 for k in range(51)) - r - top
+    out["beyond"] = min(math.hypot(bx - px, by - py) for px, py in boundary(hut, 0.1))
+    if abs(side) > 1.5:
+        fail.append("the super fruit's track passes %.1f m beside the hut's centre" % side)
+    if out["roof"] < 1.5:
+        fail.append("the super fruit clears the hut's roof by only %.1f m" % out["roof"])
+    if out["beyond"] < 3.0 or max(along) > length:
+        fail.append("the super fruit lands only %.1f m beyond the hut" % out["beyond"])
+    lx, ly = SUPER_TRACK[-1]
+    out["centre"] = math.hypot(lx, ly)
+    if shore_gap(lx, ly) > -1.0 or out["centre"] < 8.0:
+        fail.append("the super fruit lands at (%.1f, %.1f): not in the lake or within 8 m of the centre jet" % (lx, ly))
+    if shore_gap(*SUPER_TRACK[0]) < 20:
+        fail.append("the super fruit starts within 20 m of the lake")
+    # the bazaar fly: a stall's fruit (within 0.8 m of the stall's centre) in sight, nothing under it
+    fx, fy = BAZAAR_FLY["position"][:2]
+    out["stall"] = min(math.hypot(fx - e["position"][0], fy - e["position"][1]) for e in v.entries if e["kind"] == "market_stall")
+    if out["stall"] + 0.8 > vision - 2:
+        fail.append("the bazaar fly is %.1f m from the nearest stall (vision %g m)" % (out["stall"], vision))
+    for i, m in enumerate(v.meta):
+        if point_in_poly((fx, fy), m["poly"]) or min(seg_dist(fx, fy, a[0], a[1], b[0], b[1]) for a, b in zip(m["poly"], m["poly"][1:] + m["poly"][:1])) < 1.0:
+            fail.append("the bazaar fly starts on entry %d" % i)
+    if fail:
+        raise SystemExit("the super fruit / bazaar fly violate constraints:\n  " + "\n  ".join(fail))
+    return out
+
+
 def near_bridge(v, r):
     return lambda x, y: any(math.hypot(x - e["position"][0], y - e["position"][1]) < footprint(e)[0] / 2 + r
                             for e in v.entries if e["kind"] == "foot_bridge")
@@ -759,6 +847,10 @@ def promenade():
     lanes = [(lane_e, 3.5, -1, 12.0, 10.0), (NORTH_EAST_LANE, 3.0, -1, 14.0, 6.0)]
     # houses in a loose ring outside the path
     idx = place_sites(v)
+    # the stone hut the super fruit jumps (no fruit on its sill: nothing draws flies there early)
+    idx.append(len(v.entries))
+    v.add(HUT, SUPER_HUT[0], SUPER_HUT[1], SUPER_HUT[2], variant=0)
+    v.meta[-1]["super_hut"] = True
     # one lane past the south-east doors and the short tower to the meadow
     w = 3.0
     h1, h2 = (v.entries[idx[k]] for k in SE_HOUSES)
@@ -790,7 +882,7 @@ def promenade():
     for i in idx:
         v.door_path(i)
     # lamps on the land side of the path (ring runs counter-clockwise: right = outside)
-    skip = [in_corridor(1.0), near_bridge(v, 2.0)]
+    skip = [in_corridor(1.0), near_bridge(v, 2.0), in_ball_path(3.0)]
     v.lamps(ring, 3.0, -1, spacing=15.0, start=4.0, skip=skip)
     for pts, w, side, spacing, start in lanes:
         v.lamps(pts, w, side, spacing=spacing, start=start, skip=skip, water=4.5)
@@ -812,7 +904,7 @@ def build_scene(base, v):
         if k == "terrain":
             scene["terrain_options"] = {"lake_scale": S}
         if k == "settings":
-            scene[k] = dict(val, timestep=1 / 120)
+            scene[k] = dict(val, timestep=1 / 120, frames=FRAMES)
         if k == "water":
             scene[k] = dict(val, material=dict(val["material"], smoothing_radius=H),
                             tuning=dict(val["tuning"], epsilon=1500 * (0.1 / H) ** 2), **WATER)
@@ -828,7 +920,8 @@ def build_scene(base, v):
             raise SystemExit("the village crowds %s at (%.1f, %.1f)" % (body["id"], x, y))
     scene["village"] = v.entries
     scene["roads"] = v.roads
-    scene["bodies"] = scene.pop("bodies")
+    scene["physical_materials"] = {"super_fruit_flesh": SUPER_MATERIAL}
+    scene["bodies"] = scene.pop("bodies") + [BAZAAR_FLY, SUPER_FRUIT]
     return scene
 
 
@@ -837,6 +930,8 @@ def main():
         base = json.load(f)
     v = promenade()
     stats = v.check()
+    trees = [(b["position"][0], b["position"][1], b["id"]) for b in base["bodies"] if b["id"].startswith("tree-")]
+    sup = check_super(v, trees, base["settings"]["fly_vision_range"])
     scene = build_scene(base, v)
     out = os.path.join(ROOT, "scenes", "four_rivers_village.json")
     with open(out, "w") as f:
@@ -848,6 +943,9 @@ def main():
     print("%s: %s; min clearance tower %.1f, river %.1f, shore %.1f, between %.1f, corridor %.1f"
           % (os.path.relpath(out, ROOT), ", ".join("%s %d" % kv for kv in sorted(counts.items())),
              stats["tower"], stats["river"], stats["shore"], stats["between"], stats["corridor"]))
+    print("super fruit: %.1f m from every other entry, clears the hut's roof by %.1f m, lands %.1f m beyond "
+          "it, ends %.1f m from the lake centre; bazaar fly %.1f m from a stall"
+          % (sup["gap"], sup["roof"], sup["beyond"], sup["centre"], sup["stall"]))
 
 
 if __name__ == "__main__":

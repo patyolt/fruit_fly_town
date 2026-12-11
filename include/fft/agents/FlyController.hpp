@@ -8,7 +8,8 @@ namespace fft {
 // Steers every fly (Body::kind == "fly") toward fruit. Per fly, every step:
 //  1. seeing filter: which fruit the fly sees and where (exact close up, noisy further away,
 //     not at all beyond the vision range; see see()),
-//  2. target: the nearest seen fruit (kept unless another is clearly nearer), aiming at a point
+//  2. target: a super fruit (Body::super) whenever one is seen, else
+//     the nearest seen fruit (kept unless another is clearly nearer), aiming at a point
 //     inside biting reach; nothing seen: search in an outward spiral with a random wander; stuck
 //     (far from the goal but hardly moving: an obstacle in the way): climb 1 m, then try again,
 //  3. controller (Body::fly_type):
@@ -28,11 +29,12 @@ class FlyController {
     Vec3 position;
     double radius;
     bool exact;  // within the clear range: true position, updated every step
+    bool super = false;  // a super fruit (Body::super)
   };
   // The seeing filter of fly `fly`: every fruit (kind "fruit", not eaten) within
   // fly_vision_range; within fly_clear_range its true position, beyond it a noisy position
   // (standard deviation fly_vision_noise per metre beyond the clear range) that is re-drawn
-  // only every glance (kGlance s) and held in between.
+  // only every glance (kGlance s) and held in between. A super fruit: always, exactly.
   std::vector<Seen> see(const Scene& scene, const Body& fly);
 
  private:

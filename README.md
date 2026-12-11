@@ -166,18 +166,24 @@ smaller until they are eaten.
 - **Soft fruit**: a body of kind `fruit` whose material is DEFORMABLE is a tet-mesh ball
   (`fruit_mesh_refinement`, `fruit_mesh_layers`; default 127 vertices, 560 tets) stepped by the
   corotational FEM of `fft_deform`. Its mass comes from the material's density.
+- **`spawn_time`** (s, any body): it appears only then, at its scene position and velocity (a
+  soft fruit gets its mesh and water coupling then). **`super`** (fruit): every fly sees it from
+  anywhere and goes for it; the first fly to reach it eats it whole and grows to
+  `super_fly_radius` (docs/FLIES.md).
 
 **One step** (`Simulation::step`, every part exactly one timestep long):
 1. flies choose their thrust;
 2. rigid bodies: gravity, contacts with each other, the ground and the basin's walls (the basin's
    boxes join the rigid bodies as fixed boxes);
-3. soft fruit: one FEM step each, with contacts against the ground, the basin and the rigid
-   bodies near it (two-way: a crate landing on a fruit squashes it and is pushed back);
+3. soft fruit: one FEM step each, with contacts against the ground (on the showcase also the
+   terrain's collision mesh), the basin and the rigid bodies near it (two-way: a crate landing
+   on a fruit squashes it and is pushed back);
 4. water: the fountain pumps, then PBF with the soft fruit and the rigid bodies near the water,
    two-way (buoyancy, splashes, drag);
 5. biting: fruit near a fly shrinks; a soft fruit scales its whole mesh down, mass following
    (`DeformableBody::scale`); an eaten fruit leaves the simulation and the water;
 6. each soft fruit's stand-in body (what flies and the rigid parts see) follows its mesh.
+7. bodies whose `spawn_time` has come appear.
 
 **Rigid bodies in the water** may be spheres or boxes (planks, crates). Which ones take part
 is decided every step like a broad phase: bodies whose bounding box overlaps the water region
@@ -258,6 +264,26 @@ the physics.
 - **Replay the selected run**: a saved run, chosen in the Runs list (`runs/<date_time>/`; save
   one with Save run, or use `fft_sim`).
 - **Back to editing** leaves the replay. Editing the scene also ends it.
+- From the terminal: `build/dev/fft_app --replay RUN` opens a run folder anywhere on disk (or a
+  name under `runs/`) straight in the replay, playing and looping, with the mouse camera on the
+  whole scene (its scene becomes the edited scene). `--water-detail K` draws every K-th water
+  particle (1, 2, 4, 8, 16; default 8, with larger points so the lake stays filled; the panel's
+  **Water detail** changes it, full detail is for stills). Below full detail the whole run's
+  water is loaded into memory in the background (the panel shows the progress), so playing only
+  hands points to the GPU. Spray parcels are drawn as small white points.
+  The panel shows the drawn fps, how many run frames per second are shown (playing follows the
+  wall clock and skips frames when drawing is slower) and the milliseconds per shown frame.
+  `--replay-benchmark N` (0: the whole run) shows N frames one after the other with the fixed
+  start view, without a window (EGL), prints the time of each part and exits
+  (`--screenshot FILE.png` saves the middle frame). On the RTX 5080 laptop the 10 s four-rivers
+  village run (71 710 bodies, 1.9 million water particles) opens in about 25 s (mostly
+  parsing the 970 MB animation.json; 2.5 GB RAM) and then plays its 301 frames at about 110 fps
+  at the default detail (9 ms per frame: 6 ms box meshes of the collapsing towers, 1.4 ms water)
+  and about 38 fps at full detail (26 ms), i.e. faster than real time in both (1920×1080).
+- **Print this view for Blender** prints the current view as `--camera X Y Z TX TY TZ --lens MM`
+  for `scripts/blender_import.py` (target: where the view meets z = 0, else 30 m ahead; the lens
+  gives Blender's 36 mm-wide frame the window's horizontal field of view), with the frame number
+  and time, and appends it to the run's `blender_cameras.txt`.
 
 **Timeline:** Play/Pause, `|<` (start), `<` `>` (one frame), Loop, the Frame slider (drag to
 scrub), Speed (0.1–4×). Eaten fruit disappears at the moment it was eaten.
@@ -1270,14 +1296,28 @@ rho_s / (rho_s + 10 kg/m^3); `--no-mist-mask` and `--mist-reference 0` turn thes
 
 `scenes/four_rivers_village.json` (written by `python3 scripts/make_four_rivers_village.py`
 from `four_rivers.json`) is the final showcase: the lake at `lake_scale` 0.5 ringed by a
-village (`"village"`, docs/INTERFACES.md) of six houses, two stone huts, a short tower, a
+village (`"village"`, docs/INTERFACES.md) of six houses, three stone huts, a short tower, a
 market hall with a well and two stalls, four foot bridges, fences and lamp posts, standing on
-level pads of the terrain, joined by 19 `"roads"` (a promenade round the lake with the market
+level pads of the terrain, joined by 20 `"roads"` (a promenade round the lake with the market
 square, lanes and spurs to every tower, the meadow street, door paths; paved in the render,
 boulders and grass keep clear), a smaller lake fountain (`lake_jet_ring` 0.8,
 `lake_jet_ring_speed` 0.85) and the fine water of the spray run above (h = 0.3 m, 120 steps/s,
-spray); towers, fruit, flies and trees as in `four_rivers.json`: 71 710 rigid bodies (11 791
-of them the village and its fruit), about 1.9 M water particles, 301 frames. Simulate with
+spray); towers, fruit, flies and trees as in `four_rivers.json`, plus a light drifter by the
+south-east foot bridge (`fly-bazaar`) that eats the market stalls' fruit, and the **super
+fruit** (`super-fruit`): a soft ball of radius 1 m (`super_fruit_flesh`: E 1 MPa, ν 0.3,
+700 kg/m³, no damping; 2.56 t) thrown in at 20 s from 30 m above the valley north of the lake
+(14 m/s south, 8 m/s down). It bounces three times on the north-west shore, squashed to about
+half its height at the first impact, its first rebound clearing the third stone hut (which
+stands there for it) by about 4 m; it hops off the promenade into the lake at about 27.5 s,
+and from 20 s on every fly goes for it; the one that eats it grows to 2 m (docs/FLIES.md). The
+generator asserts its track's clearances (2.5 m to every building, fence, lamp and bridge, the
+hut's roof, the landing 8 m or more from the fountain's centre). 71 922 rigid bodies (12 001
+of them the village and its fruit), about 1.9 M water particles, 1351 frames (45 s). Measured in the full run (RTX 5080 laptop,
+10 cores, 5 h, 46 GB on disk, 43 GB of it water.bin): splash at 27.5 s, the ball floats 10–13 m
+from the centre jet and is eaten in one bite at 37.0 s by `fly-bazaar`, which grows from 0.2
+to 2 m radius. Known flaw: small light bodies that float onto a fountain jet (a plank of a
+broken foot bridge at 40.0 s, the nearly eaten apple at 44.6 s) are shot away at 90–200 m/s.
+Simulate with
 `FFT_RUNS_DIR=<big disk> build/dev/fft_sim scenes/four_rivers_village.json all` and render
 (in chunks of frames, as above) with `blender --background --factory-startup --python
 scripts/blender_import.py -- <run>/scene.json <run>/animation.json --render <run>/video

@@ -44,6 +44,7 @@ struct Scene {
   bool enable_biting = true;
   double bite_rate = .06;        // m/s, fruit radius lost while bitten
   double bite_distance = .15;    // m, extra reach beyond fruit + fly radius
+  double super_fly_radius = 2;   // m, a fly that ate a super fruit (Body::super) grows to this
 
   // Soft fruit: a body of kind "fruit" whose material is DEFORMABLE is a tet-mesh ball
   // (TetMesh::sphere(radius, refinement, layers)) stepped by FEM (SoftFruits).

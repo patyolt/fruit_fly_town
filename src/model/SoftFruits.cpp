@@ -5,24 +5,28 @@
 namespace fft {
 
 SoftFruits::SoftFruits(Scene& scene) {
-  for (size_t i = 0; i < scene.bodies.size(); ++i) {
-    Body& b = scene.bodies[i];
-    if (b.kind != "fruit" || b.material.empty() || b.removed) continue;
-    const auto* material = std::get_if<DeformableMaterial>(&scene.materials.at(b.material));
-    if (!material) continue;
-    DeformableBody mesh(TetMesh::sphere(b.radius, scene.fruit_mesh_refinement, scene.fruit_mesh_layers), *material);
-    // The mesh in the body's pose, with its velocity (spin: v + w x r).
-    Eigen::Matrix3d R = b.rotation.toRotationMatrix();
-    for (size_t v = 0; v < mesh.x.size(); ++v) {
-      Vec3 r = R * mesh.x[v];
-      mesh.x[v] = b.position + r;
-      mesh.v[v] = b.velocity + b.angular_velocity.cross(r);
-    }
-    b.soft = true;
-    b.mass = mesh.totalMass();  // the material's density decides the mass
-    fruits.push_back({i, std::move(mesh), b.radius});
-  }
+  for (size_t i = 0; i < scene.bodies.size(); ++i)
+    if (!scene.bodies[i].removed) add(scene, i);
   updateStandIns(scene);
+}
+
+bool SoftFruits::add(Scene& scene, size_t i) {
+  Body& b = scene.bodies[i];
+  if (b.kind != "fruit" || b.material.empty()) return false;
+  const auto* material = std::get_if<DeformableMaterial>(&scene.materials.at(b.material));
+  if (!material) return false;
+  DeformableBody mesh(TetMesh::sphere(b.radius, scene.fruit_mesh_refinement, scene.fruit_mesh_layers), *material);
+  // The mesh in the body's pose, with its velocity (spin: v + w x r).
+  Eigen::Matrix3d R = b.rotation.toRotationMatrix();
+  for (size_t v = 0; v < mesh.x.size(); ++v) {
+    Vec3 r = R * mesh.x[v];
+    mesh.x[v] = b.position + r;
+    mesh.v[v] = b.velocity + b.angular_velocity.cross(r);
+  }
+  b.soft = true;
+  b.mass = mesh.totalMass();  // the material's density decides the mass
+  fruits.push_back({i, std::move(mesh), b.radius});
+  return true;
 }
 
 void SoftFruits::step(Scene& scene, const std::vector<SolidBox>& obstacles, double dt) {
@@ -42,6 +46,7 @@ void SoftFruits::step(Scene& scene, const std::vector<SolidBox>& obstacles, doub
       if ((blo.array() <= hi.array() + reach).all() && (bhi.array() >= lo.array() - reach).all()) near.push_back(int(i));
     }
     DeformableContact contacts(scene.ground_z, obstacles, scene.bodies, false, {}, &near);
+    contacts.terrain = scene.lakeTerrain;
     DeformableSolver{}.step(f.mesh, dt, scene.gravity, {}, &contacts);
     lastContactImpulse += contacts.rigidImpulse() + contacts.staticImpulse();
   }

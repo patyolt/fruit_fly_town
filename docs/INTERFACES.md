@@ -13,7 +13,8 @@ timestep), enable_fly,
 fly_vision_range, fly_clear_range, fly_vision_noise (see docs/FLIES.md), enable_biting, drifter_thrust, drifter_damping (PID damping ratio, lower = more drift),
 thruster_min_thrust, thruster_max_thrust (thrust as multiples of a
 fly's weight), thruster_flap_interval (s), bite_rate,
-bite_distance, fruit_mesh_refinement (0–3, default 1) and fruit_mesh_layers (1–6, default 3)
+bite_distance, super_fly_radius (m, default 2: a fly that eats a super fruit grows to it),
+fruit_mesh_refinement (0–3, default 1) and fruit_mesh_layers (1–6, default 3)
 (the tet mesh of soft fruit), water_on_gpu (default true). `water` (optional): the scene's
 water, in the fluid-scene format below, inline or as the path of a fluid scene file relative to
 the scene file; its fps, timestep, gravity and ground_z are replaced by the scene's. Written
@@ -29,7 +30,15 @@ material, kind (rigid/fruit/fly), shape (box/sphere), position, rotation, size (
 box dimensions), radius, mass, fixed, friction, static_friction, restitution,
 rolling_resistance (default 0 = off; spheres only), fly_type (flies: thruster | drifter, default
 thruster), velocity,
-angular_velocity. `friction` is the kinetic (sliding) Coulomb coefficient, `static_friction`
+angular_velocity, spawn_time (s, default 0; written only when > 0), super (fruit only, default
+false; written only when true). A body with `spawn_time` > 0 does not exist before that time (no
+gravity, motion or contacts, not seen by flies, not bitten, not coupled to water, radius 0 and no
+soft mesh in the animation); at the end of the first step whose time is >= spawn_time it appears
+with its scene position, rotation, velocity and angular velocity (a soft fruit gets its mesh and
+water coupling only then). A **super** fruit is seen by every fly at any distance, exactly, and is
+every fly's target while it exists; the first fly within biting reach (the nearest, if several
+in one step) eats it whole in that step and grows to `super_fly_radius` if smaller (mass scaled
+with the volume, lifted out of the ground if needed). `friction` is the kinetic (sliding) Coulomb coefficient, `static_friction`
 the static (sticking) one, `static_friction >= friction`; when `static_friction` is missing
 it equals `friction` (older files). A RIGID material overrides the body's
 friction/static_friction/restitution/rolling_resistance (not the mass: a body's `mass` is always
@@ -46,9 +55,11 @@ material references are rejected by `Scene::validate()`.
 
 `schema_version`, `fps`, `timestep`, `module`, `frames`. Each frame has `frame`, `time`
 (the simulated time it shows) and `bodies` with id, position, rotation, radius and mass (a soft
-fruit: its stand-in, the centre of mass and the bitten radius; radius 0 once eaten). With soft
+fruit: its stand-in, the centre of mass and the bitten radius; radius 0 once eaten, and for
+any body, a box too, before its `spawn_time`: readers hide it). With soft
 fruit, `soft`: per fruit `id` and `vertices` (x, y, z of every mesh vertex, flat; the mesh is
-`TetMesh::sphere(radius, fruit_mesh_refinement, fruit_mesh_layers)` of the scene). The basin's
+`TetMesh::sphere(radius, fruit_mesh_refinement, fruit_mesh_layers)` of the scene; only frames in
+which the fruit exists list it). The basin's
 boxes (runtime bodies of kind `basin`) are not in the frames. A scene with more than 2000 bodies
 (the showcase towers) gives a **sparse** animation, `"sparse": true`: frame 1 lists every body,
 later frames only the bodies whose entry changed since they were last listed (a reader keeps
@@ -405,7 +416,9 @@ reports the footprint half extents, the height and window-sill / table spots whe
 0.2 m fruit rests (`Village::Building::sills`: position, outward direction).
 `blender_import.py` draws the village bodies (material `village_*`) of any run, plain or
 showcase, as one mesh per look (`lake_render.build_village`), animated like the towers.
-Example: `scenes/four_rivers_village.json` (written by `scripts/make_four_rivers_village.py`).
+Example: `scenes/four_rivers_village.json` (written by `scripts/make_four_rivers_village.py`;
+it also has a DEFORMABLE material `super_fruit_flesh` and a soft `super` fruit with
+`spawn_time` 20, README "Four rivers showcase").
 Tests: `tests/test_village.cpp` (every kind and variant).
 
 **Level pads (four_rivers_v1).** Before the terrain is first sampled, every village entry
