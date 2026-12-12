@@ -87,12 +87,14 @@ inline glm::vec3 catmullRom(glm::vec3 p0, glm::vec3 p1, glm::vec3 p2, glm::vec3 
 
 // ---------------------------------------------------------------- the camera
 struct CameraRig {
-  enum Mode { Free, Fixed, Path, Follow, FirstPerson };
+  enum Mode { Free, Fixed, Path, Follow, FirstPerson, Track };
+  static constexpr const char* kModeNames[] = {"free", "fixed", "path", "follow", "first_person", "track"};
   int mode = Free;
   Shot fixed;
   std::vector<Shot> path;        // keyframes, sorted by time
   std::string body;              // followed / first-person body id
   glm::vec3 offset{-2.5f, -2.5f, 1.5f};  // follow: camera position minus the body's position
+  float offsetRadius = 0;        // follow: > 0: `offset` is for a body of this radius, scales with it
   float followFov = 50, followSmoothing = .3f;  // s, how long the camera takes to catch up
   float firstPersonFov = 75, eyeHeight = 0, lookSmoothing = .3f;
   bool levelHorizon = true;      // first person: look horizontally (no bobbing with the hops)
@@ -101,67 +103,100 @@ struct CameraRig {
   // state between frames
   bool primed = false;
   glm::vec3 position{0}, target{0}, look{1, 0, 0};
+  float scale = 1;               // follow: offset scale (body radius / offsetRadius)
+  Shot used;                     // the last placement by apply() (when `placed`)
+  bool placed = false;
 
   json toJson() const {
     json keys = json::array();
     for (const auto& k : path) keys.push_back(shotToJson(k));
-    return {{"mode", mode}, {"fixed", shotToJson(fixed)}, {"path", keys}, {"body", body},
-            {"offset", {offset.x, offset.y, offset.z}}, {"follow_fov", followFov},
+    return {{"mode", kModeNames[mode]}, {"fixed", shotToJson(fixed)}, {"path", keys}, {"body", body},
+            {"offset", {offset.x, offset.y, offset.z}}, {"offset_radius", offsetRadius}, {"follow_fov", followFov},
             {"follow_smoothing", followSmoothing}, {"first_person_fov", firstPersonFov},
             {"eye_height", eyeHeight}, {"look_smoothing", lookSmoothing}, {"level_horizon", levelHorizon}};
   }
   void fromJson(const json& j) {
-    mode = j.value("mode", int(Free));
+    mode = Free;  // a name (kModeNames) or, in older camera files, the number
+    if (j.contains("mode") && j["mode"].is_number()) mode = std::clamp(j["mode"].get<int>(), 0, int(Track));
+    if (j.contains("mode") && j["mode"].is_string())
+      for (int m = 0; m <= Track; ++m)
+        if (j["mode"] == kModeNames[m]) mode = m;
     if (j.contains("fixed")) fixed = shotFromJson(j["fixed"]);
     path.clear();
     for (const auto& k : j.value("path", json::array())) path.push_back(shotFromJson(k));
     body = j.value("body", std::string());
     if (j.contains("offset")) offset = {j["offset"][0].get<float>(), j["offset"][1].get<float>(), j["offset"][2].get<float>()};
+    offsetRadius = j.value("offset_radius", offsetRadius);
     followFov = j.value("follow_fov", followFov);
     followSmoothing = j.value("follow_smoothing", followSmoothing);
     firstPersonFov = j.value("first_person_fov", firstPersonFov);
     eyeHeight = j.value("eye_height", eyeHeight);
     lookSmoothing = j.value("look_smoothing", lookSmoothing);
     levelHorizon = j.value("level_horizon", levelHorizon);
-    primed = false;
+    primed = false, scale = 1;
   }
 
+  // A smooth spline through the keyframes (Hermite, tangents from the neighbours divided by
+  // their time apart, so the speed does not jump at keyframes spaced unevenly in time); it starts
+  // and stops at rest in the first and last keyframe (eases in and out).
   Shot pathShot(double t) const {
     if (path.size() == 1 || t <= path.front().time) return path.front();
     if (t >= path.back().time) return path.back();
     size_t i = 0;
     while (path[i + 1].time < t) ++i;
-    const Shot &a = path[i > 0 ? i - 1 : 0], &b = path[i], &c = path[i + 1], &d = path[std::min(i + 2, path.size() - 1)];
-    float u = float((t - b.time) / (c.time - b.time));
+    const Shot &b = path[i], &c = path[i + 1];
+    float h = float(c.time - b.time), u = float((t - b.time) / h);
+    float h00 = (1 + 2 * u) * (1 - u) * (1 - u), h10 = u * (1 - u) * (1 - u), h01 = u * u * (3 - 2 * u), h11 = u * u * (u - 1);
+    auto slope = [&](size_t k, auto get) {  // per second
+      using T = decltype(get(path[k]));
+      if (k == 0 || k + 1 == path.size()) return T(0);
+      return (get(path[k + 1]) - get(path[k - 1])) / float(path[k + 1].time - path[k - 1].time);
+    };
+    auto spline = [&](auto get) { return h00 * get(b) + h10 * h * slope(i, get) + h01 * get(c) + h11 * h * slope(i + 1, get); };
     Shot s;
-    s.position = catmullRom(a.position, b.position, c.position, d.position, u);
-    s.target = catmullRom(a.target, b.target, c.target, d.target, u);
-    float smooth = u * u * (3 - 2 * u);  // zoom eases in and out
-    s.fov = b.fov + (c.fov - b.fov) * smooth;
+    s.time = t;
+    s.position = spline([](const Shot& k) { return k.position; });
+    s.target = spline([](const Shot& k) { return k.target; });
+    s.fov = spline([](const Shot& k) { return k.fov; });
     return s;
   }
 
   // Place the camera at replay time t. dt: time since the previous placement (0 after a jump:
-  // no smoothing). `b`: the chosen body (follow / first person) and its velocity.
+  // no smoothing). `b`: the chosen body (follow / first person / track) and its velocity.
+  // `used` gets the placement (position, target, fov) when the rig placed the camera.
   void apply(double t, double dt, const fft::Body* b, const Vec3& velocity) {
     float nearClip = mode == FirstPerson ? .01f / std::max(polyscope::state::lengthScale, 1e-3f) : .005f;
     if (polyscope::view::nearClip != nearClip) polyscope::view::nearClip = nearClip;  // see small things close up
-    if (mode == Free || (adjusting && (mode == Fixed || mode == Path))) return;
-    if (mode == Fixed) return applyShot(fixed.position, fixed.target, fixed.fov);
+    placed = false;
+    auto place = [&](glm::vec3 p, glm::vec3 q, float fov) {
+      used = {t, p, q, fov}, placed = true;
+      applyShot(p, q, fov);
+    };
+    if (mode == Free || (adjusting && (mode == Fixed || mode == Path || mode == Track))) return;
+    if (mode == Fixed) return place(fixed.position, fixed.target, fixed.fov);
     if (mode == Path) {
       if (path.empty()) return;
       Shot s = pathShot(t);
-      return applyShot(s.position, s.target, s.fov);
+      return place(s.position, s.target, s.fov);
     }
     if (!b) return;
     glm::vec3 p = toGlm(b->position);
     auto blend = [&](float tau) { return primed && dt > 0 ? float(1 - std::exp(-dt / std::max(tau, 1e-3f))) : 1.f; };
+    if (mode == Track) {  // standing camera (fixed or along the path), turning to keep the body in view
+      target += (p - target) * blend(followSmoothing);
+      primed = true;
+      Shot s = path.empty() ? fixed : pathShot(t);
+      return place(s.position, target, s.fov);
+    }
     if (mode == Follow) {
+      // offset_radius > 0: the offset was set for a body of that radius and grows and shrinks
+      // with the body's radius (a fly that grows tenfold is filmed from ten times as far).
+      if (offsetRadius > 0 && b->radius > 0) scale = float(b->radius) / offsetRadius;
       float a = blend(followSmoothing);
-      position += (p + offset - position) * a;
+      position += (p + offset * scale - position) * a;
       target += (p - target) * a;
       primed = true;
-      return applyShot(position, target, followFov);
+      return place(position, target, followFov);
     }
     // First person: from the body's surface, looking where it moves (smoothed).
     glm::vec3 v = toGlm(velocity);
@@ -172,7 +207,7 @@ struct CameraRig {
     look = glm::normalize(look);
     primed = true;
     glm::vec3 eye = p + look * float(b->radius + .02) + glm::vec3(0, 0, eyeHeight);
-    applyShot(eye, eye + look, firstPersonFov);
+    place(eye, eye + look, firstPersonFov);
   }
 };
 
@@ -198,8 +233,14 @@ struct Recorder {
     fs::path videos = runDir / "videos";
     fs::create_directories(videos);
     std::string base = name[0] ? name : "video";
-    video = videos / (base + ".mp4");
-    for (int n = 2; fs::exists(video); ++n) video = videos / (base + "_" + std::to_string(n) + ".mp4");  // never overwrite
+    fs::path file = videos / (base + ".mp4");
+    for (int n = 2; fs::exists(file); ++n) file = videos / (base + "_" + std::to_string(n) + ".mp4");  // never overwrite
+    startFile(file, fps);
+  }
+  // Into exactly this MP4 (replaced if it exists; the shot list recorder, shot_list.hpp).
+  void startFile(const fs::path& file, double fps) {
+    video = file;
+    fs::path videos = video.parent_path();
     frames.clear();
     written = 0;
     error.clear();
@@ -431,8 +472,8 @@ struct CameraVideo {
 
   void cameraPanel(VideoSource& s) {
     CameraRig& c = camera;
-    const char* modes[] = {"Free (mouse)", "Fixed shot", "Path", "Follow a body", "First person"};
-    if (ImGui::Combo("Mode", &c.mode, modes, 5)) c.primed = false;
+    const char* modes[] = {"Free (mouse)", "Fixed shot", "Path", "Follow a body", "First person", "Track a body"};
+    if (ImGui::Combo("Mode", &c.mode, modes, 6)) c.primed = false;
     double t = s.time();
     switch (c.mode) {
       case CameraRig::Free:
@@ -486,8 +527,21 @@ struct CameraVideo {
         if (const fft::Body* b = s.body(c.body); b && ImGui::Button("Use the current view as offset"))
           c.offset = polyscope::view::getCameraWorldPosition() - toGlm(b->position), c.primed = false;
         ImGui::DragFloat3("Offset (m)", &c.offset.x, .05f);
+        if (const fft::Body* b = s.body(c.body); b && b->radius > 0) {
+          bool scaled = c.offsetRadius > 0;
+          if (ImGui::Checkbox("Offset grows with the body's radius", &scaled)) c.offsetRadius = scaled ? float(b->radius) : 0, c.primed = false;
+        }
         ImGui::SliderFloat("Field of view", &c.followFov, 5, 120, "%.0f deg");
         ImGui::SliderFloat("Smoothing (s)", &c.followSmoothing, 0, 2);
+        break;
+      case CameraRig::Track:
+        ImGui::Text("Looking at: %s", c.body.empty() ? "(choose a body)" : c.body.c_str());
+        bodyPicker(s);
+        ImGui::Checkbox("Adjust (move the camera freely)", &c.adjusting);
+        if (ImGui::Button("Use the current view's position")) c.fixed = currentShot(t), c.path.clear(), c.adjusting = false;
+        ImGui::SliderFloat("Field of view", &c.fixed.fov, 5, 120, "%.0f deg");
+        ImGui::SliderFloat("Smoothing (s)", &c.followSmoothing, 0, 2);
+        ImGui::TextDisabled("Stands still (or moves along the Path keyframes) and turns to the body.");
         break;
       case CameraRig::FirstPerson:
         ImGui::Text("Eyes of: %s", c.body.empty() ? "(choose a body)" : c.body.c_str());

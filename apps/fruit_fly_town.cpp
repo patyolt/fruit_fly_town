@@ -4,6 +4,7 @@
 #include "fft/io/WaterFrames.hpp"
 #include "fft/model/Simulation.hpp"
 #include "replay_view.hpp"
+#include "shot_list.hpp"
 #include "scene_view.hpp"
 #include "step_settings.hpp"
 #include "world_view.hpp"
@@ -939,9 +940,12 @@ struct ReplayBenchmark {
 int usage() {
   std::cerr << "Usage: fft_app [scene.json]\n"
                "       fft_app --replay RUN [--water-detail K] [--replay-benchmark N [--screenshot FILE.png]]\n"
+               "       fft_app --replay RUN --record-shots SHOTS.json --video-dir DIR [--only NAME] [--watch] [--water-detail K]\n"
                "  RUN: a run folder (scene.json, animation.json, water.bin) or a name under runs/\n"
                "  K: draw every K-th water particle (1, 2, 4, 8, 16; default 8)\n"
-               "  N: play N frames (0: the whole run) with a fixed camera, print the timing, exit\n";
+               "  N: play N frames (0: the whole run) with a fixed camera, print the timing, exit\n"
+               "  SHOTS.json: shots to record without a window into DIR/<name>.mp4 (+ <name>.camera.json), then exit;\n"
+               "    --only: just that shot; --watch: keep running and re-record shots that change in the file\n";
   return 2;
 }
 }  // namespace
@@ -951,6 +955,7 @@ int main(int argc, char** argv) {
   fs::path scenePath = root / "scenes" / "contact_lab.json", replayRun;
   int waterDetail = 8;
   ReplayBenchmark benchmark;
+  fft_view::ShotList shots;
   for (int i = 1; i < argc; ++i) {
     std::string a = argv[i];
     bool hasValue = i + 1 < argc;
@@ -958,11 +963,27 @@ int main(int argc, char** argv) {
     else if (a == "--water-detail" && hasValue) waterDetail = std::atoi(argv[++i]);
     else if (a == "--replay-benchmark" && hasValue) benchmark.frames = std::atoi(argv[++i]);
     else if (a == "--screenshot" && hasValue) benchmark.screenshot = argv[++i];
+    else if (a == "--record-shots" && hasValue) shots.file = argv[++i];
+    else if (a == "--video-dir" && hasValue) shots.dir = argv[++i];
+    else if (a == "--only" && hasValue) shots.only = argv[++i];
+    else if (a == "--watch") shots.watch = true;
     else if (a.starts_with("-") || i != 1 || argc != 2) return usage();
     else scenePath = a;
   }
   if ((benchmark.frames >= 0 || !benchmark.screenshot.empty()) && replayRun.empty()) return usage();
   if (waterDetail < 1 || waterDetail > 16 || benchmark.frames < -1) return usage();
+  bool recordShots = !shots.file.empty();
+  if (recordShots != !shots.dir.empty() || (!recordShots && (!shots.only.empty() || shots.watch)) || (recordShots && replayRun.empty()) ||
+      (recordShots && benchmark.frames >= 0))
+    return usage();
+  if (recordShots) {
+    try {
+      shots.load();  // before the window: its size is the video's
+    } catch (const std::exception& e) {
+      std::cerr << e.what() << '\n';
+      return 1;
+    }
+  }
   if (!replayRun.empty()) {  // a folder anywhere, else a name under runs/
     if (!fs::is_directory(replayRun) && fs::is_directory(runs / replayRun)) replayRun = runs / replayRun;
     replayRun = fs::absolute(replayRun);
@@ -982,11 +1003,11 @@ int main(int argc, char** argv) {
       glfwInitHint(GLFW_PLATFORM, GLFW_PLATFORM_X11);
     }
 #endif
-    if (benchmark.frames >= 0) {  // as fast as it goes, without a window if possible
+    if (benchmark.frames >= 0 || recordShots) {  // as fast as it goes, without a window if possible
       polyscope::options::maxFPS = -1;
       polyscope::options::enableVSync = false;
       polyscope::options::usePrefsFile = false;
-      polyscope::view::windowWidth = 1920, polyscope::view::windowHeight = 1080;
+      polyscope::view::windowWidth = recordShots ? shots.width : 1920, polyscope::view::windowHeight = recordShots ? shots.height : 1080;
       try {
         polyscope::init("openGL3_egl");
       } catch (const std::exception& e) {
@@ -1007,10 +1028,12 @@ int main(int argc, char** argv) {
     }
     polyscope::state::userCallback = [&] {
       if (benchmark.frames >= 0) benchmark.tick(app);
+      if (recordShots) shots.tick(app.replayView);
       app.ui();
     };
     polyscope::show();
-    if (benchmark.frames >= 0) polyscope::shutdown();  // before the EGL context goes away
+    if (benchmark.frames >= 0 || recordShots) polyscope::shutdown();  // before the EGL context goes away
+    if (shots.failed) return 1;
   } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
     return 1;
