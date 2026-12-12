@@ -3,12 +3,13 @@
 blender --factory-startup --python scripts/blender_import.py -- scene.json animation.json [--render OUTDIR]
     [--frames A B] [--camera X Y Z TX TY TZ] [--samples N] [--cpu] [--sky] [--river-water]
     [--mist-reference RHO] [--no-mist-mask] [--mist-spread S] [--resolution W H] [--lens MM]
-    [--optix | --cuda] [--no-gpu-denoise] [--persistent]
+    [--optix | --cuda] [--no-gpu-denoise] [--persistent] [--fly-look plain|eyes|fruitfly]
+    [--hero-fly ID]
 
 --frames renders only frames A..B; --camera places a perspective camera at X Y Z looking at
 TX TY TZ (the showcase otherwise uses its orthographic overview), --lens sets its focal length
-(default 32 mm); --resolution sets the output size (default 1280 720); --samples sets Cycles'
-samples (default 64). Cycles runs on the NVIDIA GPU with OptiX, or CUDA if OptiX is not
+(default 32 mm), in any scene (--sky too); --resolution sets the output size (default 1280 720);
+--samples sets Cycles' samples (default 64). Cycles runs on the NVIDIA GPU with OptiX, or CUDA if OptiX is not
 available; under WSL CUDA comes first, because OptiX fails there at render time (error 7804).
 --optix / --cuda force that backend first; --cpu renders with Cycles on the CPU. The image is
 denoised with OpenImageDenoise (albedo + normal passes) on the GPU when Cycles renders there,
@@ -24,6 +25,10 @@ A showcase run whose water.bin holds spray parcels (FFTWATR2) also gets droplets
 concentration; default 10, 0: off); no mist is drawn inside the bulk liquid (1 - liquid volume
 fraction; --no-mist-mask: off); --mist-spread S
 sets the width of a parcel's cloud in particle spacings (Gaussian sd S/2 spacings, default 2).
+--fly-look (rendering only, fly_look.py; default eyes): plain draws flies as the plain sphere with
+the simulated rotation; eyes adds compound eyes and a proboscis, fruitfly a banded amber body and
+folded wings, and both turn the head smoothly towards the direction of flight. --hero-fly ID gives
+that one fly the fruitfly look whatever --fly-look says (the showcase's main character, fly-bazaar).
 
 Blender only renders here; the scene is authored and simulated in C++. Objects are created
 through bpy.data rather than bpy.ops, so the script works both with a Blender window and in
@@ -50,8 +55,15 @@ mist_reference = float(args[args.index('--mist-reference') + 1]) if '--mist-refe
 mist_spread = float(args[args.index('--mist-spread') + 1]) if '--mist-spread' in args else 2.0
 resolution = (int(args[args.index('--resolution') + 1]), int(args[args.index('--resolution') + 2])) if '--resolution' in args else (1280, 720)
 lens = float(args[args.index('--lens') + 1]) if '--lens' in args else 32
+fly_look = args[args.index('--fly-look') + 1] if '--fly-look' in args else 'eyes'
+hero_fly = args[args.index('--hero-fly') + 1] if '--hero-fly' in args else None
 
 COLORS = {'fruit': (.8, .08, .025), 'fly': (.08, .12, .18), 'rigid': (.36, .15, .045)}
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fly_look as fly_look_module
+if fly_look not in fly_look_module.LOOKS:
+    sys.exit('--fly-look must be one of ' + ', '.join(fly_look_module.LOOKS))
 
 scene = bpy.data.scenes[0]
 for obj in list(bpy.data.objects):  # remove the default cube, camera and light
@@ -83,19 +95,25 @@ def add_object(name, data):
 # One object per body: unit sphere (scaled by the cached radius) or unit cube (scaled by size).
 # The showcase's tower bricks (bond group tower*) and village buildings (materials village_*)
 # are drawn as whole meshes by lake_render, its trees (fixed bodies tree-*, the trunks) as the
-# BlenderKit pine.
+# BlenderKit pine. Flies get the --fly-look mesh and, unless plain, a rotation facing their flight.
 objects = {}
+fly_rotations = {}  # fly id -> {frame: displayed rotation}
 for b in scene_data['bodies']:
     if (b.get('bond_group', '').startswith('tower') or b['id'].startswith('tree-')
             or b.get('material', '').startswith('village_')):
         continue
-    if b['shape'] == 'sphere':
+    look = 'fruitfly' if b['id'] == hero_fly else fly_look
+    if b['kind'] == 'fly' and look != 'plain':
+        data = fly_look_module.build_mesh(look, material)
+        fly_rotations[b['id']] = fly_look_module.orientations(cache, b['id'])
+    elif b['shape'] == 'sphere':
         data = mesh(b['id'], lambda bm: bmesh.ops.create_uvsphere(bm, u_segments=32, v_segments=16, radius=1))
         for polygon in data.polygons:
             polygon.use_smooth = True
     else:
         data = mesh(b['id'], lambda bm: bmesh.ops.create_cube(bm, size=1))
-    data.materials.append(material('FFT ' + b['kind'], COLORS.get(b['kind'], COLORS['rigid'])))
+    if not data.materials:
+        data.materials.append(material('FFT ' + b['kind'], COLORS.get(b['kind'], COLORS['rigid'])))
     obj = add_object(b['id'], data)
     obj.rotation_mode = 'QUATERNION'
     objects[b['id']] = (obj, b)
@@ -104,7 +122,7 @@ for b in scene_data['bodies']:
 # its last state is keyed again on the frame before, so it holds still until then.
 def key(obj, b, s, frame):
     obj.location = s['position']
-    obj.rotation_quaternion = s['rotation']
+    obj.rotation_quaternion = fly_rotations[b['id']][frame] if b['id'] in fly_rotations else s['rotation']
     # radius 0: eaten, or not spawned yet (spawn_time): a box is hidden by scale 0 as well
     obj.scale = (s['radius'],) * 3 if b['shape'] == 'sphere' else (b['size'] if s['radius'] > 0 else (0, 0, 0))
     for path in ('location', 'rotation_quaternion', 'scale'):
@@ -143,7 +161,6 @@ scene.camera = camera
 scene.world = bpy.data.worlds.new('FFT world')
 scene.world.color = (.18, .22, .3)
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 if any(b.get('material', '').startswith('village_') for b in scene_data['bodies']):
     import lake_render
     lake_render.build_village(scene_data, cache, scene, add_object)
@@ -172,17 +189,17 @@ if showcase:
                                         spread=mist_spread, anisotropy=.5, density_scale=.02,
                                         mist_reference=mist_reference, mask_liquid='--no-mist-mask' not in args)
             bpy.app.handlers.frame_change_pre.append(spray.handler)
-    if '--sky' in args:  # blender_fluid.py's sun and physical sky instead of the HDRI
-        sun.data.angle = .05
-        sun.rotation_euler = (.75, .15, .9)
-        import blender_look
-        blender_look.physical_sky(scene, sun)
-    if camera_args:  # replaces lake_render's orthographic overview
-        scene.camera.data.type = 'PERSP'
-        scene.camera.data.lens = lens
-        scene.camera.data.clip_end = 2000
-        scene.camera.location = camera_args[:3]
-        scene.camera.rotation_euler = (Vector(camera_args[3:]) - scene.camera.location).to_track_quat('-Z', 'Y').to_euler()
+if '--sky' in args:  # blender_fluid.py's sun and physical sky instead of the HDRI (or the plain world)
+    sun.data.angle = .05
+    sun.rotation_euler = (.75, .15, .9)
+    import blender_look
+    blender_look.physical_sky(scene, sun)
+if camera_args:  # replaces lake_render's orthographic overview (showcase) or the default view
+    scene.camera.data.type = 'PERSP'
+    scene.camera.data.lens = lens
+    scene.camera.data.clip_end = 2000
+    scene.camera.location = camera_args[:3]
+    scene.camera.rotation_euler = (Vector(camera_args[3:]) - scene.camera.location).to_track_quat('-Z', 'Y').to_euler()
 
 # Timeline and output size.
 scene.render.fps = cache['fps']

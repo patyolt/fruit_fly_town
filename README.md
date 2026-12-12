@@ -1095,8 +1095,12 @@ first, since OptiX fails there at render time) with 64 samples, denoised by Open
 (albedo and normal passes) on the GPU. Options: `--samples N`, `--optix` / `--cuda` (that
 backend first), `--cpu`, `--no-gpu-denoise` (denoise on the CPU), `--persistent` (keep static
 geometry between frames, a few percent faster), `--resolution W H` (default 1280 720) and
-`--lens MM` for `--camera` (default 32). Each run prints its effective settings
-(`FFT: render settings`).
+`--lens MM` for `--camera` (default 32; `--camera`, `--lens` and `--sky` work in any scene). Each run prints its effective settings
+(`FFT: render settings`). `--fly-look plain|eyes|fruitfly` (default `eyes`, `scripts/fly_look.py`, rendering
+only) gives flies red compound eyes (`fruitfly`: also an amber banded body and folded wings) and turns the
+head smoothly towards the direction of flight (`TURN_TAU`, `TURN_RATE_MAX`); `plain` is the plain sphere
+with the simulated rotation. `--hero-fly ID` gives that one fly the `fruitfly` look whatever
+`--fly-look` says (the showcase's main character is `fly-bazaar`).
 
 The water surface of a run can also be built once beforehand, outside Blender (rendering
 only; the physics of the run is not touched). Blender then only loads it per frame; render
@@ -1321,7 +1325,8 @@ Simulate with
 `FFT_RUNS_DIR=<big disk> build/dev/fft_sim scenes/four_rivers_village.json all` and render
 (in chunks of frames, as above) with `blender --background --factory-startup --python
 scripts/blender_import.py -- <run>/scene.json <run>/animation.json --render <run>/video
---frames A B --camera 4 -46 15 0 0 3 --lens 35 --sky --resolution 1920 1080`.
+--frames A B --camera 4 -46 15 0 0 3 --lens 35 --sky --resolution 1920 1080
+--hero-fly fly-bazaar`.
 
 Each of the seven brick towers has a fruit on a window sill, and flies of very
 different sizes and weights come for it: light thrusters, medium drifters and,
