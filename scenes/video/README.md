@@ -94,6 +94,39 @@ Several shots overlap or go back in run time on purpose (parallel action), e.g. 
 20: the race is shown from several sides before the bite at run second 37.0, which is first seen
 in shot 21. Shot 19 runs past 37.0, but the fruit has left its frame by run second 36.4.
 
+## 5. Render in Blender
+
+`scripts/blender_import.py --camera-track` renders the cut through exactly these cameras: for
+every entry of one run it sets `run_frame`, places the camera at `position` looking at `target`
+with the vertical field of view `fov` (same framing as the Polyscope recording at any 16:9 size)
+and writes `<DIR>/cut_<out>.png` (6 digits, the frame of the finished video). Existing files are
+skipped, so a stopped job is resumed by starting it again (`--overwrite`: render them anew). One
+call per run; the main run in chunks of `out` (`--track-range A B`) so that each Blender process
+only keeps the run frames of its chunk (animation.json is streamed; the 3.3 GB main run takes
+about a minute to read):
+
+```bash
+B="blender --background --factory-startup -t 8 --python scripts/blender_import.py --"
+I=<intro run>; M=<main run>; T=scenes/video/final_cut_v3.camera.json; DIR=<frames>
+# intro run: out 0-422 (423 frames)
+$B $I/scene.json $I/animation.json --render $DIR --sky --hero-fly fly-bazaar --camera-track $T --track-run intro
+# main run: out 423-2471 (2049 frames), e.g. 100 frames per process
+for a in $(seq 400 100 2400); do
+  $B $M/scene.json $M/animation.json --render $DIR --sky --hero-fly fly-bazaar --camera-track $T --track-run main --track-range $a $((a + 99))
+done
+ffmpeg -framerate 30 -i $DIR/cut_%06d.png -c:v libx264 -pix_fmt yuv420p -crf 16 final_cut_v3_blender.mp4
+```
+
+Defaults: 1280x720, OptiX, 64 samples, GPU denoising. **For the final film add `--resolution 1920 1080`**
+to every call (`--samples N` changes the samples). Several chunks can run at the same time in
+separate terminals (different `--track-range`), as far as GPU memory allows (5-8 GB each).
+Drafts: `--track-step 10` (every 10th frame), `--no-mist` (no mist volume). Measured (RTX 5080
+laptop, `-t 8`, 720p, 32 samples): start-up 6 s (intro) and 53 s (main, of it 49 s reading
+animation.json); per frame 12-18 s rendering plus, the first time a run frame is rendered, 1-1.6
+min building its mist grid on the CPU (cached in `<run>/mist`, 0.12-0.14 GB per frame; the cut shows
+1737 different run frames, about 235 GB); peak RAM 6-9 GB per process. Rendering a frame again, also out of
+order, gives the same image.
+
 ## Files
 
 | File | What |

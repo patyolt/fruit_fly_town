@@ -1118,7 +1118,20 @@ geometry between frames, a few percent faster), `--resolution W H` (default 1280
 only) gives flies red compound eyes (`fruitfly`: also an amber banded body and folded wings) and turns the
 head smoothly towards the direction of flight (`TURN_TAU`, `TURN_RATE_MAX`); `plain` is the plain sphere
 with the simulated rotation. `--hero-fly ID` gives that one fly the `fruitfly` look whatever
-`--fly-look` says (the showcase's main character is `fly-bazaar`).
+`--fly-look` says (the showcase's main character is `fly-bazaar`). `--no-mist` draws the spray's
+droplets but no mist volume (quick drafts: building an uncached mist grid takes about a minute per
+frame). `--camera-track FILE --track-run intro|main [--track-range A B] [--track-step N]` renders
+through a camera track such as `scenes/video/final_cut_v3.camera.json` (entries `out`, `run`,
+`run_frame`, `position`, `target`, `fov`): for every entry of that run (only `out` in A..B, every
+N-th) it sets the run frame, places the camera at `position` looking at `target` with the vertical
+field of view `fov` (the same framing at any 16:9 size) and writes `<render dir>/cut_<out, 6
+digits>.png`; entries whose file exists are skipped, so an interrupted job resumes (`--overwrite`:
+render them again). See `scenes/video/README.md`, "Render in Blender". `animation.json` is read as
+a stream and only the run frames to render (`--frames` or the track) are kept, with every body's
+state there (and all frames' fly positions, for the smoothed heads): for the 3.3 GB main run of the
+video, reading takes about 45 s and a Blender process rendering 100 frames peaks at 7-9 GB; with
+neither option the whole run is kept. A soft fruit
+(the super fruit) is drawn by its deforming surface mesh.
 
 The water surface of a run can also be built once beforehand, outside Blender (rendering
 only; the physics of the run is not touched). Blender then only loads it per frame; render

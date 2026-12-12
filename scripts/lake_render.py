@@ -1,5 +1,6 @@
 """Render the C++ terrain mesh and particles stored in a showcase run."""
 from pathlib import Path
+import bisect
 import json
 import struct
 
@@ -643,21 +644,24 @@ def animate_box_bodies(groups, cache, scene, add_object):
         add_object(name, data)
         meshes.append({'data': data, 'centres': centres, 'rotations': rotations, 'sizes': sizes,
                        'start': (centres.copy(), rotations.copy())})
-    # Per frame: the bodies it lists (mesh, box, position, rotation).
+    # Per cached frame (all, or only those blender_import kept: each lists what changed since
+    # the one before): its number and the bodies it lists (mesh, box, position, rotation).
+    numbers = [state['frame'] for state in cache['frames']]
     changes = [[(*slot[s['id']], s['position'], s['rotation']) for s in state['bodies'] if s['id'] in slot]
                for state in cache['frames']]
-    if not any(changes[1:]):
+    if not any(changes):
         return
     corner = np.array([[x, y, z] for z in (0, 1) for y in (0, 1) for x in (0, 1)], np.float32) - .5
-    shown = [0]  # index of the frame the meshes show
+    shown = [-1]  # index of the cached frame the meshes show (-1: the scene's start)
 
     def update(sc):
-        f = max(0, min(len(changes) - 1, sc.frame_current - 1))
+        f = bisect.bisect_right(numbers, sc.frame_current) - 1  # the last cached frame up to now
+        moved = set()
         if f < shown[0]:  # back in time: from the start again
             for m in meshes:
                 m['centres'][:], m['rotations'][:] = m['start']
-            shown[0] = 0
-        moved = set()
+            moved = set(range(len(meshes)))
+            shown[0] = -1
         for g in range(shown[0] + 1, f + 1):
             for m, k, p, q in changes[g]:
                 meshes[m]['centres'][k], meshes[m]['rotations'][k] = p, q

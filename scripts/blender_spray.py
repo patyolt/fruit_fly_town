@@ -22,6 +22,7 @@ All of it follows the timeline through a frame-change handler, like the water su
 """
 import os
 import struct
+import time
 
 import bpy
 import numpy as np
@@ -145,18 +146,19 @@ class Spray:
     def __init__(self, water_path, scene, add_object, cache_dir, spacing, sphere_diameter=1e-3, max_spheres=32,
                  voxel=None, extinction_efficiency=2.0, style='mist', water_material=None,
                  spread=1.0, anisotropy=.85, density_scale=1.0, mist_color=(1, 1, 1), mist_reference=0.0,
-                 mask_liquid=False):
+                 mask_liquid=False, mist=True):
         """style 'mist': droplets and mist as described above. style 'water': every parcel is one
         sphere holding the parcel's liquid volume (diameter d w^(1/3)) with water_material (the
         liquid's own material), and no mist volume. mist_reference (kg/m^3, 0: off) and
-        mask_liquid: the rendering-only factors above."""
+        mask_liquid: the rendering-only factors above. mist=False: no mist volume (quick drafts;
+        the droplets beyond max_spheres per parcel are then not drawn)."""
         self.water = WaterFile(water_path)
         self.spacing = spacing
         self.reference = mist_reference
         self.mask_liquid = mask_liquid
         self.scene = scene
         self.cache_dir = cache_dir
-        self.style = style
+        self.style = style if style == 'water' or mist else 'droplets'
         self.spread = spread * spacing     # extent of the cloud a parcel stands for
         self.voxel = voxel or spacing / 4  # mist grid
         self.sphere_diameter = sphere_diameter
@@ -165,7 +167,7 @@ class Spray:
         self.droplets = add_object('Droplets', bpy.data.meshes.new('Droplets'))
         point_cloud_modifier(self.droplets, water_material if style == 'water' else droplet_material())
         self.droplets.visible_shadow = False  # like the water surface (no caustics)
-        if style == 'mist':
+        if self.style == 'mist':
             os.makedirs(cache_dir, exist_ok=True)
             self.mist_data = bpy.data.volumes.new('Mist')
             self.mist = add_object('Mist', self.mist_data)
@@ -307,12 +309,19 @@ class Spray:
             return
         points, radii, big, counts = self.sphere_points(p)
         self.set_droplets(points, radii)
+        if self.style == 'droplets':
+            self.shown = index
+            print('FFT spray: frame %d, %d parcels, %d drop spheres, no mist' % (index + 1, len(p['diameter']), len(points)))
+            return
         # the grid depends on the spread and the sphere cut, so they are in the cache name
         path = os.path.join(self.cache_dir, 'mist_s%.3g_d%.3g%s%s_%04d.vdb' % (
             self.spread, self.sphere_diameter, '_r%.3g' % self.reference if self.reference > 0 else '',
             '_m' if self.mask_liquid else '', index + 1))
         if not os.path.exists(path):
+            begin = time.time()
             self.mist_grid(p, big, counts, path, self.water.liquid(index) if self.mask_liquid else None)
+            print('FFT spray: mist of frame %d built in %.1f s (%.1f MB)' % (index + 1, time.time() - begin,
+                                                                          os.path.getsize(path) / 1e6), flush=True)
         self.mist_data.grids.unload()  # free the previous frame's grid (else memory grows per frame)
         self.mist_data.filepath = path
         self.mist_data.grids.load()

@@ -185,7 +185,9 @@ def _clamp_elevation(v):
 
 def orientations(cache, body_id, substeps=8):
     """Displayed rotation (w, x, y, z) of fly `body_id` per frame number, from the cached
-    positions only. Sparse animations: a frame that does not list the fly keeps its last state."""
+    positions only. Sparse animations: a frame that does not list the fly keeps its last state.
+    `cache` needs every frame up to the last one shown (blender_import passes all the run's
+    frames, each with only the flies' states)."""
     frames, times, positions = [], [], []
     for state in cache['frames']:
         s = next((s for s in state['bodies'] if s['id'] == body_id), None)
