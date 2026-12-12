@@ -936,6 +936,27 @@ def build_scene(base, v):
     return scene
 
 
+def write_video_scenes(scene):
+    """The two runs the presentation video is cut from (scenes/video/README.md):
+    intro run = the scene's first 22 s (the pre-roll and 4 s of story);
+    main run  = the story without the pre-roll (45 s; the scene as it was before PREROLL)."""
+    import copy
+    intro = copy.deepcopy(scene)
+    intro["settings"]["frames"] = int(round((PREROLL + 4) * 30)) + 1
+    story = copy.deepcopy(scene)
+    story["settings"]["frames"] = int(round(STORY * 30)) + 1
+    del story["settings"]["fly_start_time"]
+    for b in story["bodies"]:
+        if b["id"] == "apple-rolling":
+            del b["spawn_time"]
+        elif b["id"] == SUPER_FRUIT["id"]:
+            b["spawn_time"] = SUPER_FRUIT["spawn_time"]
+    for name, s in (("four_rivers_village_intro_run.json", intro), ("four_rivers_village_main_run.json", story)):
+        with open(os.path.join(ROOT, "scenes", "video", name), "w") as f:
+            json.dump(s, f, indent=1)
+            f.write("\n")
+
+
 def main():
     with open(os.path.join(ROOT, "scenes", "four_rivers.json")) as f:
         base = json.load(f)
@@ -948,6 +969,7 @@ def main():
     with open(out, "w") as f:
         json.dump(scene, f, indent=1)
         f.write("\n")
+    write_video_scenes(scene)
     counts = {}
     for e in v.entries:
         counts[e["kind"]] = counts.get(e["kind"], 0) + 1

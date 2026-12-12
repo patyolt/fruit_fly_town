@@ -1,25 +1,107 @@
-# Presentation video: shot lists and edit lists
+# Presentation video: how to recreate `final_cut_v3.mp4`
 
-Cameras and cuts of the showcase video (prototype recorded in the Polyscope replay; the same
-cameras are meant for the Blender render). Record a shot file with
-`build/dev/fft_app --replay RUN --record-shots FILE.json --video-dir DIR` (README, "Shot lists"):
-every shot gives `DIR/<name>.mp4` and `DIR/<name>.camera.json` (camera position, target and
-vertical field of view of every frame).
+The showcase video (82.4 s, 22 shots, 1280x720, 30 fps, no sound) is a prototype recorded in the
+Polyscope replay; the same cameras are meant for the Blender render. Everything needed to make it
+again is in this folder: the two scenes, the shot lists (cameras), the edit list (which seconds
+of which shot, in which order) and the camera of every frame of the finished cut.
 
-Two runs of `scenes/four_rivers_village.json` are used:
-- **main run**: the 45 s story without pre-roll (the scene of commit 88151b7, 1351 frames);
-- **intro run**: the first 22 s of the scene with its 18 s pre-roll (661 frames): settled, moving
-  water, the flies waiting; story second s = intro-run second 18 + s.
+## 1. Simulate the two runs
 
-| File | Run | What |
-|---|---|---|
-| `shots_main_run.json` | main | the shots of both cuts below (and alternates) |
-| `shots_main_run_extra.json` | main | `Closing_in_bridge`, the longer shot of the heavy fly breaking the south-east foot bridge |
-| `shots_intro_run.json` | intro | the opening shots with moving water |
-| `shots_main_run_earlier_cut.json` | main | the shots of an earlier cut; the final edit uses `03_heavy_fly_tower2` from it |
-| `final_cut_v3_edl.txt` | | the final edit, 82.4 s, 22 shots: one line per shot, `NAME IN OUT [FOLDER]`, seconds inside the recorded clip; `# @` lines are captions |
-| `alternative_cut_v2_edl.txt` | | the alternative edit, 78.4 s, 20 shots |
+Both are `scenes/four_rivers_village.json` (written here by `scripts/make_four_rivers_village.py`):
 
-In the edit lists the folder `rec_intro` means a shot of `shots_intro_run.json`,
-`earlier_cut/rec` one of `shots_main_run_earlier_cut.json`, no folder one of the main-run files.
-Frames in the shot files are 1-based run frames (frame = 30 x seconds + 1).
+| Run | Scene | Length | What it is | Cost (RTX 5080 laptop, 10 cores) |
+|---|---|---|---|---|
+| **main** | `four_rivers_village_main_run.json` | 45 s, 1351 frames | the story without pre-roll: flies start at 0 s, super fruit at 20 s, bite at 37.0 s (identical to the scene of commit 88151b7) | about 5 h, 46 GB |
+| **intro** | `four_rivers_village_intro_run.json` | 22 s, 661 frames | the scene with its 18 s pre-roll, cut off after 4 s of story: 0-3 s the water settles (not shown), 3-18 s only the water moves and the flies wait, 18-22 s = story seconds 0-4 | about 40 min, 19 GB |
+
+```bash
+FFT_RUNS_DIR=<big disk> build/dev/fft_sim scenes/video/four_rivers_village_main_run.json all
+FFT_RUNS_DIR=<big disk> build/dev/fft_sim scenes/video/four_rivers_village_intro_run.json all
+```
+
+Story second s is main-run second s and intro-run second 18 + s. The shopper (`fly-bazaar`) is
+within 1 cm of the same position in both runs for the 4 s that overlap, so the cut from the intro
+run to the main run does not show; the heavy flies at the towers differ by up to 0.6 m after
+4 s, so tower shots come from the main run. A new simulation is not guaranteed to repeat the old
+one exactly (GPU, threads): cameras that follow or track a body adapt, fixed and path cameras
+may need a small correction, and the edit list's timings should be checked against the events.
+
+## 2. Record the shots
+
+One call per shot file, into one working folder `V` (each takes 1-3 min, mostly opening the run;
+`--only NAME` records one shot, `--watch` keeps the run open and records a shot again when its
+entry changes):
+
+```bash
+build/dev/fft_app --replay <main run>  --record-shots scenes/video/shots_main_run.json            --video-dir V/rec
+build/dev/fft_app --replay <main run>  --record-shots scenes/video/shots_main_run_extra.json      --video-dir V/rec
+build/dev/fft_app --replay <main run>  --record-shots scenes/video/shots_main_run_earlier_cut.json --video-dir V/earlier_cut/rec
+build/dev/fft_app --replay <intro run> --record-shots scenes/video/shots_intro_run.json           --video-dir V/rec_intro
+```
+
+Each shot gives `<name>.mp4` and `<name>.camera.json` (position, target and vertical field of view
+of every recorded frame). In a shot file, `frames` are 1-based run frames (frame = 30 x seconds
++ 1) and `camera` is fixed, a path (keys with times from the shot's start), follow (rides at an
+offset from a body) or track (stands or moves on a path and turns to a body); see README,
+"Shot lists".
+
+## 3. Join them
+
+```bash
+python3 scripts/make_video_cut.py scenes/video/final_cut_v3_edl.txt V/final_cut_v3.mp4 --dir V --camera V/final_cut_v3.camera.json
+python3 scripts/make_video_cut.py scenes/video/final_cut_v3_edl.txt V/final_cut_v3_clean.mp4 --dir V --clean   # no captions, for the music edit
+```
+
+An edit list has one line per shot, `NAME IN OUT [FOLDER]`: seconds inside the recorded clip (IN
+included, OUT excluded), and the folder under `V` it was recorded to (none: `rec`); `# @` lines
+are the captions. Checked: built this way from the original recordings, the cut has the same
+2472 frames and the same camera for every frame as the delivered `final_cut_v3.mp4`.
+
+## 4. The final cut, shot by shot
+
+Seconds; positions in metres (x east, y north, z up; lake centre at the origin, water level
+-0.45); camera and target are given at the first → last frame of the shot, fov is the vertical
+field of view in degrees. "run seconds" are seconds of the run in the "run" column (for the intro
+run, story time = run seconds - 18). The camera of every single frame is in
+`final_cut_v3.camera.json` (`out` = frame of the cut, `run`, `run_frame`, `position`, `target`,
+`fov`), which is what a Blender render should follow.
+
+| # | start | length | caption | shot | shot file | run | run seconds | camera | camera position | target | fov |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 0.0 | 6.5 | Fruit Fly Town | `The_town_wakes` | `shots_intro_run` | intro | 7.0–13.5 | path | (-45.8, 11.9, 11) → (-5.5, -13.3, 7.1) | (-24.9, 18, 3.4) → (1.1, 1.8, 2.2) | 39 → 43 |
+| 2 | 6.5 | 4.5 | At the footbridge | `01_intro_wander` | `shots_intro_run` | intro | 13.5–18.0 | path | (10.7, 7.2, 5) → (21.5, -6, 3.6) | (30.5, -5.7, 1.5) → (19.5, -8.5, 3) | 45 → 40 |
+| 3 | 11.0 | 3.1 | Meet the shopper | `Meet_the_shopper` | `shots_intro_run` | intro | 18.0–21.1 | follow `fly-bazaar` | (17.5, -9.8, 3.7) → (27, -8.9, 2.8) | (19.5, -8.5, 3) → (29, -7.7, 2.1) | 40 → 40 |
+| 4 | 14.1 | 4.0 | A window seat | `A_window_seat` | `shots_main_run` | main | 1.9–5.9 | path | (-38.9, -20, 6.5) → (-33.8, -28.6, 7.4) | (-35.6, -24.9, 5.5) → (-32.4, -31.3, 6.7) | 40 → 34 |
+| 5 | 18.1 | 2.4 | Room for one more? | `Room_for_one_more` | `shots_main_run` | main | 0.1–2.5 | path | (-1, -24, 6.7) → (-4.1, -27, 4.9) | (-8.5, -31.2, 4.1) → (-9, -34.3, 3.3) | 41 → 43 |
+| 6 | 20.5 | 3.0 | Down it comes | `03_heavy_fly_tower2` | `shots_main_run_earlier_cut` | main | 2.5–5.5 | fixed | (8, -22, 3) → (8, -22, 3) | (-8, -38, 9) → (-8, -38, 9) | 60 → 60 |
+| 7 | 23.5 | 3.0 | Across town | `Along_the_skyline` | `shots_main_run` | main | 5.2–8.2 | fixed | (0, 128, 59) → (0, 128, 59) | (6, -8, 6) → (6, -8, 6) | 41 → 41 |
+| 8 | 26.5 | 5.3 | Two more to go | `Two_more_to_go` | `shots_main_run` | main | 8.7–14.0 | path | (25.7, -9.6, 2.4) → (26.8, -9, 2.1) | (29.3, -9, 1.9) → (28.3, -8.9, 1.8) | 35 → 36 |
+| 9 | 31.8 | 5.9 | One for the road | `One_for_the_road` | `shots_main_run` | main | 14.0–19.9 | path | (26.9, -7.3, 2.1) → (25.9, -8, 2.8) | (28.3, -8.8, 1.8) → (29.3, -5, 1.7) | 36 → 44 |
+| 10 | 37.7 | 2.0 | Special delivery | `The_delivery` | `shots_main_run` | main | 20.0–22.0 | follow `super-fruit` | (-18.3, 72.7, 34.5) → (-19.1, 46.7, 6.3) | (-17.4, 67.5, 31.7) → (-18.2, 41.5, 3.5) | 41 → 41 |
+| 11 | 39.7 | 2.2 | Over the roof | `Over_the_roof` | `shots_main_run` | main | 22.0–24.2 | fixed | (-37.5, 29.5, 5.3) → (-37.5, 29.5, 5.3) | (-17, 33.9, 5.6) → (-17, 33.9, 5.6) | 36 → 36 |
+| 12 | 41.9 | 3.2 | Everybody up | `Everybody_up` | `shots_main_run` | main | 21.2–24.4 | path | (-14.8, -25.1, 5.9) → (-10.8, -23.4, 8.6) | (-10, -36.8, 3.7) → (-10, -38.6, 7.4) | 39 → 43 |
+| 13 | 45.1 | 3.0 | Out of the well | `Out_of_the_well` | `shots_main_run` | main | 22.1–25.1 | follow `fly-bazaar` | (26.8, -5.7, 2.1) → (22, -12, 1.9) | (29, -4.5, 1) → (24.3, -10.8, 0.8) | 46 → 46 |
+| 14 | 48.1 | 2.8 | Two skips | `Two_skips` | `shots_main_run` | main | 24.2–27.0 | follow `super-fruit` | (-20.4, 29.8, 8) → (-17.9, 13.5, 5.3) | (-15.7, 27.2, 5.2) → (-13.2, 10.9, 2.5) | 46 → 46 |
+| 15 | 50.9 | 3.5 | Into the lake | `Into_the_lake` | `shots_main_run` | main | 27.0–30.5 | fixed | (-21.6, 6, 3.4) → (-21.6, 6, 3.4) | (-12.7, 7.5, 1) → (-12.7, 7.5, 1) | 41 → 41 |
+| 16 | 54.4 | 4.7 | Under the bridge | `Mind_the_bridge` | `shots_main_run` | main | 26.5–31.2 | path | (22.7, -17.3, 3.2) → (10.2, -14.5, 1.7) | (20.7, -14.8, 1.4) → (8, -12.9, 1.4) | 46 → 45 |
+| 17 | 59.1 | 4.0 | All roads to the lake | `All_roads_to_the_lake` | `shots_main_run` | main | 30.0–34.0 | path | (-2.3, -30.6, 79.4) → (-4.5, -23.9, 55) | (-2.3, -19.2, 0) → (-4.5, -11.2, 0) | 48 → 47 |
+| 18 | 63.1 | 3.0 | The chase | `The_chase` | `shots_main_run` | main | 31.8–34.8 | follow `fly-tower2-heavy` | (-11.3, -40, 11.1) → (-12.1, -27.3, 9.7) | (-7.5, -30, 5.3) → (-8.3, -17.3, 3.9) | 49 → 49 |
+| 19 | 66.1 | 5.3 | Closing in and through the bridge | `Closing_in_bridge` | `shots_main_run_extra` | main | 33.6–38.9 | path | (-19.8, 15.3, 14) → (-7, 1.5, 7.5) | (-3.7, -5.8, -0.5) → (14.9, -14.7, 1.8) | 49 → 26 |
+| 20 | 71.4 | 2.8 | The inside line | `The_inside_line` | `shots_main_run` | main | 33.5–36.3 | follow `fly-bazaar` | (1.4, -9.3, 2.1) → (-6.3, -1.2, 1.6) | (1.3, -7.4, 1.3) → (-6.5, 0.7, 0.8) | 48 → 48 |
+| 21 | 74.2 | 2.9 | First to the fruit | `First_to_the_fruit` | `shots_main_run` | main | 36.3–39.2 | path | (-12.7, -3.5, 3.6) → (-12.8, 11.3, 4.1) | (-7.7, 2.1, 0.3) → (-3.8, 9, 1.3) | 42 → 40 |
+| 22 | 77.1 | 5.3 | Room for dessert | `Room_for_dessert` | `shots_main_run` | main | 39.2–44.5 | path | (2.7, 8.6, 5.6) → (33, 86, 88) | (-5.2, 8.7, 1.3) → (0, -10.5, 2) | 40 → 49 |
+Several shots overlap or go back in run time on purpose (parallel action), e.g. 12, 13, 16 and
+20: the race is shown from several sides before the bite at run second 37.0, which is first seen
+in shot 21. Shot 19 runs past 37.0, but the fruit has left its frame by run second 36.4.
+
+## Files
+
+| File | What |
+|---|---|
+| `four_rivers_village_main_run.json`, `four_rivers_village_intro_run.json` | the two scenes (generated) |
+| `shots_main_run.json` | main run: the shots of both edits and some alternates |
+| `shots_main_run_extra.json` | main run: `Closing_in_bridge` (shot 19) |
+| `shots_main_run_earlier_cut.json` | main run: the shots of an earlier cut; the final edit uses `03_heavy_fly_tower2` (shot 6) |
+| `shots_intro_run.json` | intro run: the opening shots (1-3; `Fruit_Fly_Town` and `The_fountain` belong to the alternative edit) |
+| `final_cut_v3_edl.txt`, `final_cut_v3.camera.json` | the final edit and its camera track |
+| `alternative_cut_v2_edl.txt` | the alternative edit (78.4 s, 20 shots), built the same way |
