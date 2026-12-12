@@ -23,8 +23,15 @@ Simulation::Simulation(Scene s, std::string m) : world(std::move(s)), module(std
   }
 
   // A body with a spawn time is out of the simulation until then (step 7).
-  for (size_t i = 0; i < world.bodies.size(); ++i)
-    if (world.bodies[i].spawn_time > 0) pending.emplace_back(i, world.bodies[i]), world.bodies[i].removed = true;
+  // Flies wait until Scene::fly_start_time in the same way, but stay drawn (Body::waiting).
+  for (size_t i = 0; i < world.bodies.size(); ++i) {
+    Body& b = world.bodies[i];
+    bool waits = b.kind == "fly" && !b.fixed && world.fly_start_time > b.spawn_time;
+    if (b.spawn_time <= 0 && !waits) continue;
+    pending.emplace_back(i, b);
+    if (waits) pending.back().second.spawn_time = world.fly_start_time, b.waiting = b.spawn_time <= 0;
+    b.removed = true;
+  }
 
   if (module == "all" || module == "deformable") {
     soft = std::make_unique<SoftFruits>(world);
@@ -68,7 +75,9 @@ void Simulation::step() {
 // The body appears as it is in the scene. A soft fruit gets its mesh now (and SoftFruits, if
 // it is the first one) and is coupled with the water from now on.
 void Simulation::spawn(size_t i, const Body& body) {
+  double own = world.bodies[i].spawn_time;  // a waiting fly keeps its own spawn time (pending holds the start time)
   world.bodies[i] = body;
+  world.bodies[i].spawn_time = own;
   if (module != "all" && module != "deformable") return;
   bool created = !soft;
   if (created) soft = std::make_unique<SoftFruits>(world);  // no other soft fruit is in the simulation

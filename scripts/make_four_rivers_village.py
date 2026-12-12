@@ -8,7 +8,7 @@ Adds "terrain_options": {"lake_scale": 0.5}, a "village" (fft::Village entries) 
 "roads", and sets the water for the smaller lake: the lake fountain's ring of jets closer in and
 slower (lake_jet_ring 0.8, lake_jet_ring_speed 0.85), finer water (smoothing radius 0.3 m,
 epsilon scaled with 1/h^2, steps of 1/120 s) and spray. The pine trees are asserted to stand
-clear of the village. 45 s (FRAMES); a light drifter by the market (BAZAAR_FLY) and the soft
+clear of the village. 18 s of water-only pre-roll, then 45 s of story (PREROLL, FRAMES); a light drifter by the market (BAZAAR_FLY) and the soft
 super fruit thrown in at 20 s over a stone hut into the lake (SUPER_FRUIT, check_super).
 
 The village is a promenade: a ring path 4.5 m outside the shore with four foot bridges, a market
@@ -84,7 +84,7 @@ SUPER_MATERIAL = {"type": "DEFORMABLE", "density": 700.0, "youngs_modulus": 1.0e
                   "damping": 0.0, "friction": 0.5}
 SUPER_FRUIT = {"id": "super-fruit", "kind": "fruit", "shape": "sphere", "material": "super_fruit_flesh",
                "radius": 1.0, "position": [-17.44, 67.48, 31.7], "velocity": [-0.489, -13.991, -8.0],
-               "spawn_time": 20.0, "super": True}
+               "spawn_time": 20.0, "super": True}   # 20 s after the flies start (+ PREROLL below)
 SUPER_TRACK = [(-17.44, 67.48), (-18.3, 42.8), (-15.4, 25.2), (-13.9, 14.9), (-12.7, 7.3)]
 SUPER_ARC = (2.6, 9.0, 10.5)
 SUPER_HUT = (-17.9, 33.8, -80.0)   # stone hut (variant 0) under the first rebound: x, y, yaw
@@ -94,7 +94,14 @@ BALL_CLEAR = 2.5    # m from the ball's surface to every other entry, trees and 
 # 0.2 m) by the south-east foot bridge, in sight of the market stalls' fruit
 BAZAAR_FLY = {"id": "fly-bazaar", "kind": "fly", "fly_type": "drifter", "shape": "sphere", "radius": 0.2,
               "mass": 44, "position": [19.5, -8.5, 3.0]}
-FRAMES = 1351       # 45 s at 30 fps: the super fruit is eaten at about 38 s, the grown fly gets 7 s
+# The story starts PREROLL seconds into the run: until then only the water moves (it needs about
+# 3 s to settle from its start block; the rest is footage for an opening camera wander through
+# the town). The flies wait in place until PREROLL (settings.fly_start_time), the rolling apple
+# appears then (spawn_time), the super fruit 20 s
+# later; story second s is run second s + PREROLL.
+PREROLL = 18.0
+STORY = 45.0        # s: the super fruit is eaten at about 37 s, the grown fly gets 8 s
+FRAMES = int(round((PREROLL + STORY) * 30)) + 1
 
 
 def bend(t):
@@ -921,7 +928,11 @@ def build_scene(base, v):
     scene["village"] = v.entries
     scene["roads"] = v.roads
     scene["physical_materials"] = {"super_fruit_flesh": SUPER_MATERIAL}
-    scene["bodies"] = scene.pop("bodies") + [BAZAAR_FLY, SUPER_FRUIT]
+    scene["bodies"] = scene.pop("bodies") + [BAZAAR_FLY, dict(SUPER_FRUIT, spawn_time=SUPER_FRUIT["spawn_time"] + PREROLL)]
+    scene["settings"]["fly_start_time"] = PREROLL   # the flies wait in place, visible
+    for b in scene["bodies"]:   # nothing but the water moves before the story starts
+        if b["id"] == "apple-rolling":
+            b["spawn_time"] = PREROLL
     return scene
 
 

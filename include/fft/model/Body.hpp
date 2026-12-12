@@ -33,6 +33,8 @@ struct Body {
   bool super = false;           // fruit only: seen by every fly at any distance and always its
                                 // target (FlyController); eaten whole by the first fly in reach,
                                 // which grows to Scene::super_fly_radius (FruitInteraction)
+  bool waiting = false;         // runtime only: a fly held until Scene::fly_start_time: out of the
+                                // simulation like a removed body, but drawn where it starts
   bool removed = false;         // runtime only (not saved): an eaten fruit, out of the simulation:
                                 // no gravity, motion or contacts, invisible to flies and the viewer
   bool soft = false;            // runtime only: the stand-in of a soft (FEM) fruit (SoftFruits):

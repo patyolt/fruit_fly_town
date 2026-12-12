@@ -45,6 +45,7 @@ void Scene::validate() const {
   require(rigid_substeps >= 1 && rigid_substeps <= 16, "rigid_substeps must be in [1, 16]");
   require(solver_iterations >= 1 && solver_iterations <= 100, "Contact iterations must be in [1, 100]");
   require(nonNegative(bite_rate) && nonNegative(bite_distance) && positive(super_fly_radius), "Invalid bite parameters");
+  require(nonNegative(fly_start_time), "fly_start_time must be >= 0");
   require(positive(drifter_damping), "Drifter damping must be > 0");
   require(nonNegative(drifter_thrust) && nonNegative(thruster_min_thrust) && thruster_max_thrust >= thruster_min_thrust &&
               finite(thruster_max_thrust) && positive(thruster_flap_interval),

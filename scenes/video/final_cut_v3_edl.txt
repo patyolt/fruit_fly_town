@@ -1,0 +1,47 @@
+# Version 3 | as version 2, but Closing_in runs 3 s longer and pushes in on the heavy fly breaking the south-east foot bridge
+# Fruit Fly Town | final edit | 30 fps | IN inclusive, OUT exclusive
+# @ begins a review caption. Times are relative to each source clip.
+# @ Fruit Fly Town
+The_town_wakes 0.2 6.7 rec_intro
+# @ At the footbridge
+01_intro_wander 7.5 12.0 rec_intro
+# @ Meet the shopper
+Meet_the_shopper 0 3.1 rec_intro
+# @ A window seat
+A_window_seat 0.5 4.5
+# @ Room for one more?
+Room_for_one_more 0.1 2.5
+# @ Down it comes
+03_heavy_fly_tower2 1.5 4.5 earlier_cut/rec
+# @ Across town
+Along_the_skyline 5.2 8.2
+# @ Two more to go
+Two_more_to_go 0.5 5.8
+# @ One for the road
+One_for_the_road 0.2 6.1
+# @ Special delivery
+The_delivery 0.2 2.2
+# @ Over the roof
+Over_the_roof 0.3 2.5
+# @ Everybody up
+Everybody_up 0.9 4.1
+# @ Out of the well
+Out_of_the_well 0.2 3.2
+# @ Two skips
+Two_skips 0.2 3.0
+# @ Into the lake
+Into_the_lake 0.4 3.9
+# @ Under the bridge
+Mind_the_bridge 0.3 5.0
+# @ All roads to the lake
+All_roads_to_the_lake 1.4 5.4
+# @ The chase
+The_chase 1.3 4.3
+# @ Closing in and through the bridge
+Closing_in_bridge 3.6 8.9
+# @ The inside line
+The_inside_line 1.7 4.5
+# @ First to the fruit
+First_to_the_fruit 0.8 3.7
+# @ Room for dessert
+Room_for_dessert 0.4 5.7

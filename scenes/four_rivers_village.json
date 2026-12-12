@@ -6,7 +6,7 @@
  },
  "towers": true,
  "settings": {
-  "frames": 1351,
+  "frames": 1891,
   "fps": 30,
   "timestep": 0.008333333333333333,
   "ground_z": -12,
@@ -17,7 +17,8 @@
   "sleeping": true,
   "enable_fly": true,
   "enable_biting": true,
-  "fly_vision_range": 18
+  "fly_vision_range": 18,
+  "fly_start_time": 18.0
  },
  "water": {
   "material": {
@@ -1285,7 +1286,8 @@
     -46,
     38.6,
     8.567
-   ]
+   ],
+   "spawn_time": 18.0
   },
   {
    "id": "tree-0",
@@ -1937,7 +1939,7 @@
     -13.991,
     -8.0
    ],
-   "spawn_time": 20.0,
+   "spawn_time": 38.0,
    "super": true
   }
  ]

@@ -130,6 +130,29 @@ int main() {
     require(d < 1e-9, "A spawned fly must fly like the same fly started at t = 0");
   }
 
+  // 2b. Scene::fly_start_time: the fly waits in place (out of the simulation, but drawn:
+  //     Body::waiting) and then flies exactly like a fly with that spawn time.
+  {
+    fft::Scene s = base();
+    fft::Body target = ball();
+    target.fixed = true, target.velocity.setZero(), target.angular_velocity.setZero(), target.position = {3, 0, 1};
+    s.bodies = {fly("fly", {0, 0, 1}), target};
+    fft::Scene held = s;
+    held.fly_start_time = kSpawn;
+    fft::Simulation a(held, "fly"), b(later(s, {"fly"}), "fly");
+    double worst = 0;
+    for (long k = 0; k < std::lround((kSpawn + 3) / s.timestep); ++k) {
+      const fft::Body &x = body(a, "fly"), &y = body(b, "fly");
+      bool before = k < std::lround(kSpawn / s.timestep);
+      require(x.removed == before && x.waiting == before, "A fly waits (removed and waiting) exactly until fly_start_time");
+      require(!before || x.position == Vec3(0, 0, 1), "A waiting fly must stay where it starts");
+      worst = std::max({worst, (x.position - y.position).norm(), (x.velocity - y.velocity).norm()});
+      a.step(), b.step();
+    }
+    std::printf("fly held until fly_start_time %.1f s: largest difference to a fly spawned then %.2e\n", kSpawn, worst);
+    require(worst < 1e-9, "A fly released at fly_start_time must fly like a fly spawned at that time");
+  }
+
   // 3. Soft fruit: the first soft fruit of the simulation, and one next to a soft fruit that
   //    exists from the start (far away: they do not touch).
   {

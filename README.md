@@ -294,12 +294,30 @@ scrub), Speed (0.1–4×). Eaten fruit disappears at the moment it was eaten.
 |---|---|---|
 | Free (mouse) | the normal Polyscope camera | drag to turn, scroll to zoom, right-drag to move |
 | Fixed shot | one still camera | tick **Adjust**, frame the shot with the mouse, press **Use the current view**; Field of view = zoom |
-| Path | the camera glides through keyframes (smooth Catmull–Rom spline for position and aim, the zoom eases in and out) | tick **Adjust**; for each keyframe go to a frame (slider), frame the view, press **Add the current view at … s**; each key has its own zoom, **go to** and **delete**; untick Adjust to watch |
-| Follow a body | stays at an offset from a body (a fly, a fruit, the wrecking ball) and looks at it, smoothed | pick the body (search box; flies and fruit are listed first); **Use the current view as offset**, or type the offset (m); field of view; smoothing (s) |
+| Path | the camera glides through keyframes (a smooth spline for position, aim and zoom whose speed does not jump at unevenly spaced keys; it eases in at the first key and out at the last) | tick **Adjust**; for each keyframe go to a frame (slider), frame the view, press **Add the current view at … s**; each key has its own zoom, **go to** and **delete**; untick Adjust to watch |
+| Follow a body | stays at an offset from a body (a fly, a fruit, the wrecking ball) and looks at it, smoothed | pick the body (search box; flies and fruit are listed first); **Use the current view as offset**, or type the offset (m); **Offset grows with the body's radius** (saved as `offset_radius`: a fly that grows from 0.2 to 2 m is then filmed from ten times as far instead of from inside); field of view; smoothing (s) |
+| Track a body | stands still (or moves along the Path keyframes) and turns to keep a body in view | pick the body; tick **Adjust**, frame the view, **Use the current view's position**; field of view; smoothing (s) |
 | First person | the body's own view: from its surface, looking where it moves | pick the body; field of view; eye height; turn smoothing; **Level horizon** keeps the view level (a thruster's hops would otherwise bob it) |
 
 **Save camera** writes `cameras.json` into the run folder; it is loaded the next time that run
 is replayed (a run that is not saved yet gets saved when you record).
+
+**Shot lists (no window; the presentation video's shots and edit lists are in `scenes/video/`):** `build/dev/fft_app --replay RUN --record-shots SHOTS.json --video-dir DIR
+[--only NAME] [--watch] [--water-detail K]` records every shot of the file into `DIR/<name>.mp4`
+(H.264 at the run's fps) plus `DIR/<name>.camera.json` (`{"name", "fps", "resolution", "frames":
+[{"out", "run_frame", "position", "target", "fov"}]}`: the camera actually used for every
+recorded frame, for Blender), prints one line per shot and exits; `--only` records one shot,
+`--watch` stays open and re-records each shot whose entry in the file changes (opening a big run
+takes minutes). The file is `{"resolution": [1280, 720], "shots": [{"name": "...", "frames":
+[A, B], "camera": {...}}]}`: `frames` are run frames **1-based as the replay's Frame slider shows
+them** (frame = 30 × seconds + 1 at 30 fps), shots may overlap or go back in time, and
+`"frames": [A, A], "hold_seconds": S` films the frozen frame A for S seconds while the camera
+moves. `camera` is the `cameras.json` of **Save camera** (paste it in): `"mode"` `"fixed"`
+(`"fixed": {"position", "target", "fov"}`), `"path"` (`"path": [{"time", "position", "target",
+"fov"}]`, times in seconds from the shot's start), `"follow"` (`"body"`, `"offset"`,
+`"offset_radius"`, `"follow_fov"`, `"follow_smoothing"`), `"track"` (`"body"`, `"fixed"`
+position and fov or a `"path"`, `"follow_smoothing"`) or `"first_person"`; positions in metres,
+fov = vertical field of view in degrees.
 
 **Video:** set a **Name** and the frame range, press **Record video**. The replay is rendered
 **frame by frame** (not in real time), so the video is smooth at the run's fps even for the
@@ -1316,7 +1334,14 @@ stands there for it) by about 4 m; it hops off the promenade into the lake at ab
 and from 20 s on every fly goes for it; the one that eats it grows to 2 m (docs/FLIES.md). The
 generator asserts its track's clearances (2.5 m to every building, fence, lamp and bridge, the
 hut's roof, the landing 8 m or more from the fountain's centre). 71 922 rigid bodies (12 001
-of them the village and its fruit), about 1.9 M water particles, 1351 frames (45 s). Measured in the full run (RTX 5080 laptop,
+of them the village and its fruit), about 1.9 M water particles. The scene has an 18 s
+**pre-roll** for the presentation video (`PREROLL` in the generator): until then only the water
+moves (it needs about 3 s to settle), the flies wait in place (`fly_start_time`) and the rolling
+apple is not there yet; the story above then runs from 18 s (super fruit at 38 s), 1891 frames
+(63 s) in all. So far the pre-roll scene has been simulated for its first 22 s only (the video's
+opening; the shopper then follows the run without pre-roll to within 1 cm for the 4 s that
+overlap); the story footage and the numbers below are from the 45 s scene without pre-roll
+(commit 88151b7, 1351 frames). Measured in that run (RTX 5080 laptop,
 10 cores, 5 h, 46 GB on disk, 43 GB of it water.bin): splash at 27.5 s, the ball floats 10–13 m
 from the centre jet and is eaten in one bite at 37.0 s by `fly-bazaar`, which grows from 0.2
 to 2 m radius. Known flaw: small light bodies that float onto a fountain jet (a plank of a

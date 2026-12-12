@@ -33,7 +33,7 @@ placement, collision vertices, local spikes, water/inlet clearance and JSON pari
 shore, fountain scaled; `lake_jet_ring`, `lake_jet_ring_speed`); `"village"` adds collapsible
 bonded buildings and props (`fft::Village`, fruit on their sills) on level terrain pads, and
 `"roads"` are paved in the render. The final showcase is `scenes/four_rivers_village.json`
-(`scripts/make_four_rivers_village.py`; 45 s, with a soft super fruit of radius 1 m thrown in at
-20 s that bounces over a stone hut into the lake, where the flies swarm it). Tested: `test_lake_scale`, `test_village` (every kind
+(`scripts/make_four_rivers_village.py`; 18 s of water-only pre-roll with waiting flies, then 45 s, with a soft super fruit of radius 1 m thrown in
+20 s into the story that bounces over a stone hut into the lake, where the flies swarm it). Tested: `test_lake_scale`, `test_village` (every kind
 standing still, impact collapse), `test_village_terrain` (pads level, bridge clearance, the
 village at rest on the padded terrain).

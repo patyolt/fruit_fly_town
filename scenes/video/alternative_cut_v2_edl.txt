@@ -1,0 +1,25 @@
+# Version 2 | continuous intro run through Meet_the_shopper, main run from A_window_seat
+# Fruit Fly Town | alternative edit | 30 fps | seconds relative to the recorded clips
+# Town and three sizes of appetite
+Fruit_Fly_Town 0 7.5 rec_intro
+The_fountain 0.3 5.8 rec_intro
+Meet_the_shopper 0 3.0 rec_intro
+A_window_seat 0.4 4.6
+A_bigger_appetite 0 2.6
+Down_it_comes 1.0 3.7
+Along_the_skyline 4.3 8.3
+Two_more_to_go 0.4 5.8
+One_for_the_road 0.2 5.2
+# A pink fruit comes over the hill
+Special_delivery 0 2.0
+Over_the_roof 0.3 2.5
+Everybody_up 0.6 4.1
+Two_skips 0.2 3.0
+Into_the_lake 0.4 4.1
+# Race and coda
+Mind_the_bridge 0.3 5.0
+Above_the_town 30.6 34.6
+The_chase 1.5 5.5
+Across_the_spray 2.0 5.3
+One_bite 0.7 3.6
+Still_hungry 0.7 6.1

@@ -1,0 +1,12 @@
+{
+ "resolution": [1280, 720],
+ "shots": [
+  {"name": "Closing_in_bridge", "frames": [901, 1171],
+   "camera": {"mode": "path", "path": [
+     {"time": 0, "position": [-21, 20, 20], "target": [-3, -10, -1.4], "fov": 51},
+     {"time": 3, "position": [-20, 16, 15], "target": [-3, -7, -0.7], "fov": 49},
+     {"time": 6, "position": [-18, 12, 10], "target": [-5, -2, 0.75], "fov": 46},
+     {"time": 7, "position": [-13, 7, 8.5], "target": [13, -13.5, 1.5], "fov": 36},
+     {"time": 9, "position": [-7, 1.5, 7.5], "target": [14.9, -14.7, 1.8], "fov": 26}]}}
+ ]
+}

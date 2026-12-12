@@ -187,6 +187,12 @@ its radius becomes `super_fly_radius` (default 2 m) if it was smaller, its mass 
 volume (constant density), id, type, position and velocity stay; it is lifted if it would now
 reach into the ground or terrain. The animation's per-frame radius shows the growth.
 
+**Waiting.** With `fly_start_time` > 0 (settings) the flies wait where they start until that
+time: they are out of the simulation like a body before its `spawn_time` (no gravity, no
+contacts, not steered), but stay in the animation with their radius, so they are drawn. From
+then on a fly flies exactly like one spawned at that time (`test_spawn`). Used for the
+showcase's pre-roll, while the water settles.
+
 ## 8. Parameters
 
 | where | parameter | default | meaning |

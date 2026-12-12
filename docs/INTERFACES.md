@@ -14,6 +14,7 @@ fly_vision_range, fly_clear_range, fly_vision_noise (see docs/FLIES.md), enable_
 thruster_min_thrust, thruster_max_thrust (thrust as multiples of a
 fly's weight), thruster_flap_interval (s), bite_rate,
 bite_distance, super_fly_radius (m, default 2: a fly that eats a super fruit grows to it),
+fly_start_time (s, default 0: until then the flies wait where they start, drawn but out of the simulation),
 fruit_mesh_refinement (0–3, default 1) and fruit_mesh_layers (1–6, default 3)
 (the tet mesh of soft fruit), water_on_gpu (default true). `water` (optional): the scene's
 water, in the fluid-scene format below, inline or as the path of a fluid scene file relative to

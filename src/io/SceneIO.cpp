@@ -80,6 +80,7 @@ void readSettings(const json& p, Scene& s) {
   s.bite_rate = p.value("bite_rate", s.bite_rate);
   s.bite_distance = p.value("bite_distance", s.bite_distance);
   s.super_fly_radius = p.value("super_fly_radius", s.super_fly_radius);
+  s.fly_start_time = p.value("fly_start_time", s.fly_start_time);
   s.fruit_mesh_refinement = p.value("fruit_mesh_refinement", s.fruit_mesh_refinement);
   s.fruit_mesh_layers = p.value("fruit_mesh_layers", s.fruit_mesh_layers);
   s.water_on_gpu = p.value("water_on_gpu", s.water_on_gpu);
@@ -169,6 +170,7 @@ json settingsToJson(const Scene& s) {
           {"bite_rate", s.bite_rate},
           {"bite_distance", s.bite_distance},
           {"super_fly_radius", s.super_fly_radius},
+          {"fly_start_time", s.fly_start_time},
           {"fruit_mesh_refinement", s.fruit_mesh_refinement},
           {"fruit_mesh_layers", s.fruit_mesh_layers},
           {"water_on_gpu", s.water_on_gpu}};
@@ -492,7 +494,7 @@ json snapshot(const Scene& s, int frame, double time) {
     if (b.kind != "basin") bodies.push_back({{"id", b.id},
                       {"position", toJson(b.position)},
                       {"rotation", toJson(b.rotation)},
-                      {"radius", b.removed ? 0. : b.radius},  // eaten fruit: drawn with radius 0
+                      {"radius", b.removed && !b.waiting ? 0. : b.radius},  // eaten fruit: drawn with radius 0
                       {"mass", b.mass}});
   return {{"frame", frame}, {"time", time}, {"bodies", bodies}};
 }
