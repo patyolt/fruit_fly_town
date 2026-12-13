@@ -5,14 +5,18 @@ blender --factory-startup --python scripts/blender_import.py -- scene.json anima
     [--mist-reference RHO] [--no-mist-mask] [--mist-spread S] [--resolution W H] [--lens MM]
     [--optix | --cuda] [--no-gpu-denoise] [--persistent] [--fly-look plain|eyes|fruitfly]
     [--hero-fly ID] [--no-mist] [--camera-track FILE [--track-run intro|main] [--track-range A B]
-    [--track-step N] [--overwrite]]
+    [--track-step N] [--track-reverse] [--overwrite] [--mist-only]]
 
 --frames renders only frames A..B. --camera-track renders through a camera track (e.g.
 scenes/video/final_cut_v3.camera.json: frames with out, run, run_frame, position, target, fov):
 for each entry of --track-run (optionally only out in A..B, every N-th), the scene is set to
 run_frame, the camera placed at position looking at target with the vertical field of view fov
 (degrees; the same framing at any aspect ratio's height), rendered to <OUTDIR>/cut_<out, 6
-digits>.png; entries whose file exists are skipped (resume) unless --overwrite. Entries may go
+digits>.png; entries whose file exists are skipped (resume) unless --overwrite. A file STOP in
+OUTDIR stops the job cleanly before its next frame; frames and mist grids get their names only
+when complete, so a killed job leaves nothing half written. --track-reverse: last entry first.
+--mist-only: render nothing, only build the missing mist grids of the entries still to render
+(CPU only; several such jobs may run beside the rendering one). Entries may go
 back in run time and repeat. animation.json is streamed (it can be GBs on one line): only the
 run frames to render (--frames or the track; else all) are kept, each with every body's state
 there, plus every frame's fly positions (fly_look's smoothed headings); so only those frames are
@@ -50,6 +54,7 @@ through bpy.data rather than bpy.ops, so the script works both with a Blender wi
 import bisect
 import json
 import math
+import os
 import re
 import sys
 import time
@@ -76,6 +81,8 @@ if '--camera-track' in args:
         a, b = int(args[args.index('--track-range') + 1]), int(args[args.index('--track-range') + 2])
         track = [e for e in track if a <= e['out'] <= b]
     track = track[::int(args[args.index('--track-step') + 1])] if '--track-step' in args else track
+    if '--track-reverse' in args:
+        track = track[::-1]
     if render_dir and '--overwrite' not in args:  # resume: frames already rendered are skipped
         track = [e for e in track if not Path(render_dir, 'cut_%06d.png' % e['out']).exists()]
     if not track:
@@ -458,12 +465,26 @@ print('FFT: render settings engine', scene.render.engine, 'device', c.device, 'b
 print('FFT: loaded', len(objects), 'bodies,', len(cache['frames']), 'frames')
 if render_dir and track:  # the cut's frames of this run, each through its own camera
     print('FFT: start-up %.0f s, rendering %d camera track frames' % (time.time() - started, len(track)), flush=True)
+    mist_only = '--mist-only' in args
     for e in track:
+        if Path(render_dir, 'STOP').exists():  # a clean stop between frames (start again to go on)
+            print('FFT: STOP file in %s, stopping before cut frame %d' % (render_dir, e['out']), flush=True)
+            break
         begin = time.time()
+        out = Path(render_dir, 'cut_%06d.png' % e['out'])
+        if mist_only:  # only build the mist grids of the frames still to render (they are cached)
+            if ('spray' in globals() and spray.style == 'mist' and not out.exists()
+                    and not Path(spray.mist_path(e['run_frame'] - 1)).exists()):
+                scene.frame_set(e['run_frame'])
+            continue
+        if out.exists() and '--overwrite' not in args:  # rendered meanwhile by another process
+            continue
         scene.frame_set(e['run_frame'])
         look_from(e['position'], e['target'], e['fov'])
-        scene.render.filepath = str(Path(render_dir, 'cut_%06d.png' % e['out']))
+        part = out.with_name('part_%d_' % os.getpid() + out.name)  # complete before it gets its name
+        scene.render.filepath = str(part)
         bpy.ops.render.render(write_still=True)
+        os.replace(part, out)
         print('FFT: cut frame %d (%s run frame %d) in %.1f s' % (e['out'], e['run'], e['run_frame'], time.time() - begin), flush=True)
     print('FFT: rendered to', render_dir)
 elif render_dir:

@@ -201,6 +201,12 @@ class Spray:
         if old.users == 0:
             bpy.data.meshes.remove(old)
 
+    def mist_path(self, index):
+        """The cached mist grid of frame index (0-based)."""
+        return os.path.join(self.cache_dir, 'mist_s%.3g_d%.3g%s%s_%04d.vdb' % (
+            self.spread, self.sphere_diameter, '_r%.3g' % self.reference if self.reference > 0 else '',
+            '_m' if self.mask_liquid else '', index + 1))
+
     # ---- mist volume from the droplets that are not drawn as spheres
     def mist_grid(self, p, big, counts, path, liquid=None):
         import openvdb
@@ -270,7 +276,8 @@ class Spray:
                 if inner.max() > 0:
                     grid.copyFromArray(inner.astype('f4'), ijk=tuple(int(c) for c in origin + margin))
             grid.transform = openvdb.createLinearTransform(voxelSize=v)
-        openvdb.write(path, grids=[grid])
+        openvdb.write(path + '.part', grids=[grid])  # complete before it gets its name: a stopped or a
+        os.replace(path + '.part', path)             # second process never leaves or reads half a grid
         print('FFT spray: mist cross-section %.4g m^2, with rho_s / (rho_s + %.3g) %.4g, masked %.4g'
               % (totals[0], self.reference, totals[1], totals[2]))
 
@@ -314,9 +321,7 @@ class Spray:
             print('FFT spray: frame %d, %d parcels, %d drop spheres, no mist' % (index + 1, len(p['diameter']), len(points)))
             return
         # the grid depends on the spread and the sphere cut, so they are in the cache name
-        path = os.path.join(self.cache_dir, 'mist_s%.3g_d%.3g%s%s_%04d.vdb' % (
-            self.spread, self.sphere_diameter, '_r%.3g' % self.reference if self.reference > 0 else '',
-            '_m' if self.mask_liquid else '', index + 1))
+        path = self.mist_path(index)
         if not os.path.exists(path):
             begin = time.time()
             self.mist_grid(p, big, counts, path, self.water.liquid(index) if self.mask_liquid else None)

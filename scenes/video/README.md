@@ -127,6 +127,36 @@ min building its mist grid on the CPU (cached in `<run>/mist`, 0.12-0.14 GB per 
 1737 different run frames, about 235 GB); peak RAM 6-9 GB per process. Rendering a frame again, also out of
 order, gives the same image.
 
+### Stopping, resuming and using the whole machine
+
+- **Stop and resume.** A file `STOP` in `<DIR>` ends every job cleanly before its next frame
+  (`touch $DIR/STOP`; remove it and start the same calls again to go on). Frames and mist grids get
+  their final names only when complete, so a killed job leaves nothing half written (left-over
+  `part_*.png` and `*.vdb.part` files can be deleted).
+- **Two renderers.** `--track-reverse` renders a chunk last frame first. One process going through
+  the chunks from the start and one going through them from the end (with `--track-reverse`) share
+  the GPU and meet in the middle; a frame another process has written meanwhile is skipped.
+- **Mist ahead of the render.** Building a mist grid uses one CPU core, so a renderer that builds
+  its own grids leaves the GPU idle most of the time. `scripts/precompute_mist.py` builds the same
+  grids without loading the scene (0.7 GB RAM, one core per process):
+
+  ```bash
+  P="blender --background --factory-startup -t 1 --python scripts/precompute_mist.py --"
+  # N processes share a run with --part K N (K = 0..N-1); --reverse starts at the end of the cut
+  $P $M --camera-track $T --track-run main --part 0 7 --stop-file $DIR/STOP --frames-dir $DIR
+  $P $M --camera-track $T --track-run main --part 0 7 --reverse --stop-file $DIR/STOP --frames-dir $DIR
+  ```
+
+  Existing grids are skipped, and with `--frames-dir` also run frames whose cut frames are all
+  rendered. Its mist options must be the ones of the render (the defaults match).
+
+Measured for the final film (RTX 5080 laptop, 24 threads, 1920x1080, 64 samples, two renderers and
+14 mist builders): 15.5 h for the 2472 frames. A grid takes about 80 s with one builder but 4-7 min
+with 14 at once, 2.4-3.5 grids per minute in total, so the mist (1737 grids, 205 GB) took about 10 h
+and set the pace; with all grids cached a frame takes 24-45 s per renderer (about 230 frames per
+hour together). The frames are 9 GB. Two processes must not write the same video file at the same
+time: run the final `ffmpeg` once, after all jobs have ended.
+
 ## Files
 
 | File | What |
