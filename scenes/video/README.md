@@ -177,6 +177,21 @@ $B $M/scene.json $M/animation.json --render $DIR --sky --hero-fly fly-bazaar --r
   --camera-track $T --track-run main --track-range 2426 2471 --overwrite --drop-stray-water 4
 ```
 
+### Camera precision
+
+`final_cut_v3.camera.json` holds the recorded cameras to 6 decimals (within 1e-6 m and 1e-6° of
+the recordings). Until this commit it was rounded to 1 cm and 0.01°, and the film was first
+rendered with that: on close shots the rounded steps show as a shaking image (measured frame to
+frame at 1080p, median: 5-7 px against 0.1-0.5 px in the Polyscope recording). Keep the full
+precision when the track is rebuilt.
+
+The delivered film has the exact camera only in the four shots that were rendered again,
+"Meet the shopper", "A window seat", "Two more to go" and "One for the road" (`out` 330-422,
+423-542, 795-953, 954-1130; median shake afterwards 0.1-0.3 px). All other frames still come from
+the rounded track; a new render from this track differs from them by up to a few pixels, most in
+"At the footbridge" (`out` 195-329) and "Under the bridge" (`out` 1632-1772). The fixed-camera
+shots 6, 7, 11 and 15 are not affected.
+
 ## Files
 
 | File | What |
