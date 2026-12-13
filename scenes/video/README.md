@@ -157,6 +157,26 @@ and set the pace; with all grids cached a frame takes 24-45 s per renderer (abou
 hour together). The frames are 9 GB. Two processes must not write the same video file at the same
 time: run the final `ffmpeg` once, after all jobs have ended.
 
+### Stray water in the last frames
+
+From 43.2 s of the main run (run frame 1296, `out` 2432) lone liquid particles leave the foot of
+the waterfall at about 50 m/s and reach 72 m height by the end of the run; drawn, each is a blob of
+about 25 cm flying over the closing overview. Measured in the run: in the four frames before, one
+spray parcel there grew to 43 liquid particle masses while about 37,000 parcels disappeared
+(coalescence has no mass limit, and a parcel becomes one liquid particle with its whole mass:
+`pairUp`, `takeDeposits` in `SprayKernels.hpp`); that this throws out the neighbours is the likely
+cause, not confirmed by a new run. A particle without neighbours has no exposed area in the
+engine (`|grad c| = 0`), so it gets neither air drag nor breakup and keeps its speed.
+
+The film hides them in the render only: the frames `out` 2426-2471 were rendered with
+`--drop-stray-water 4` (liquid particles faster than 2 m/s and more than 4 m from bulk water are
+not drawn; 8-69 particles per frame), all other frames without:
+
+```bash
+$B $M/scene.json $M/animation.json --render $DIR --sky --hero-fly fly-bazaar --resolution 1920 1080 \
+  --camera-track $T --track-run main --track-range 2426 2471 --overwrite --drop-stray-water 4
+```
+
 ## Files
 
 | File | What |

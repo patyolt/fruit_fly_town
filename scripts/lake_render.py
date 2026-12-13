@@ -435,7 +435,41 @@ def build_terrain(run, scene, add_object, material, scene_data=None):
     scene.camera.data.clip_end = 6*radius
 
 
-def animate_water(path, scene, spacing, add_object, material, frame_count):
+def bulk_water(xyz, reach, cell=.5, few=8):
+    """Mask of the liquid particles within `reach` (m, per axis) of bulk water: a cell of `cell` m
+    holding at least `few` particles. The others are stray particles far from any water (thrown
+    out by a solver glitch; drawn they are 25 cm blobs flying over the scene)."""
+    index = np.floor(xyz / cell).astype(np.int64)
+    low = index.min(0)
+    shape = index.max(0) - low + 1
+    key = np.ravel_multi_index((index - low).T, shape)
+    cells, counts = np.unique(key, return_counts=True)
+    bulk = np.stack(np.unravel_index(cells[counts >= few], shape), 1) + low
+    if not len(bulk):
+        return np.ones(len(xyz), bool)
+    r = int(np.ceil(reach / cell))
+    low = bulk.min(0) - r
+    shape = bulk.max(0) + r + 1 - low
+    near = np.zeros(shape, bool)
+    near[tuple((bulk - low).T)] = True
+    for axis in range(3):  # grow the bulk cells by r cells along every axis
+        grown = near.copy()
+        for s in range(1, r + 1):
+            a, b = [slice(None)] * 3, [slice(None)] * 3
+            a[axis], b[axis] = slice(s, None), slice(None, -s)
+            grown[tuple(a)] |= near[tuple(b)]
+            grown[tuple(b)] |= near[tuple(a)]
+        near = grown
+    local = index - low
+    inside = ((local >= 0) & (local < shape)).all(1)
+    keep = np.zeros(len(xyz), bool)
+    keep[inside] = near[tuple(local[inside].T)]
+    return keep
+
+
+def animate_water(path, scene, spacing, add_object, material, frame_count, stray=0.0):
+    """stray > 0: liquid particles in flight (above 2 m/s) farther than that (m) from bulk water
+    are not drawn."""
     # Index the existing water.bin stream once. Only the displayed frame lives in Blender.
     offsets = []
     with path.open("rb") as stream:
@@ -490,6 +524,13 @@ def animate_water(path, scene, spacing, add_object, material, frame_count):
         with path.open("rb") as stream:
             stream.seek(offset)
             xyz = np.fromfile(stream, dtype="<f4", count=3*n)
+            speed = np.fromfile(stream, dtype="u1", count=n)
+        if stray > 0:  # far from bulk water and in flight (above 2 m/s; the speed byte is 8/255 m/s)
+            keep = bulk_water(xyz.reshape(-1, 3), stray) | (speed <= 2 * 255 / 8)
+            if not keep.all():
+                print("FFT water: frame %d, %d stray particles not drawn" % (index + 1, n - keep.sum()), flush=True)
+                xyz = xyz.reshape(-1, 3)[keep].ravel()
+                n = len(xyz) // 3
         data.clear_geometry()
         data.vertices.add(n)
         data.vertices.foreach_set("co", xyz)

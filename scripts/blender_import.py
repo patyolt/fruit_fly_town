@@ -5,7 +5,7 @@ blender --factory-startup --python scripts/blender_import.py -- scene.json anima
     [--mist-reference RHO] [--no-mist-mask] [--mist-spread S] [--resolution W H] [--lens MM]
     [--optix | --cuda] [--no-gpu-denoise] [--persistent] [--fly-look plain|eyes|fruitfly]
     [--hero-fly ID] [--no-mist] [--camera-track FILE [--track-run intro|main] [--track-range A B]
-    [--track-step N] [--track-reverse] [--overwrite] [--mist-only]]
+    [--track-step N] [--track-reverse] [--overwrite] [--mist-only]] [--drop-stray-water R]
 
 --frames renders only frames A..B. --camera-track renders through a camera track (e.g.
 scenes/video/final_cut_v3.camera.json: frames with out, run, run_frame, position, target, fov):
@@ -42,6 +42,10 @@ A showcase run whose water.bin holds spray parcels (FFTWATR2) also gets droplets
 concentration; default 10, 0: off); no mist is drawn inside the bulk liquid (1 - liquid volume
 fraction; --no-mist-mask: off); --mist-spread S
 sets the width of a parcel's cloud in particle spacings (Gaussian sd S/2 spacings, default 2).
+--drop-stray-water R (rendering only, default off): liquid particles in flight (above 2 m/s)
+farther than R m from bulk water (a 0.5 m cell with at least 8 particles) are not drawn; for lone
+particles a solver glitch threw out of the water, which would show as 25 cm blobs flying over
+the scene.
 --fly-look (rendering only, fly_look.py; default eyes): plain draws flies as the plain sphere with
 the simulated rotation; eyes adds compound eyes and a proboscis, fruitfly a banded amber body and
 folded wings, and both turn the head smoothly towards the direction of flight. --hero-fly ID gives
@@ -355,7 +359,8 @@ if showcase:
     lake_render.build_trees(run, scene_data, cache, scene)
     if scene_data.get('water') and cache.get('module', 'all') in ('fluid', 'all'):
         spacing = scene_data['water']['material']['smoothing_radius'] / 2
-        lake_render.animate_water(run / 'water.bin', scene, spacing, add_object, material, cache['frame_count'])
+        lake_render.animate_water(run / 'water.bin', scene, spacing, add_object, material, cache['frame_count'],
+                                   stray=float(args[args.index('--drop-stray-water') + 1]) if '--drop-stray-water' in args else 0.)
         import blender_look
         if '--river-water' not in args:  # the clear water of blender_fluid.py, not the teal tint
             for m in bpy.data.materials:
