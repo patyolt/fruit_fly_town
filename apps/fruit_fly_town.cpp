@@ -373,7 +373,7 @@ struct App {
     int steps = int(std::lround(1 / scene.timestep)), perSecond = steps * w.material.iterations;
     ImGui::Text("%d steps/s x %d iterations = %d constraint iterations per second", steps, w.material.iterations, perSecond);
     if (steps > 600)
-      ImGui::TextColored({1, .6f, .2f, 1}, "Above 600 steps/s the water is not well behaved (README, \"Sticky water and cohesion\").");
+      ImGui::TextColored({1, .6f, .2f, 1}, "Above 600 steps/s the water is not well behaved (docs/USER_GUIDE.md, \"Sticky water and cohesion\").");
     else if (perSecond < 480)
       ImGui::TextColored({1, .6f, .2f, 1}, "Few iterations per second: the water compresses (~10%% at 240/s). Raise them.");
     if (scene.lakeTerrain) ImGui::TextDisabled("The lakebed drain returns water to four river heads.");
@@ -397,7 +397,7 @@ struct App {
       changed |= dragD("ground friction mu (water)", t.groundFriction, .01f, 0, 2);
       changed |= dragD("soft fruit particle density", t.deformableSampling, .05f, 1, 3);
       changed |= dragD("remove water beyond (m, -1 off)", w.removeWaterBeyond, .01f, -1, 100);
-      ImGui::TextDisabled("Details: README, sections on the fluid lab (the same water).");
+      ImGui::TextDisabled("Details: docs/USER_GUIDE.md, sections on the fluid lab (the same water).");
       ImGui::TreePop();
     }
   }

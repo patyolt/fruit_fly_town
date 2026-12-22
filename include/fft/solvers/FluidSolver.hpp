@@ -65,12 +65,12 @@ class FluidSolver {
     // and water turns sticky (at 480 steps/s a fountain jet becomes a gel-like blob). The pull is
     // scaled by cohesionFactor(dt) = cohesion * min(1, (dt / cohesionReferenceTimestep)^cohesionExponent);
     // the compression side (C > 0) is untouched. Exponent 3 matched 240 steps/s's jet at 480
-    // (exponent 0: no automatic scaling). See README, "Sticky water".
+    // (exponent 0: no automatic scaling). See docs/USER_GUIDE.md, "Sticky water".
     double cohesion = 1;
     double cohesionExponent = 3;
     double cohesionReferenceTimestep = 1.0 / 240;  // where the tuning above was found
   };
-  // Breakup of the liquid into spray and mist and its return (SprayKernels.hpp; README, "Spray
+  // Breakup of the liquid into spray and mist and its return (SprayKernels.hpp; docs/USER_GUIDE.md, "Spray
   // and mist"). Off by default: then every particle keeps the same mass and the solver is plain
   // PBF. Physical constants in SI units; the closure parameters (eta_a, eta_c, t_relax, the
   // thresholds) are phenomenological and still being calibrated.
@@ -106,7 +106,7 @@ class FluidSolver {
     // the largest drop still stable at its terminal velocity: drag = weight gives
     // We = (4/3) d^2 / (C_D l_c^2) with the capillary length l_c = sqrt(sigma / ((rho_w - rho_a) g)),
     // so We = We_crit at d_max = l_c sqrt(3 We_crit C_D / 4) = 3 l_c = 8.1 mm (C_D = 1 for the
-    // flattened large drop, We_crit = 12); observed limit 6-10 mm (README, "Largest droplet").
+    // flattened large drop, We_crit = 12); observed limit 6-10 mm (docs/USER_GUIDE.md, "Largest droplet").
     double maxDiameter = -1;
     int maxChildren = 8;              // droplets one droplet may break into per step
     double maxShed = .5;              // share of a liquid particle that may shed in one step

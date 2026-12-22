@@ -351,7 +351,7 @@ void boxes(Device device) {
   // 7. Boxes. A held box under water feels about rho g V; a box of half the water's density
   //    floats half under water, level; a thin plank floats too. At h = 0.1 m a box is only a
   //    few kernel radii big, so the held force depends on its size and clearance (0.24 x 0.24 x
-  //    0.12 m: +31%); floating depths (scratch probe, README): h 0.1: 39% for 50%, h 0.05: 47%.
+  //    0.12 m: +31%); floating depths (scratch probe, docs/USER_GUIDE.md): h 0.1: 39% for 50%, h 0.05: 47%.
   {
     fft::Body held = box({0, 0, 0.35}, {0.3, 0.3, 0.2}, 1000, true);
     auto s = std::make_unique<fft::FluidSolver>(fft::FluidMaterial{}, device);

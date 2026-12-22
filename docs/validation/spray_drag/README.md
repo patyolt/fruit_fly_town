@@ -12,8 +12,10 @@ set by K_crit at that speed, which is independent of the parcel size and reaches
 above ~13 m/s. This iteration fixed the drag integration and the aerodynamic reservoir input. The
 second iteration corrected the impact pathway (section "Impact corrections"): no mist remains.
 
-Everything here is reproducible with `build/dev/fft_spray_study [experiment ...] [--gpu]`
-(`apps/spray_study.cpp`, no rendering). Raw outputs:
+Build the study with `bash scripts/build.sh`. The setup scripts skip this target.
+Run `build/dev/fft_spray_study sizes` for droplet size scales, or omit `sizes` to
+run all experiments. Add `--gpu` to use CUDA. The raw outputs below cover
+successive versions of the model.
 `baseline_cpu.md`, `baseline_gpu.md`, `baseline_cause.md` (original model plus diagnostics only),
 `corrected_cpu.md`, `corrected_gpu.md` (drag fixed), `impact_corrected_cpu.md`,
 `impact_corrected_gpu.md` (impact pathway fixed), `jet_*.md` (stretched jet), `tension_*.md`
@@ -168,7 +170,7 @@ Inconsistencies, in order of importance:
 4. Breakup rounds N up: `breakParcel` uses N = ⌈(d/d_target)³⌉ with N ≥ 2, so a drop 3 % above
    its stable size breaks into 2 drops of d/1.26. The surface is paid for, but the fragments are
    up to 26 % smaller than stable.
-5. d_max splits create surface without charging it (by design, README). That is 1.5–1.9 J per
+5. d_max splits create surface without charging it (by design, see [Spray and mist](../../USER_GUIDE.md#spray-and-mist-breakup-model)). That is 1.5–1.9 J per
    fountain run.
 6. Drained water kept its reservoir and brought it back on respawn. **Fixed** in this iteration
    (zeroed and booked when drained).
@@ -308,7 +310,7 @@ Switching things off one at a time:
 - No change: air drag off, CSF surface tension off, XSPH scaled with dt, 8 or 16 PBF
   iterations at 1/240.
 - What decides it: the PBF cohesion, the pull of the density constraint on thin water
-  (FluidSolver::Tuning, README "Sticky water"). It is scaled by (dt / (1/240))³, so it is 1,
+  (FluidSolver::Tuning, [Sticky water and cohesion](../../USER_GUIDE.md#sticky-water-and-cohesion)). It is scaled by (dt / (1/240))³, so it is 1,
   1/8 and 1/64 at the three timesteps.
   - Exponent 2 instead of 3 only moves the jump: 0.99 / 0.96 / 0.
   - Cohesion 0 lets the column expand like a gas: mean ρ/ρ₀ 0.35 → 0.26. Spray 0.05 / 0.11 / 0.34.

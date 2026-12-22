@@ -4,7 +4,7 @@
     python3 scripts/make_video_cut.py EDL.txt OUT.mp4 [--dir DIR] [--clean] [--camera OUT.camera.json]
 
 The shots are the MP4s written by `fft_app --replay RUN --record-shots SHOTS.json --video-dir ...`
-(README, "Shot lists"). An edit list has one line per shot, in order:
+(docs/USER_GUIDE.md, "Shot lists"). An edit list has one line per shot, in order:
 
     SHOT_NAME IN OUT [FOLDER]
 

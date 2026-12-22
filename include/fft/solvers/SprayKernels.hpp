@@ -3,7 +3,7 @@
 // once for the CPU and the GPU like FluidKernels.hpp. These phases run after the PBF step
 // (after commit), on the committed positions and this step's neighbour lists.
 //
-// Model (README, "Spray and mist"):
+// Model (docs/USER_GUIDE.md, "Spray and mist"):
 //  - Every particle carries a fragmentation reservoir E_b (J). It is fed by the kinetic energy
 //    the air drag takes out of its relative motion (eta_a, in predict) and by impacts (eta_c:
 //    the speed lost against solids, and the approach speed of liquid neighbours), and decays with

@@ -1,7 +1,7 @@
 // Cameras (free, fixed shot, path, follow a body, first person from a body) and video recording
 // (every frame straight into ffmpeg, MP4) for any Polyscope window: the editor's replay of runs
 // (replay_view.hpp) and the live labs (fft_fluid, fft_deform, fft_deform_fluid). Only drawing,
-// no physics. See README.md, "Replay, cameras and videos".
+// no physics. See docs/USER_GUIDE.md, "Replay, cameras and videos".
 #pragma once
 #include "fft/model/Body.hpp"
 #include <imgui.h>
@@ -433,7 +433,7 @@ struct CameraVideo {
       ImGui::ProgressBar(float(recorder.written) / std::max(1, total), ImVec2(-1, 0));
       if (ImGui::Button("Stop recording")) status = recorder.finish();
     }
-    if (!Recorder::haveFfmpeg()) ImGui::TextColored({1, .6f, .2f, 1}, "ffmpeg not found: you get PNG frames only (see README)");
+    if (!Recorder::haveFfmpeg()) ImGui::TextColored({1, .6f, .2f, 1}, "ffmpeg not found: you get PNG frames only (see docs/SETUP.md)");
     if (!status.empty()) ImGui::TextWrapped("%s", status.c_str());
   }
 

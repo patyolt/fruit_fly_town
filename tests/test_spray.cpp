@@ -1,6 +1,6 @@
 // Validation of the spray model (FluidSolver::Spray, SprayKernels.hpp): exposed area, surface
 // tension, no breakup where there should be none, breakup by air and by impacts, deposition and
-// mass conservation. Prints the measured numbers; README "Spray and mist" lists them.
+// mass conservation. Prints the measured numbers; docs/USER_GUIDE.md "Spray and mist" lists them.
 #include "check.hpp"
 #include "fft/model/FountainEmitter.hpp"
 #include "fft/solvers/FluidSolver.hpp"

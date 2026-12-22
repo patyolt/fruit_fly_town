@@ -1,6 +1,6 @@
 // Replay of a run in the editor (fruit_fly_town.cpp): no simulation, the saved poses are shown,
 // with the cameras and video recording of camera_video.hpp. Only drawing, no physics.
-// See README.md, "Replay, cameras and videos".
+// See docs/USER_GUIDE.md, "Replay, cameras and videos".
 #pragma once
 #include "camera_video.hpp"
 #include "fft/io/SceneIO.hpp"

@@ -96,7 +96,7 @@ the rest of the step its **world angular momentum** `L = I_world w` is constant,
 changes even without any torque. This is Euler's equations, `I dW/dt = −W × (I W)` in the body
 frame [27]. A plank spun about a skew axis therefore wobbles, and a spin about the axis of the
 middle moment flips over periodically (the tennis racket or Dzhanibekov effect [28]). Until
-this step (commit 5d48562) `w` was kept constant in flight. That is right for spheres, cubes and
+this step (commit aa786cc) `w` was kept constant in flight. That is right for spheres, cubes and
 spins about a principal axis, but wrong otherwise: the orientation of a skew-spinning plank was
 off by up to 62° after 2 s and `L` by 31 %, at every timestep (7.2, tumble lab).
 
@@ -842,7 +842,7 @@ the bounces are shorter than a step and the plank is at rest (6 rebounds above 0
 ### 7.7 Performance: broad phase and sleeping (towns of 100–1600 planks)
 
 `fft_sim` wall time for 8 simulated seconds (dt = 1/240, 10 iterations, including writing the
-animation), the old all-pairs loop (commit 6adc68c) vs the sweep and prune, without and with
+animation), the old all-pairs loop (commit 52ac0cf) vs the sweep and prune, without and with
 sleeping:
 
 | town | planks | all pairs | sweep and prune | + sleeping | speed-up |
@@ -894,7 +894,8 @@ support, as it physically should); before, the jitter toppled it.
   iteration, as before. Double impacts within one step are simultaneous by design (4.7).
 - The ground material affects rigid bodies only; the deformable labs and the fluid basin keep
   their own contact friction.
-- Only spheres and boxes. Water coupling (`FluidSolver::addBody`) still accepts spheres only.
+- Rigid bodies are limited to spheres and boxes. Both shapes can
+  [interact with water](USER_GUIDE.md#everything-together-water-soft-fruit-rigid-bodies-and-flies).
 
 ## 9. References
 

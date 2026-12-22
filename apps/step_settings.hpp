@@ -1,7 +1,7 @@
 // The labs' time-stepping settings (fft_fluid, fft_deform, fft_deform_fluid): the timestep and,
 // with water, the two PBF parameters that depend on it. Each is an override of the scene's own
 // value (0 or negative: keep the scene's = the default), applied when the lab restarts. Only settings, no
-// physics. See README.md, "Timestep in the labs".
+// physics. See docs/USER_GUIDE.md, "Timestep in the labs".
 #pragma once
 #include "fft/model/FluidScene.hpp"
 #include <imgui.h>
@@ -52,19 +52,19 @@ struct StepSettings {
       changed |= ImGui::IsItemDeactivatedAfterEdit();
       int perSecond = shown * it, filePerSecond = fileSteps * file->iterations;
       ImGui::Text("Constraint iterations per second: %d (default %d)", perSecond, filePerSecond);
-      // Measured in fountain.json, float.json and deform_basin.json (README, "Timestep in the labs"
+      // Measured in fountain.json, float.json and deform_basin.json (docs/USER_GUIDE.md, "Timestep in the labs"
       // and "Sticky water and cohesion").
       if (shown > 600)
         ImGui::TextColored({1, .6f, .2f, 1}, "Above 600 steps/s neither plain PBF nor the automatic cohesion scaling works well:\n"
                                              "plain (p = 0) water turns sticky (hangs over the drain), p = 3 lets it expand (960/s:\n"
-                                             "-6%%). Tested range: 240-600 steps/s (README, \"Sticky water and cohesion\").");
+                                             "-6%%). Tested range: 240-600 steps/s (docs/USER_GUIDE.md, \"Sticky water and cohesion\").");
       else if (perSecond < 480)
         ImGui::TextColored({1, .6f, .2f, 1}, "Few iterations per second: the water compresses (~10%% at 240/s). Raise them.");
       ImGui::TextDisabled("Larger dt: water squeezes more per step, so it needs more iterations;");
       ImGui::TextDisabled("c is applied once per step, so for about the same damping per second scale");
       ImGui::TextDisabled("it with dt: c' = 1 - (1 - c)^(dt'/dt). A fountain releases at most one disc");
       ImGui::TextDisabled("per step: dt above spacing / jet speed (0.02 s at h = 0.1 m) weakens the jet.");
-      ImGui::TextDisabled("Details: README, \"Timestep in the labs\".");
+      ImGui::TextDisabled("Details: docs/USER_GUIDE.md, \"Timestep in the labs\".");
     }
     if ((stepsPerSecond > 0 || iterations > 0 || viscosity >= 0) && ImGui::Button("Back to the defaults")) {
       *this = StepSettings{};

@@ -1,7 +1,7 @@
 // fft_app --replay RUN --record-shots SHOTS.json --video-dir DIR: records a list of shots of a
 // run, each with its own camera (camera_video.hpp's CameraRig JSON), into DIR/<name>.mp4 plus
 // DIR/<name>.camera.json (the camera of every recorded frame, for other renderers), without a
-// window, then exits. Only drawing, no physics. See README.md, "Replay, cameras and videos".
+// window, then exits. Only drawing, no physics. See docs/USER_GUIDE.md, "Replay, cameras and videos".
 #pragma once
 #include "replay_view.hpp"
 #include <chrono>

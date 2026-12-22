@@ -5,7 +5,7 @@ live (debug), or Blender (`scripts/blender_import.py`) renders the recorded anim
 
 ## Scene JSON
 
-`schema_version: 1`; `settings`: fps, frames (frame 1 = initial state), max timestep,
+`schema_version: 1`; `settings`: fps, frames (frame 1 = initial state), fixed timestep,
 gravity, ground_z, solver_iterations, ground_material, sleeping (bool, default false), bond_strength
 (N per mortar bond, default 0 = no bonds; docs/RIGID_BODY.md 10), rigid_substeps (1–16, default 1:
 rigid-body steps of timestep / rigid_substeps per step, for stiff brick piles under a water
@@ -25,7 +25,7 @@ inline (with the basin inline: `"basin": {"solids": [...], "drain": {...}}`).
 iterations; not allowed as a body's material (the water is the `water` section); DEFORMABLE: density, youngs_modulus (Pa; the old name `stiffness` is still
 read), poisson_ratio, damping (β, s), mass_damping (α, 1/s), yield_strength (Pa, 0 =
 elastic), hardening (Pa), friction; only for bodies of kind fruit and shape sphere: they are soft
-fruit, FEM meshes, see README). `bodies`: unique id, optional bond_group (boxes of one group that share a
+fruit, FEM meshes, see [coupled scenes](USER_GUIDE.md#everything-together-water-soft-fruit-rigid-bodies-and-flies)). `bodies`: unique id, optional bond_group (boxes of one group that share a
 face are bonded with mortar when bond_strength > 0), optional
 material, kind (rigid/fruit/fly), shape (box/sphere), position, rotation, size (full
 box dimensions), radius, mass, fixed, friction, static_friction, restitution,
@@ -98,18 +98,18 @@ frames can show the same step.
 
 `saveRun()` writes each run to a new folder `runs/<YYYY-MM-DD_HH-MM-SS>/` (suffix `_2`,
 `_3`, … within the same second) holding `scene.json` (the input) and `animation.json`
-(the outcome); `writeRun()` writes the same two files into a given folder. Files are
-flushed to disk with `fsync` so a WSL shutdown right after saving cannot leave them empty.
+(the outcome); `writeRun()` writes the same two files into a given folder. The JSON helper calls `fsync` when writing these files. The streaming writer in
+`fft_sim` writes `animation.json` incrementally. Wait for `Saved run to` before replay.
 In `fft_app` runs are saved only by **Save run** or with **Auto-save runs** ticked; the
 Blender button otherwise writes to `runs/latest/`. `fft_sim` always saves. Only **Save
 scene** writes the scene file itself.
 
 ## Modules
 
-Each engine is a class with `step(Scene&, double dt)` in its own header/source pair;
+The solvers have separate step functions.
 `Simulation(scene, module)` runs `all` or a single module (`rigid`, `fly`, `fruit`,
 `fluid`, `deformable`). Rigid motion always runs; fly/fruit/fluid/deformable add their engine
-on top (`SoftFruits`, `SceneWater`; step order in `Simulation.hpp`). The standalone labs
+on top (`SoftFruits`, `SceneWater`; step order in [Simulation.cpp](../src/model/Simulation.cpp)). The standalone labs
 (below) run the fluid and deformable solvers on their own.
 Physics must not depend on Polyscope or Blender.
 
@@ -127,10 +127,10 @@ Optional:
 - `tuning`: PBF parameters `epsilon`, `k`, `delta_q` (× h), `n`, `body_coupling`,
   `ground_friction` (μ of water on the ground, default 0.5; only water that left the basin
   touches it), `deformable_sampling` (a deformable body's water particles per spacing along
-  each surface-triangle side, default 1; 1.5 for h ≤ 0.07 m, see README), `cohesion` (factor on
+  each surface-triangle side, default 1; 1.5 for h ≤ 0.07 m, see [fruit particle density](USER_GUIDE.md#fruit-particle-density)), `cohesion` (factor on
   the density constraint's pull on thin water, default 1), `cohesion_exponent` (p, default 3:
   the pull is also scaled by min(1, (dt/dt_ref)^p); 0 = plain PBF) and
-  `cohesion_reference_timestep` (dt_ref, default 1/240 s), see README "Sticky water and cohesion"; defaults are `FluidSolver::Tuning` (found for h = 0.1 m). Finer resolutions need a larger epsilon
+  `cohesion_reference_timestep` (dt_ref, default 1/240 s), see [Sticky water and cohesion](USER_GUIDE.md#sticky-water-and-cohesion); defaults are `FluidSolver::Tuning` (found for h = 0.1 m). Finer resolutions need a larger epsilon
   (about 1500 × (0.1 m / h)², see `scenes/fountain_ball_h07.json`, `_h05.json`).
 - `settings.remove_water_beyond`: metres; water farther than this sideways outside the
   basin's outline (x-y extent of its solids) leaves the simulation like drained water (a
@@ -140,7 +140,7 @@ Optional:
   water to pump).
 - `fountain.half_width`: m; when set, the outlet is a rectangle 2 × half_width wide across the
   flow (horizontal) and 2 × radius tall instead of a disc (`scenes/waterfall_spray.json`).
-- `spray`: the breakup model (README "Spray and mist", `FluidSolver::Spray`). `enabled`
+- `spray`: the breakup model ([Spray and mist](USER_GUIDE.md#spray-and-mist-breakup-model), `FluidSolver::Spray`). `enabled`
   (default false), `slots` (free particle slots for parcels; default -1 = as many as water
   particles), and the model constants, all optional (defaults in brackets): `surface_tension`
   (0.072 N/m), `curvature_bound` (C_κ = 6.45: the CSF curvature is bounded by |κ| ≤ C_κ / h;
@@ -419,7 +419,7 @@ reports the footprint half extents, the height and window-sill / table spots whe
 showcase, as one mesh per look (`lake_render.build_village`), animated like the towers.
 Example: `scenes/four_rivers_village.json` (written by `scripts/make_four_rivers_village.py`;
 it also has a DEFORMABLE material `super_fruit_flesh` and a soft `super` fruit with
-`spawn_time` 20, README "Four rivers showcase").
+`spawn_time` 38, or 20 seconds after the flies start, see [The village](USER_GUIDE.md#the-village)).
 Tests: `tests/test_village.cpp` (every kind and variant).
 
 **Level pads (four_rivers_v1).** Before the terrain is first sampled, every village entry

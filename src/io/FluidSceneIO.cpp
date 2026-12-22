@@ -109,7 +109,7 @@ FluidScene parseFluidScene(const json& j, const fs::path& directory, const std::
   if (!(s.lakeJetRingSpeed >= .3 && s.lakeJetRingSpeed <= 1.5))
     throw std::runtime_error("\"lake_jet_ring_speed\" must be in 0.3..1.5 in " + path.string());
 
-  // Optional breakup into spray and mist (FluidSolver::Spray; README, "Spray and mist").
+  // Optional breakup into spray and mist (FluidSolver::Spray; docs/USER_GUIDE.md, "Spray and mist").
   json spray = j.value("spray", json::object());
   s.spray.enabled = spray.value("enabled", false);
   s.spraySlots = spray.value("slots", s.spraySlots);
