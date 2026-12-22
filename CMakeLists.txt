@@ -75,6 +75,8 @@ target_compile_definitions(fft_spray_study PRIVATE FFT_SOURCE_DIR="${CMAKE_SOURC
 add_executable(fft_surface apps/surface.cpp)  # surface.bin for an fft_sim run (rendering only)
 target_link_libraries(fft_surface PRIVATE fft_core)
 if(FFT_BUILD_VIEWER)
+  # bootstrap_ubuntu2404.sh installs GLFW 3.4 here; on a new account ~/.local/bin is not on PATH yet.
+  list(APPEND CMAKE_PREFIX_PATH "$ENV{HOME}/.local")
   find_package(glfw3 3.4 REQUIRED)
   # Same Polyscope source snapshot as PBS26. Defining glfw first prevents its older vendored GLFW.
   add_subdirectory(third_party/polyscope EXCLUDE_FROM_ALL)
@@ -105,6 +107,11 @@ if(FFT_BUILD_VIEWER)
   add_executable(fft_deform_fluid apps/deform_fluid_lab.cpp)
   target_link_libraries(fft_deform_fluid PRIVATE fft_core polyscope)
   target_compile_definitions(fft_deform_fluid PRIVATE FFT_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+endif()
+# Everything except the tests and the validation studies (scripts/build.sh --no-tests).
+add_custom_target(programs DEPENDS fft_sim fft_surface)
+if(FFT_BUILD_VIEWER)
+  add_dependencies(programs fft_app fft_fluid fft_fluid_render fft_deform fft_deform_fluid)
 endif()
 if(BUILD_TESTING)
   foreach(module towers lake_scale village village_terrain bonds rigid fly fruit io materials fluid spray coupling surface deformable deformable_fluid tled soft_terrain super_fruit)

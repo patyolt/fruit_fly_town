@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-time setup on Ubuntu / WSL: packages, CUDA compiler, Blender, then build and test.
+# One-time setup on Ubuntu / WSL: packages, CUDA compiler, Blender, then build.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -19,4 +19,4 @@ sudo apt-get install -y \
 sudo apt-get install -y cuda-nvcc-13-1 cuda-cudart-dev-13-1 cuda-cccl-13-1
 
 bash scripts/install_blender.sh
-bash scripts/build.sh
+bash scripts/build.sh dev --no-tests  # the programs only; `bash scripts/build.sh` also runs the tests

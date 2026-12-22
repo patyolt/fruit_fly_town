@@ -49,4 +49,4 @@ if [[ ! -f "$HOME/.local/lib/cmake/glfw3/glfw3ConfigVersion.cmake" ]] ||
 fi
 
 bash scripts/install_blender.sh
-bash scripts/build.sh
+bash scripts/build.sh dev --no-tests  # the programs only; `bash scripts/build.sh` also runs the tests
