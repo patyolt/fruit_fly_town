@@ -41,22 +41,24 @@ We use Blender 5.2.3 to render the frames, turning them into images.
 
 ### Which program opens which scene?
 
-We store scenes in `scenes/` as JSON text files. There are two formats.
-Below, `*` matches any part of a filename. The [full list](docs/USER_GUIDE.md#scene-files-by-program) gives each name.
+Scenes are JSON text files in `scenes/`. There are **two kinds**, and each program
+reads only one kind. Some programs need no scene file at all.
 
-- **Editor scenes** have a `bodies` list and may include `water`. Use the editor
-  `fft_app` or the headless program `fft_sim` for `contact_lab.json`, `box_*.json`, `fly_lab_*.json`, `friction_ramp.json`,
-  `impulse_lab.json`, `plank_drops.json`, `tumble_lab.json`, `town_*.json`
-  and `four_rivers*.json`, including the two
-  village scenes in `scenes/video/`. The other JSON files there describe cameras.
-- **Fluid scenes** have `basin` and `water_block` at the top level. These are
-  `deform_basin.json`, `float.json`, `splash.json` and all `fountain*.json` and
-  `waterfall*.json` files. The fluid labs need this format even when the editor
-  scene contains water.
+| What you open | Programs | Scenes |
+|---|---|---|
+| **Editor scenes**: bodies (bricks, fruit, flies), sometimes with water | `fft_app` (window), `fft_sim` (no window) | Rigid body tests, fly tests, plank towns, the coupled test town, the four-rivers scenes and the full village |
+| **Fluid scenes**: a water basin, sometimes with spheres, a jet or spray | `fft_fluid` (live), `fft_fluid_render` (saves a run for replay and Blender) | Still pool, floating spheres, splash, fountains, fountain with a ball, spray tests |
+| **Fluid scene, pool only** | `fft_deform_fluid` (soft fruit dropped into water) | Starts with `deform_basin.json` and uses its own fruit |
+| **No scene file** | `fft_deform` (soft ball test), `fft_spray_study` (spray experiments, prints tables) | Built in |
+| **A saved run folder** | `fft_app --replay` (replay), `fft_surface` (water surface for Blender) | Any run saved by `fft_sim` or the editor; `fft_surface` needs one with water |
 
-The wrong file can give a missing `basin` or `bodies` error. More subtly, a fluid
-scene such as `float.json` has `bodies` too. The editor and `fft_sim` will accept
-it and drop the spheres **without the basin or water**.
+The [scene list](docs/SCENES.md) names every scene file, the command that opens it
+and what to look for.
+
+A program given the wrong kind of scene usually stops with a missing `basin` or
+`bodies` error. One case is less obvious. Fluid scenes with spheres, such as
+`float.json`, do load in `fft_app` and `fft_sim`, but only the spheres appear,
+**without the basin or the water**.
 
 In the editor and live labs, **Step** advances one frame and **Play** starts continuous
 motion. **Pause** stops it. In `fft_app` leave **Renderer** on **Polyscope (debug)**.
@@ -383,6 +385,7 @@ ffmpeg -framerate 30 -i "$DIR/cut_%06d.png" -c:v libx264 -pix_fmt yuv420p -crf 1
 - `bash scripts/build.sh` builds the programs and the [spray experiments](docs/validation/spray_drag/README.md), then runs the [tests](tests/).
   See [validation results](docs/validation/) for comparisons with theory.
 - [Simulation notes](NOTES.md) cover the tests, known limits and possible extensions.
+- The [scene list](docs/SCENES.md) names every scene and the program that opens it.
 - The [user guide](docs/USER_GUIDE.md) covers controls, examples and solver details.
   See also [file formats](docs/INTERFACES.md), [implementation and limits](docs/STATUS.md),
   [rigid bodies](docs/RIGID_BODY.md), [flies](docs/FLIES.md) and [dependencies](docs/PROVENANCE.md).

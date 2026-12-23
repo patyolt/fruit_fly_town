@@ -27,26 +27,11 @@ Leave it on **all** to include everything enabled in the file.
 
 ### Scene files by program
 
-**Editor scenes** contain `bodies` and may specify `water`. Open them with
-`fft_app` or compute them with `fft_sim`. All names below are relative to `scenes/`.
-
-| Test | Editor scenes |
-|---|---|
-| Contacts, collisions and rotation | `contact_lab.json`, `box_drop.json`, `box_tower.json`, `friction_ramp.json`, `impulse_lab.json`, `plank_drops.json`, `tumble_lab.json` |
-| Fly steering and biting | `fly_lab_open.json`, `fly_lab_moving.json`, `fly_lab_obstacles.json` |
-| Structures made of planks | `town_50.json`, `town_100.json`, `town_400.json`, `town_1600.json` |
-| One house and a fountain, with soft or rigid fruit | `town_test.json`, `town_test_rigid_fruit.json` |
-| Terrain, water and village | `four_rivers.json`, `four_rivers_spray_coarse.json`, `four_rivers_spray_fine.json`, `four_rivers_village.json` |
-| Village scenes for the film | `video/four_rivers_village_intro_run.json`, `video/four_rivers_village_main_run.json` |
-
-**Fluid scenes** contain `basin` and `water_block` at the top level. Use
-`fft_fluid`, `fft_fluid_render` or, for the pool alone, `fft_deform_fluid`.
-
-| Test | Fluid scenes |
-|---|---|
-| Still pool, floating spheres or a forced splash | `deform_basin.json`, `float.json`, `splash.json` |
-| Jet alone or with a ball | `fountain.json`, `fountain_ball_h10.json`, `fountain_ball_h07.json`, `fountain_ball_h05.json`, `fountain_ball_top.json` |
-| Water breaking into drops (spray) | `fountain_spray.json`, `waterfall_spray.json`, `waterfall_tall_spray.json` |
+The [scene list](SCENES.md) names every scene file, the program that opens it
+and what to look for. In short, **editor scenes** contain `bodies` and may specify
+`water`. Open them with `fft_app` or compute them with `fft_sim`. **Fluid scenes**
+contain `basin` and `water_block` at the top level. Use `fft_fluid`,
+`fft_fluid_render` or, for the pool alone, `fft_deform_fluid`.
 
 The [fluid reader](../src/io/FluidSceneIO.cpp) looks for `basin` at the top
 level, so even `town_test.json` gives a missing `basin` error. The
