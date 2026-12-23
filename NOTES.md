@@ -1,18 +1,56 @@
 # Simulation notes
 
 The project is complete, and the submitted film comes from full runs of the village.
-These notes collect the limits we know of, the problems we solved along the way
-and how we checked the results.
+A **run** is a sequence of frames computed from a scene. A **replay** shows
+those frames without recomputing the physics.
+
+In our main scene, [four_rivers_village.json](scenes/four_rivers_village.json),
+flies eat fruit, towers fall and soft fruit splashes into the lake fed by
+four rivers. We checked these interactions in [smaller scenes](README.md#short-tests)
+that take seconds to watch. Computing the full village would take about six
+hours and 65 GB on our laptop.
+
+We used two overlapping runs for the [film](scenes/video/README.md).
+The **intro run** includes the 18 seconds while the flies wait. The **main
+run** starts as they move. Times for the village below are seconds in the main run.
+
+## How we checked it
+
+After a [development build](docs/SETUP.md#run-the-tests), run
+`ctest --preset dev -V -R '^(town|deformable_fluid)$'` to see the town and
+buoyancy measurements. The [rigid body comparisons](docs/RIGID_BODY.md#7-validation)
+use separate scenes with known mathematical solutions.
+
+- **All four systems together.** The [test suite](docs/SETUP.md#run-the-tests)
+  runs the [first four seconds of `town_test.json`](tests/test_town.cpp). It checks
+  that a crate floats, a stone sinks, a plum squashes, a house collapses and flies
+  bite an apple.
+
+- **Buoyancy.** The [CPU test](tests/test_deformable_fluid.cpp) measured 122.5 N
+  of lift on a submerged soft sphere against 121.1 N for the weight of the displaced
+  water. A freely floating fruit was less accurate, with 43% submerged in the
+  default solver against the predicted 50%.
+
+- **Free rotation.** We compared [five plank flips](docs/validation/tumble_lab/differences.md#middle-axis-plank-flip-times-m2-changes-sign)
+  with the exact solution over 12 seconds. At 240 simulation steps per second,
+  the largest timing error was 0.121 ms.
+
+- **Impacts.** The [median error in rebound velocity](docs/validation/plank_drops/differences.md#statistics-by-impact-number)
+  on the first bounce was 1.72% at 240 steps per second and 0.39% at 960.
+  We excluded nearly simultaneous corner hits because the two models handle them
+  differently, leaving 15 and 24 first impacts respectively.
 
 ## Limits visible in the village
 
 - **Fountain jets can launch light objects.** In the [main film run](docs/USER_GUIDE.md#the-village),
   a bridge plank at 40.0 s and a nearly eaten apple at 44.6 s reached 90–200 m/s
-  as they crossed the jets. We did not find the cause.
+  as they crossed the jets. The cause is unclear.
 
 - **Stray water flies over the valley.** At 43.2 s, particles shot out of the
-  waterfall at about 50 m/s, just after spray drops merged into a parcel as heavy
-  as 43 liquid particles. The cause remains uncertain. The
+  waterfall at about 50 m/s. Water that breaks into droplets is called spray.
+  A parcel represents many equal-sized droplets moving together. Just before
+  the outliers appeared, one parcel reached the mass of 43 liquid particles.
+  We could not establish whether the two events were connected. The
   [closing shot](scenes/video/README.md#stray-water-in-the-last-frames) hides
   the outliers in Blender, leaving them visible in replay.
 
@@ -24,12 +62,25 @@ and how we checked the results.
 - **Soft fruits can overlap.** Each fruit pushes back against rigid bodies and
   responds to water, but its [contact checks](src/model/SoftFruits.cpp) skip other
   soft fruit. Coupled scenes use the [implicit solver](docs/USER_GUIDE.md#how-the-deformable-solver-works)
-  for these fruits, while the labs also offer an alternative called TLED.
+  for these fruits. The separate soft-body test programs (labs) also offer
+  total Lagrangian explicit dynamics (TLED).
 
 ## What to watch for in smaller scenes
 
+- **Blue balls and white points.** In `scenes/fountain_spray.json` the pump
+  shoots water straight up from the centre of the pool. In `fft_fluid` the
+  liquid is pale blue at rest and dark blue at 4 m/s or more. The 5 cm balls
+  match the particle spacing. Water settles on the ground and on the partly
+  transparent basin walls. Drops stick to solids, so water on the rim can
+  look as if it hangs in the air.
+
+  Both `fft_fluid` and `fft_app` draw one small white point per spray parcel.
+  The [small tests](docs/USER_GUIDE.md#spray-and-mist-breakup-model) produce few visible droplets.
+  In `fft_fluid_render`, the 3D viewer (Polyscope) replays only the liquid. To see the
+  white cloud of fine droplets in Blender, try the [lake fountain](README.md#the-white-cloud-over-the-lake).
+
 - **An empty basin in Blender.** The scene importer draws water only on the
-  four-rivers terrain. Use Polyscope to see the water in a [small town replay](docs/USER_GUIDE.md#everything-together-water-soft-fruit-rigid-bodies-and-flies)
+  four-rivers terrain. Use Polyscope for the water in [`scenes/town_test.json`](docs/USER_GUIDE.md#everything-together-water-soft-fruit-rigid-bodies-and-flies)
   or `fft_fluid_render` for a standalone fluid run.
 
 - **A thin film under a sunken fruit.** In the [sinking test](tests/test_deformable_fluid.cpp),
@@ -90,38 +141,13 @@ and how we checked the results.
   immediately, keeping its velocity. This covers the ground, terrain and basin
   walls, but a drop on a moving body can still have the same problem.
 
-## How we checked it
-
-After a [development build](docs/SETUP.md#run-the-tests), run
-`ctest --preset dev -V -R '^(town|deformable_fluid)$'` to see the town and
-buoyancy measurements. The [rigid body comparisons](docs/RIGID_BODY.md#7-validation)
-use separate scenes with known mathematical solutions.
-
-- **All four systems together.** The [test suite](docs/SETUP.md#run-the-tests)
-  runs the [first four seconds of the small town](tests/test_town.cpp). It checks
-  that a crate floats, a stone sinks, a plum squashes, a house collapses and flies
-  bite an apple.
-
-- **Buoyancy.** The [CPU test](tests/test_deformable_fluid.cpp) measured 122.5 N
-  of lift on a submerged soft sphere against 121.1 N for the weight of the displaced
-  water. A freely floating fruit was less accurate, with 43% submerged in the
-  default solver against the predicted 50%.
-
-- **Free rotation.** We compared [five plank flips](docs/validation/tumble_lab/differences.md#middle-axis-plank-flip-times-m2-changes-sign)
-  with the exact solution over 12 seconds. At 240 simulation steps per second,
-  the largest timing error was 0.121 ms.
-
-- **Impacts.** The [median error in rebound velocity](docs/validation/plank_drops/differences.md#statistics-by-impact-number)
-  on the first bounce was 1.72% at 240 steps per second and 0.39% at 960.
-  We excluded nearly simultaneous corner hits because the two models handle them
-  differently, leaving 15 and 24 first impacts respectively.
-
 ## Possible extensions
 
-None of these is needed to run the project. They are ways the limits above could be lifted.
-
-- [Predicting contacts between steps](docs/RIGID_BODY.md#8-limitations-and-next-steps)
-  would stop a small, fast body from crossing a thin obstacle unnoticed.
-- Contacts between soft fruits, and between flies and water, would complete the coupling.
-- Repeating the [jet experiment](docs/validation/spray_drag/README.md#stretched-jet-the-timestep-dependence-comes-from-pbf-cohesion)
-  at a fixed jet width would show whether the amount of spray settles to one value.
+- The solver checks contacts at discrete times. A small, fast body can cross a
+  thin obstacle between checks. [Predicting contacts between steps](docs/RIGID_BODY.md#8-limitations-and-next-steps)
+  would help detect these cases.
+- Soft fruits could push against one another. Flies could displace water
+  as they enter it and feel the water push back.
+- The [jet experiment](docs/validation/spray_drag/README.md#stretched-jet-the-timestep-dependence-comes-from-pbf-cohesion)
+  could be repeated with a fixed jet width in metres and smaller particles
+  to see whether the fraction of water that becomes spray settles to one value.

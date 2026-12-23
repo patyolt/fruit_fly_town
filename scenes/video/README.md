@@ -1,23 +1,40 @@
 # Fruit Fly Town film guide
 
-The [submitted film](../../README.md#the-submitted-film) runs for 82.4 seconds
-(22 shots, 1920 × 1080, 30 fps). It was rendered in Blender and submitted with
-audio separately. The scenes, shot lists, edit list and final camera track are here.
+The [submitted film](../../README.md#the-submitted-film) follows the market
+fly, called `fly-bazaar` in the scene and “the shopper” in the captions.
+It starts by the south-east footbridge and races the other flies to the
+**super fruit**, a large soft fruit that makes the fly that eats it grow.
+The film lasts 82.4 seconds at 30 frames per second (fps), 1920 × 1080.
+We submitted the version with audio separately.
 
-**For the Blender cut**, simulate the two runs below and jump to
-[Render in Blender](#5-render-in-blender). The checked-in track already contains
-the camera for every output frame. Steps 2 and 3 recreate the silent 1280 × 720
-Polyscope preview and are useful if you change the cameras. Run all commands
-from the project root.
+A **run** is the sequence of frames computed from one scene. A **shot** shows
+part of a run through one camera. The **cut** joins 22 shots in the order
+given by `final_cut_v3_edl.txt`. The **camera track** in
+`final_cut_v3.camera.json` gives the run, source frame and camera for each
+frame of the cut. In Blender, `--hero-fly fly-bazaar` gives the market fly
+a striped body and wings for close shots. It has no effect on the simulation.
+
+Run commands in Bash from the project root after [setup](../../docs/SETUP.md).
+For the Blender film, use **steps 1 and 5**. The camera track is included.
+Steps 2 and 3 build a silent 1280 × 720 preview in Polyscope, the project's
+3D viewer. Use them if you want to change the shots.
 
 ## 1. Simulate the two runs
 
-Both are variants of `scenes/four_rivers_village.json` written by `scripts/make_four_rivers_village.py`.
+Our main scene, `scenes/four_rivers_village.json`, includes 18 seconds
+while the flies wait for the water to settle, followed by 45 seconds of
+flight. The film uses two overlapping variants written by
+`scripts/make_four_rivers_village.py`. **Skip the 63-second calculation
+for this workflow.** The supplied cameras use the following files in
+`scenes/video/`.
 
-| Run | Scene | Length | What it is | Cost (RTX 5080 laptop, 10 cores) |
-|---|---|---|---|---|
-| **main** | `four_rivers_village_main_run.json` | 45 s, 1351 frames | the story without pre-roll: flies start at 0 s, super fruit at 20 s, bite at 37.0 s (identical to the scene of commit c1955a9) | about 5 h, 46 GB |
-| **intro** | `four_rivers_village_intro_run.json` | 22 s, 661 frames | the scene with its 18 s pre-roll, cut off after 4 s of story: 0-3 s the water settles (not shown), 3-18 s only the water moves and the flies wait, 18-22 s = story seconds 0-4 | about 40 min, 19 GB |
+| Run | Scene | Motion in the run | Cost on our RTX 5080 laptop (10 CPU cores) |
+|---|---|---|---|
+| **Intro** | `four_rivers_village_intro_run.json` | 22 s, 661 frames. Includes the wait and four seconds of flight. The first shot starts at 7 s. | About 40 min, 19 GB |
+| **Main** | `four_rivers_village_main_run.json` | 45 s, 1,351 frames. Flies start immediately. The super fruit appears at 20 s and was eaten at 37 s in our run. | About 5 h, 46 GB |
+
+Both are editor scenes. `fft_sim` computes them without a window and saves
+one folder per command. Wait for `Saved run to` each time.
 
 ```bash
 RUNS="$HOME/fft-runs"
@@ -35,19 +52,25 @@ T=scenes/video/final_cut_v3.camera.json
 mkdir -p "$DIR"
 ```
 
-Story second s is main-run second s and intro-run second 18 + s. The shopper (`fly-bazaar`) is
-within 1 cm of the same position in both runs for the 4 s that overlap, so the cut from the intro
-run to the main run does not show; the heavy flies at the towers differ by up to 0.6 m after
-4 s, so tower shots come from the main run. A new simulation is not guaranteed to repeat the old
-one exactly. When you record new shots, follow and track cameras adapt to the body.
-The supplied Blender track uses fixed coordinates for each frame. Check framing and
-timing against your run before rendering the entire film.
+The two runs overlap from 18 to 22 s of the intro, or 0 to 4 s of the main
+run. The market fly stayed within 1 cm of the same position in both runs
+throughout that overlap. The heavy flies at the towers differed by up to
+0.6 m after four seconds, so we used the main run for the tower shots.
+A new simulation can differ slightly. The supplied track fixes every camera
+in space. Check the framing before rendering the whole film.
 
 ## 2. Record the shots
 
-One call per shot file, into one working folder `V` (each takes 1-3 min, mostly opening the run;
-`--only NAME` records one shot, `--watch` keeps the run open and records a shot again when its
-entry changes):
+**Replay** draws a saved run without computing the physics again.
+`fft_app --replay` normally opens a window and starts playing in a loop.
+With `--record-shots` it records automatically and exits. It tries EGL for
+drawing without a window and falls back to a window if needed. Use the
+viewer build and install FFmpeg for the MP4 files.
+
+The four `shots_*.json` files below describe the main shots, two extra
+selections and the opening shots. Each command took 1–3 minutes, mostly
+to load the run. The folder names under `V/` must match the edit list.
+Use `--only NAME` for one shot or `--watch` to record changed entries again.
 
 ```bash
 build/dev/fft_app --replay "$MAIN"  --record-shots scenes/video/shots_main_run.json            --video-dir V/rec
@@ -56,33 +79,42 @@ build/dev/fft_app --replay "$MAIN"  --record-shots scenes/video/shots_main_run_e
 build/dev/fft_app --replay "$INTRO" --record-shots scenes/video/shots_intro_run.json           --video-dir V/rec_intro
 ```
 
-Each shot gives `<name>.mp4` and `<name>.camera.json` (position, target and vertical field of view
-of every recorded frame). In a shot file, `frames` are 1-based run frames (frame = 30 x seconds
-+ 1) and `camera` is fixed, a path (keys with times from the shot's start), follow (rides at an
-offset from a body) or track (stands or moves on a path and turns to a body); see [Shot lists](../../docs/USER_GUIDE.md#shot-lists).
+Recording again replaces clips of the same name. Each shot gives `<name>.mp4`
+and `<name>.camera.json` with the position, target and vertical field of view
+of every frame. In a shot file, `frames` counts run frames from 1
+(frame = 30 × seconds + 1). A fixed camera stays still. A path joins saved
+views timed from the start of the shot. A follow camera rides with a body.
+A tracking camera turns to face a body from a fixed position or a path.
+See [Shot lists](../../docs/USER_GUIDE.md#shot-lists).
 
 ## 3. Join the preview shots
 
-The captioned version uses DejaVu Sans Bold (`sudo apt-get install fonts-dejavu-core`).
+`scripts/make_video_cut.py` uses FFmpeg to assemble the clips. The first
+command also joins their camera data into a new track in `V/`. The second
+omits the captions. The captioned version uses DejaVu Sans Bold (`sudo apt-get install fonts-dejavu-core`).
 
 ```bash
 python3 scripts/make_video_cut.py scenes/video/final_cut_v3_edl.txt V/final_cut_v3.mp4 --dir V --camera V/final_cut_v3.camera.json
 python3 scripts/make_video_cut.py scenes/video/final_cut_v3_edl.txt V/final_cut_v3_clean.mp4 --dir V --clean   # no captions, for the music edit
 ```
 
-An edit list has one line per shot, `NAME IN OUT [FOLDER]`: seconds inside the recorded clip (IN
-included, OUT excluded), and the folder under `V` it was recorded to (none: `rec`); `# @` lines
-are the captions. Checked: built this way from the original recordings, the cut has the same
-2472 frames and camera sequence as the original Polyscope preview.
+Each line of the edit list has the form `NAME IN OUT [FOLDER]`.
+The times are seconds inside the recorded clip. The first time is included
+and the second excluded. The folder is relative to `V/` and defaults to
+`rec`. Lines beginning with `# @` supply captions. The original recordings
+gave the same 2,472 frames and camera sequence as the Polyscope preview.
 
 ## 4. The final cut, shot by shot
 
-Seconds; positions in metres (x east, y north, z up; lake centre at the origin, water level
--0.45); camera and target are given at the first → last frame of the shot, fov is the vertical
-field of view in degrees. "run seconds" are seconds of the run in the "run" column (for the intro
-run, story time = run seconds - 18). The camera of every single frame is in
-`final_cut_v3.camera.json` (`out` = frame of the cut, `run`, `run_frame`, `position`, `target`,
-`fov`), which is what a Blender render should follow.
+Start and length are seconds in the finished film. Run seconds refer to the
+source simulation. Positions are in metres with the lake at the origin,
+x east, y north, z up and water level −0.45 m. The arrows give the first
+and last camera positions, targets and vertical fields of view (fov, degrees).
+The camera column names the motion used for each shot.
+
+**Run frames start at 1. Cut frames start at 0.** The track's `run_frame`
+selects a simulation frame, while `out` numbers the final PNG. Cut frame 0
+uses intro frame 211. Cut frames 0–422 use the intro and 423–2471 use the main run.
 
 | # | start | length | caption | shot | shot file | run | run seconds | camera | camera position | target | fov |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -108,26 +140,44 @@ run, story time = run seconds - 18). The camera of every single frame is in
 | 20 | 71.4 | 2.8 | The inside line | `The_inside_line` | `shots_main_run` | main | 33.5–36.3 | follow `fly-bazaar` | (1.4, -9.3, 2.1) → (-6.3, -1.2, 1.6) | (1.3, -7.4, 1.3) → (-6.5, 0.7, 0.8) | 48 → 48 |
 | 21 | 74.2 | 2.9 | First to the fruit | `First_to_the_fruit` | `shots_main_run` | main | 36.3–39.2 | path | (-12.7, -3.5, 3.6) → (-12.8, 11.3, 4.1) | (-7.7, 2.1, 0.3) → (-3.8, 9, 1.3) | 42 → 40 |
 | 22 | 77.1 | 5.3 | Room for dessert | `Room_for_dessert` | `shots_main_run` | main | 39.2–44.5 | path | (2.7, 8.6, 5.6) → (33, 86, 88) | (-5.2, 8.7, 1.3) → (0, -10.5, 2) | 40 → 49 |
-Several shots overlap or go back in run time on purpose (parallel action), e.g. 12, 13, 16 and
-20: the race is shown from several sides before the bite at run second 37.0, which is first seen
-in shot 21. Shot 19 runs past 37.0, but the fruit has left its frame by run second 36.4.
+
+We show parts of the race from several sides. Shots 12, 13, 16 and 20
+go back in simulation time. The bite at 37.0 s first appears in shot 21.
+Shot 19 runs past 37.0 s, but the fruit leaves the view by 36.4 s.
 
 ## 5. Render in Blender
 
-`scripts/blender_import.py --camera-track` renders the cut through exactly these cameras: for
-every entry of one run it sets `run_frame`, places the camera at `position` looking at `target`
-with the vertical field of view `fov` (same framing as the Polyscope recording at any 16:9 size)
-and writes `<DIR>/cut_<out>.png` (6 digits, the frame of the finished video). Existing files are
-skipped. Use `--overwrite` to replace them. The 3.3 GB main animation takes
-about a minute to read. Rendering a range keeps only the required run frames
-in memory. The [README commands](../../README.md#render-the-film-in-blender)
-cover one frame, a range, the entire film and FFmpeg encoding.
+Use Blender 5.2.3. On the first import the scripts install BlenderKit if
+needed and download [scenery](../../docs/USER_GUIDE.md#showcase-assets).
+Keep the variables from step 1 in the same terminal.
 
-For a quick draft, render every tenth frame of the opening seconds at 720p
-without mist. Keep drafts in their own directory so the full render can resume
-without picking up preview frames.
+**What the white cloud shows.** Water that breaks into droplets is called
+spray. A parcel represents many equal-sized drops moving together.
+`fft_app` draws one white point per parcel. Blender draws the largest
+drops as spheres and combines the rest in a white volume that scatters
+light. The scripts call this volume `mist` and cache it as a 3D grid.
+The [corrected fountain and jet tests](../../docs/validation/spray_drag/README.md#impact-corrections-implemented-second-iteration)
+found no droplets below 50 µm, the mist range in the study. Fine droplets
+make the cloud visible in the film.
+
+With `--camera-track`, `scripts/blender_import.py` loads each `run_frame`
+and places the camera at `position` looking at `target` with a vertical field
+of view of `fov` degrees. At 16:9 this matches the Polyscope framing. Output
+files are named `cut_<out>.png` with six digits. Existing files are skipped.
+If the entire range exists, the importer exits with
+`FFT: no camera track frames left to render`. Use `--overwrite` to replace them.
+
+The 3.3 GB main animation takes about a minute to read. A frame range keeps
+only the required body states and the fly data for the whole run in memory.
+The [README commands](../../README.md#render-the-film-in-blender) cover one
+frame, a range, the entire film and FFmpeg encoding.
+
+For a quick draft, render every tenth frame of the first three seconds at 720p
+without the spray volume. The first image is `cut_000000.png`. Keep drafts
+in their own directory so the full render skips only finished frames.
 
 ```bash
+mkdir -p "$DIR/draft"
 blender --background --factory-startup -t 8 --python-exit-code 1 \
   --python scripts/blender_import.py -- "$INTRO/scene.json" "$INTRO/animation.json" \
   --render "$DIR/draft" --sky --hero-fly fly-bazaar --camera-track "$T" \
@@ -137,14 +187,15 @@ blender --background --factory-startup -t 8 --python-exit-code 1 \
 The importer defaults to 1280 × 720. Cycles uses 64 samples and prefers OptiX
 (CUDA first under WSL). Without either backend the importer selects EEVEE.
 Use `--cpu` for Cycles on the CPU. The final film uses `--resolution 1920 1080`.
-Several chunks can run at the same time in
-separate terminals (different `--track-range`), as far as GPU memory allows (5-8 GB each).
-Drafts: `--track-step 10` (every 10th frame), `--no-mist` (no mist volume). Measured (RTX 5080
-laptop, `-t 8`, 720p, 32 samples): start-up 6 s (intro) and 53 s (main, of it 49 s reading
-animation.json); per frame 12-18 s rendering plus, the first time a run frame is rendered, 1-1.6
-min building its mist grid on the CPU (cached in `<run>/mist`, 0.12-0.14 GB per frame; the cut shows
-1737 different run frames, about 235 GB); peak RAM 6-9 GB per process. Rendering a frame again, also out of
-order, gives the same image.
+Use separate terminals for different `--track-range` values if GPU memory
+allows (5–8 GB each). `--no-mist` keeps the large drop spheres.
+
+On our RTX 5080 laptop at 720p, 32 samples and `-t 8`, startup took 6 s for
+the intro and 53 s for the main run, including 49 s to read `animation.json`.
+Each frame took 12–18 s plus 1–1.6 minutes on the CPU the first time we
+built its spray volume. The grids in `<run>/mist` used about 0.12–0.14 GB
+each. At that rate the 1,737 distinct run frames would use roughly 235 GB.
+Peak system memory was 6–9 GB per process. Frames can be rendered in any order.
 
 ### Stopping, resuming and using the whole machine
 
@@ -154,20 +205,27 @@ order, gives the same image.
   `part_*.png` and `*.vdb.part` files can be deleted).
 - **Two renderers.** `--track-reverse` renders a chunk last frame first. One process going through
   the chunks from the start and one going through them from the end (with `--track-reverse`) share
-  the GPU and meet in the middle; a frame another process has written meanwhile is skipped.
+  the GPU. Use disjoint frame ranges to avoid duplicate work. Two different
+  shots can still use the same source frame. To avoid a clash over its
+  temporary grid file, build shared grids before rendering in parallel.
 - **Mist ahead of the render.** Building a mist grid uses one CPU core, so a renderer that builds
   its own grids leaves the GPU idle most of the time. `scripts/precompute_mist.py` builds the same
   grids without loading the scene (0.7 GB RAM, one core per process):
 
   ```bash
   P="blender --background --factory-startup -t 1 --python scripts/precompute_mist.py --"
-  # N processes share a run with --part K N (K = 0..N-1); --reverse starts at the end of the cut
+  # One of seven parts. Use a different K from 0 to 6 for each process.
   $P "$MAIN" --camera-track "$T" --track-run main --part 0 7 --stop-file "$DIR/STOP" --frames-dir "$DIR"
-  $P "$MAIN" --camera-track "$T" --track-run main --part 0 7 --reverse --stop-file "$DIR/STOP" --frames-dir "$DIR"
   ```
 
-  Existing grids are skipped, and with `--frames-dir` also run frames whose cut frames are all
-  rendered. Its mist options must be the ones of the render (the defaults match).
+  The example computes one seventh of the main run frames used in the cut. For 14 workers, use
+  `--part K 14` with a different K from 0 through 13 for each worker.
+  To start at the end, add `--reverse` to **all** workers for that run.
+  The script reverses the order before dividing the work. Mixing directions
+  can make workers write the same grid. For the intro use `"$INTRO"` and
+  `--track-run intro`. Existing grids are skipped. With `--frames-dir` the
+  script also skips run frames whose cut frames are all rendered. Use the
+  same volume settings as the renderer. The defaults match.
 
 Measured for the final film (RTX 5080 laptop, 24 threads, 1920x1080, 64 samples, two renderers and
 14 mist builders): 15.5 h for the 2472 frames. A grid takes about 80 s with one builder but 4-7 min
@@ -187,9 +245,9 @@ spray parcel there grew to 43 liquid particle masses while about 37,000 parcels 
 cause, not confirmed by a new run. A particle without neighbours has no exposed area in the
 engine (`|grad c| = 0`), so it gets neither air drag nor breakup and keeps its speed.
 
-The film hides them in the render only: the frames `out` 2426-2471 were rendered with
-`--drop-stray-water 4` (liquid particles faster than 2 m/s and more than 4 m from bulk water are
-not drawn; 8-69 particles per frame), all other frames without:
+The simulation files retain the stray particles. The frames `out` 2426-2471 were rendered with
+`--drop-stray-water 4` (liquid particles faster than 2 m/s and more than 4 m from bulk water by the grid test are
+hidden, 8–69 particles per frame). We left the filter off for the other frames.
 
 ```bash
 blender --background --factory-startup -t 8 --python-exit-code 1 \

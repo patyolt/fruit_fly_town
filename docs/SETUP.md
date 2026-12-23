@@ -1,9 +1,17 @@
 # Set up Fruit Fly Town
 
-These steps are for **64-bit x86 Ubuntu 24.04 or 26.04**. Use a normal account
-with `sudo` and an internet connection. For the editor and labs you need a desktop
-with OpenGL. For tests and simulation alone, the [headless build](#headless-build)
-is the smallest install.
+Use **64-bit x86 Ubuntu 24.04 or 26.04**, a normal account with `sudo` and
+an internet connection. The viewer build includes the scene editor and the
+labs, which are separate programs for testing water and soft bodies. Their
+windows need a desktop with OpenGL. **Headless** means without a window.
+For simulation and tests alone, use the [headless build](#headless-build).
+
+A **scene** is a JSON file with the starting conditions. A **run** is the
+sequence of frames computed from it. A **replay** shows those frames again.
+Use the small test scenes below to check the installation. Our main scene,
+`scenes/four_rivers_village.json`, needs about six hours and 65 GB for a
+complete run on our laptop. [Open it paused](../README.md#the-full-village)
+to inspect the rivers, houses, market and towers.
 
 ## 1. Check your machine
 
@@ -20,8 +28,8 @@ another 1.2 GB plus a 368 MB archive. CUDA compiler packages add roughly 150–2
 The [full village and film](../README.md#the-full-village) need much more space.
 
 **With NVIDIA on native Ubuntu**, install the driver through Additional Drivers if
-needed. Run `nvidia-smi` and check that it lists the GPU. Use a driver compatible
-with the CUDA toolkit below. The default build targets RTX 20, 30, 40 and 50 series.
+needed. Run `nvidia-smi` and check that it lists the GPU. CUDA is the NVIDIA toolkit for computing on the GPU.
+Use a driver compatible with the toolkit below. The default build targets RTX 20, 30, 40 and 50 series.
 
 **Without NVIDIA**, use the CPU. The same small scenes and tests work. CUDA
 accelerates the water solver and the explicit soft-body solver in the labs.
@@ -42,7 +50,9 @@ You can skip Blender and CUDA entirely with the [manual setup](#manual-setup).
 
 ## 2. Get the project
 
-The repository is private, so sign in with the GitHub account that was invited.
+If you already have this repository, open a terminal in its root directory
+(the folder with `CMakeLists.txt`) and skip to [step 3](#3-run-one-setup-script).
+For a fresh clone, use the GitHub account invited to the private repository.
 
 ```bash
 sudo apt-get update
@@ -87,27 +97,42 @@ setup or build command.
 
 ## 4. Check the result
 
-Look for `Fluid and TLED solvers: CPU and GPU` or `Fluid and TLED solvers: CPU only`
+TLED is the explicit soft-body solver. Look for `Fluid and TLED solvers: CPU and GPU` or `Fluid and TLED solvers: CPU only`
 during configuration. The first message confirms that the GPU code was built.
-After a successful build, try a short simulation and, if you have a display, the editor.
+The following checks use the viewer build. The editor and `fft_sim` read
+the same scene format. `scenes/box_tower.json` has six bricks and a ball.
+The first command computes the four seconds of motion without a window.
+The second opens the same starting scene in Polyscope, the 3D viewer.
+Skip the second command if you have no display.
 
 ```bash
 build/dev/fft_sim scenes/box_tower.json all
 build/dev/fft_app scenes/box_tower.json
 ```
 
-The first command prints `Saved run to` followed by a new directory under `runs/`.
-It contains `scene.json` and `animation.json`. In the second, press **Play**
-and watch the ball knock down the tower.
+The first command prints `Saved run to` followed by a folder under `runs/`
+with `scene.json` and `animation.json`. Only `fft_sim` uses `FFT_RUNS_DIR`
+to change the output location. It needs a scene path. With no arguments
+it prints usage. The editor starts paused. **Play** starts continuous motion,
+**Step** advances one frame and **Reset** returns to the start. Press **Play**
+and look for the impact about a second in. With no file `fft_app` opens
+`scenes/contact_lab.json`, a plank, a fruit and a fly.
 
-This short run shows which device actually computes the water, without opening a window.
+The water check uses a different format. `scenes/fountain_ball_h10.json`
+is a fluid scene with a ball beside a jet. Passing it to `fft_fluid_render`
+starts a headless calculation. No button press or Blender installation is
+needed. Without a file the same executable opens a window with a **Scene**
+menu and a **Simulate** button.
 
 ```bash
 build/dev/fft_fluid_render scenes/fountain_ball_h10.json --seconds 0.1
 ```
 
-The summary should list four frames, 6,144 water particles and either
-`GPU (CUDA)` or `CPU (OpenMP)`. It saves a small run under `runs/fluid/`.
+Expect four frames, 6,144 water particles and either `GPU (CUDA)` or
+`CPU (OpenMP)`. This run goes under `runs/fluid/` even when `FFT_RUNS_DIR`
+is set. See [scene files by program](USER_GUIDE.md#scene-files-by-program)
+before changing the examples. The wrong reader may reject the file or
+quietly load the ball without any water.
 
 For Blender commands, put the installed executable on the search path.
 Repeat the export in new terminals if needed.
@@ -121,7 +146,8 @@ Expect Blender 5.2.3. Continue with the [viewer examples](../README.md#what-to-r
 
 ### Run the tests
 
-`bash scripts/build.sh` builds the tests and the spray study and runs CTest.
+`bash scripts/build.sh` builds the tests and `fft_spray_study`, which measures
+how water breaks into drops (spray). The script then runs CTest.
 Look for this line near the end.
 
 ```text
@@ -143,7 +169,8 @@ sudo apt-get update
 sudo apt-get install -y build-essential cmake ninja-build libeigen3-dev nlohmann-json3-dev
 ```
 
-For simulation and tests on the CPU you can stop after these commands.
+For a CPU build without graphics, configure and build below. The final
+command computes the six-brick tower test and prints its output folder.
 
 ```bash
 cmake --preset headless -DFFT_CUDA=OFF
@@ -151,8 +178,10 @@ bash scripts/build.sh headless
 build/headless/fft_sim scenes/box_tower.json all
 ```
 
-The headless preset also builds `fft_surface` and `fft_spray_study`.
-The labs, including `fft_fluid_render` in command-line mode, need the viewer build.
+This preset builds `fft_sim`, `fft_surface` (water meshes for saved runs)
+and `fft_spray_study` (water breakup experiments). The editor and labs,
+including `fft_fluid_render` in command-line mode, need the viewer build.
+To replay a saved editor run on a desktop, use the [viewer instructions](../README.md#replay-a-saved-run).
 
 ### Viewer build
 
@@ -164,6 +193,12 @@ sudo apt-get install -y curl ca-certificates unzip pkg-config ffmpeg fonts-dejav
   libgl1-mesa-dev libglu1-mesa-dev libegl-dev libx11-dev libxcursor-dev \
   libxi-dev libxinerama-dev libxrandr-dev libwayland-dev libxkbcommon-dev \
   wayland-protocols libdecor-0-dev
+```
+
+Put the local install directory on the search path so CMake can find GLFW.
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
 ```
 
 On **26.04**, run `sudo apt-get install -y libglfw3-dev`.
