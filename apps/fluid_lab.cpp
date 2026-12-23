@@ -140,11 +140,14 @@ struct FluidApp {
     cloud->setEnabled(showBodyParticles);
   }
 
-  // Draws the particles in the simulation; water waiting in the drain is not shown.
+  // Draws the particles in the simulation; water waiting in the drain is not shown. Liquid particles
+  // have the size of the particle spacing. Spray parcels (droplets of millimetres) are small white
+  // points, as in fft_app.
   void drawWater() {
-    std::vector<Vec3> points;
+    std::vector<Vec3> points, spray;
     std::vector<double> value;
     for (size_t i = 0; i < solver->size(); ++i) {
+      if (solver->isSpray(i)) spray.push_back(solver->positions()[i]);
       if (!solver->isActive(i)) continue;
       points.push_back(solver->positions()[i]);
       value.push_back(colorBy == 0 ? solver->velocities()[i].norm()
@@ -154,8 +157,13 @@ struct FluidApp {
     water->setPointRadius(solver->particleSpacing() / 2, false);
     auto* q = water->addScalarQuantity(colorBy == 0 ? "speed (m/s)" : "density error", value);
     q->setColorMap(colorBy == 0 ? "blues" : "coolwarm");
-    if (colorBy == 1) q->setMapRange({-.05, .05});
+    // Fixed ranges, so the colours mean the same in every frame (as in fft_app): still water mid blue,
+    // dark blue 4 m/s or more; density: blue 5% too thin, red 5% too dense.
+    q->setMapRange(colorBy == 0 ? std::pair<double, double>{-2, 4} : std::pair<double, double>{-.05, .05});
     q->setEnabled(true);
+    auto* drops = polyscope::registerPointCloud("spray", toMatrix(spray));
+    drops->setPointRadius(solver->particleSpacing() / 8, false);
+    drops->setPointColor({.92f, .95f, 1});
   }
 
   // Next display frame: whole physics steps up to the step nearest to its time.
