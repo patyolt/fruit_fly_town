@@ -52,14 +52,14 @@ You can skip Blender and CUDA entirely with the [manual setup](#manual-setup).
 
 If you already have this repository, open a terminal in its root directory
 (the folder with `CMakeLists.txt`) and skip to [step 3](#3-run-one-setup-script).
-For a fresh clone, use the GitHub account invited to the private repository.
+Otherwise clone it.
 
 ```bash
 sudo apt-get update
 sudo apt-get install -y git
 cd ~
-git clone https://github.com/patyolt/fruit_fly_town_hand_in.git
-cd fruit_fly_town_hand_in
+git clone https://github.com/patyolt/fruit_fly_town.git
+cd fruit_fly_town
 ```
 
 Polyscope is included. There are no submodules to fetch. Run all project
