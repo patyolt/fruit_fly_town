@@ -134,6 +134,11 @@ def simulate(case):
     return run, frames
 
 
+def shown(run):
+    """The run's path as written in the reports: relative to the project when it is inside it."""
+    return run.relative_to(ROOT) if run.is_relative_to(ROOT) else run
+
+
 def frame_at(frames, t): return min(range(len(frames)), key=lambda k: abs(frames[k]["time"] - t))
 
 
@@ -280,7 +285,7 @@ def impulse_lab():
             worst = max(worst, dv / max(norm(b.v), 1e-9))
             rows.append(f"| {tag} | {b.id} | {fmt(b.v)} | {fmt(v)} | {dv:.1e} | {fmt(b.w)} | {fmt(w)} | {dw:.1e} |")
     lines = ["# Impulse lab: simulation vs analytic", "",
-             f"Simulated with `build/dev/fft_sim scenes/impulse_lab.json rigid` (run `{run.relative_to(ROOT)}`), "
+             f"Simulated with `build/dev/fft_sim scenes/impulse_lab.json rigid` (run `{shown(run)}`), "
              f"timestep {scene['settings']['timestep']:.6f} s, {scene['settings']['solver_iterations']} solver iterations. "
              "Simulated velocities are finite differences of two consecutive frames at the time given in analytic.md.", "",
              "| case | body | v analytic | v simulated | abs. error (m/s) | w analytic | w simulated | abs. error (rad/s) |",
@@ -365,7 +370,7 @@ def friction_ramp():
         sim = dot(sub(x1, x0), axis)
         rows.append(f"| {id} | {d:+.4f} | {sim:+.4f} | {sim - d:+.4f} | {100 * (sim - d) / d if abs(d) > 1e-9 else 0:+.2f} % |")
     lines = ["# Friction ramp: simulation vs analytic", "",
-             f"Simulated with `build/dev/fft_sim scenes/friction_ramp.json rigid` (run `{run.relative_to(ROOT)}`), "
+             f"Simulated with `build/dev/fft_sim scenes/friction_ramp.json rigid` (run `{shown(run)}`), "
              f"timestep {scene['settings']['timestep']:.6f} s, {scene['settings']['solver_iterations']} solver iterations; "
              f"distance travelled along the slope (ground: along x) after {frames[last]['time']:.3f} s.", "",
              "| body | analytic (m) | simulated (m) | difference (m) | relative |", "|---|---|---|---|---|", *rows, "",
@@ -624,7 +629,7 @@ def plank_drops(new_scene=False):
         return f"{100 * rel[len(rel) // 2]:.2f} %", f"{100 * sum(rel) / len(rel):.2f} %", f"{100 * rel[-1]:.2f} %", len(rel)
 
     lines = ["# Plank drops: simulation vs analytic", "",
-             f"Simulated with `build/dev/fft_sim scenes/plank_drops.json rigid` (run `{run.relative_to(ROOT)}`), timestep "
+             f"Simulated with `build/dev/fft_sim scenes/plank_drops.json rigid` (run `{shown(run)}`), timestep "
              f"{scene['settings']['timestep']:.6f} s, {scene['settings']['solver_iterations']} solver iterations, one frame per step.",
              "After every impact the simulated velocity state (vx, vz, w) is measured in the middle of the following flight",
              "(central differences of the frames, exact in free flight). The simulated flight is traced back to the moment its",
@@ -835,7 +840,7 @@ def tumble_lab(new_scene=False):
     flip_rows = [f"| {n + 1} | {K / lam + n * 2 * K / lam:.4f} | {tf:.4f} | {1000 * (tf - K / lam - n * 2 * K / lam):+.3f} |"
                  for n, tf in enumerate(flips)]
     lines = ["# Tumble lab: simulation vs analytic", "",
-             f"Simulated with `build/dev/fft_sim scenes/tumble_lab.json rigid` (run `{run.relative_to(ROOT)}`), timestep "
+             f"Simulated with `build/dev/fft_sim scenes/tumble_lab.json rigid` (run `{shown(run)}`), timestep "
              f"{scene['settings']['timestep']:.6f} s, {TUMBLE_SECONDS:.0f} s, one frame per step.", "",
              "## Body-frame angular momentum M(t) = R(t)^T L", "",
              "Largest |M_simulated - M_exact| / |L| over the run. M is computed from the simulated orientation, so this",
