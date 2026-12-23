@@ -4,7 +4,7 @@ Flies chase fruit through a village. Some are heavy enough to knock down a tower
 Our C++ simulation couples rigid bodies, particle water (Position Based Fluids)
 and soft fruit (finite elements) with fly steering and biting.
 
-Patrik Pesti and BBotond03 · Group R · ETH Zürich · Physically Based Simulation in Computer Graphics
+Patrik Pesti and Botond Biebel · Group R · ETH Zürich · Physically Based Simulation in Computer Graphics
 
 ## Setup
 
