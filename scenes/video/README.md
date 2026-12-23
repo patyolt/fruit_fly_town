@@ -67,15 +67,14 @@ With `--record-shots` it records automatically and exits. It tries EGL for
 drawing without a window and falls back to a window if needed. Use the
 viewer build and install FFmpeg for the MP4 files.
 
-The four `shots_*.json` files below describe the main shots, two extra
-selections and the opening shots. Each command took 1–3 minutes, mostly
+The three `shots_*.json` files below describe the main shots, two extra
+shots and the opening shots. Each command took 1–3 minutes, mostly
 to load the run. The folder names under `V/` must match the edit list.
 Use `--only NAME` for one shot or `--watch` to record changed entries again.
 
 ```bash
 build/dev/fft_app --replay "$MAIN"  --record-shots scenes/video/shots_main_run.json            --video-dir V/rec
 build/dev/fft_app --replay "$MAIN"  --record-shots scenes/video/shots_main_run_extra.json      --video-dir V/rec
-build/dev/fft_app --replay "$MAIN"  --record-shots scenes/video/shots_main_run_earlier_cut.json --video-dir V/earlier_cut/rec
 build/dev/fft_app --replay "$INTRO" --record-shots scenes/video/shots_intro_run.json           --video-dir V/rec_intro
 ```
 
@@ -123,7 +122,7 @@ uses intro frame 211. Cut frames 0–422 use the intro and 423–2471 use the ma
 | 3 | 11.0 | 3.1 | Meet the shopper | `Meet_the_shopper` | `shots_intro_run` | intro | 18.0–21.1 | follow `fly-bazaar` | (17.5, -9.8, 3.7) → (27, -8.9, 2.8) | (19.5, -8.5, 3) → (29, -7.7, 2.1) | 40 → 40 |
 | 4 | 14.1 | 4.0 | A window seat | `A_window_seat` | `shots_main_run` | main | 1.9–5.9 | path | (-38.9, -20, 6.5) → (-33.8, -28.6, 7.4) | (-35.6, -24.9, 5.5) → (-32.4, -31.3, 6.7) | 40 → 34 |
 | 5 | 18.1 | 2.4 | Room for one more? | `Room_for_one_more` | `shots_main_run` | main | 0.1–2.5 | path | (-1, -24, 6.7) → (-4.1, -27, 4.9) | (-8.5, -31.2, 4.1) → (-9, -34.3, 3.3) | 41 → 43 |
-| 6 | 20.5 | 3.0 | Down it comes | `03_heavy_fly_tower2` | `shots_main_run_earlier_cut` | main | 2.5–5.5 | fixed | (8, -22, 3) → (8, -22, 3) | (-8, -38, 9) → (-8, -38, 9) | 60 → 60 |
+| 6 | 20.5 | 3.0 | Down it comes | `03_heavy_fly_tower2` | `shots_main_run_extra` | main | 2.5–5.5 | fixed | (8, -22, 3) → (8, -22, 3) | (-8, -38, 9) → (-8, -38, 9) | 60 → 60 |
 | 7 | 23.5 | 3.0 | Across town | `Along_the_skyline` | `shots_main_run` | main | 5.2–8.2 | fixed | (0, 128, 59) → (0, 128, 59) | (6, -8, 6) → (6, -8, 6) | 41 → 41 |
 | 8 | 26.5 | 5.3 | Two more to go | `Two_more_to_go` | `shots_main_run` | main | 8.7–14.0 | path | (25.7, -9.6, 2.4) → (26.8, -9, 2.1) | (29.3, -9, 1.9) → (28.3, -8.9, 1.8) | 35 → 36 |
 | 9 | 31.8 | 5.9 | One for the road | `One_for_the_road` | `shots_main_run` | main | 14.0–19.9 | path | (26.9, -7.3, 2.1) → (25.9, -8, 2.8) | (28.3, -8.8, 1.8) → (29.3, -5, 1.7) | 36 → 44 |
@@ -278,9 +277,7 @@ shots 6, 7, 11 and 15 are not affected.
 | File | What |
 |---|---|
 | `four_rivers_village_main_run.json`, `four_rivers_village_intro_run.json` | the two scenes (generated) |
-| `shots_main_run.json` | main run: the shots of both edits and some alternates |
-| `shots_main_run_extra.json` | main run: `Closing_in_bridge` (shot 19) |
-| `shots_main_run_earlier_cut.json` | main run: the shots of an earlier cut; the final edit uses `03_heavy_fly_tower2` (shot 6) |
-| `shots_intro_run.json` | intro run: the opening shots (1-3; `Fruit_Fly_Town` and `The_fountain` belong to the alternative edit) |
+| `shots_main_run.json` | main run: the shots of the film and some unused alternates |
+| `shots_main_run_extra.json` | main run: `03_heavy_fly_tower2` (shot 6) and `Closing_in_bridge` (shot 19) |
+| `shots_intro_run.json` | intro run: the opening shots (1-3; `Fruit_Fly_Town` and `The_fountain` are unused alternates) |
 | `final_cut_v3_edl.txt`, `final_cut_v3.camera.json` | the final edit and its camera track |
-| `alternative_cut_v2_edl.txt` | the alternative edit (78.4 s, 20 shots), built the same way |

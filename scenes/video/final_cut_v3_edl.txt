@@ -12,7 +12,7 @@ A_window_seat 0.5 4.5
 # @ Room for one more?
 Room_for_one_more 0.1 2.5
 # @ Down it comes
-03_heavy_fly_tower2 1.5 4.5 earlier_cut/rec
+03_heavy_fly_tower2 1.5 4.5
 # @ Across town
 Along_the_skyline 5.2 8.2
 # @ Two more to go

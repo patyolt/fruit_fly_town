@@ -7,6 +7,8 @@
      {"time": 3, "position": [-20, 16, 15], "target": [-3, -7, -0.7], "fov": 49},
      {"time": 6, "position": [-18, 12, 10], "target": [-5, -2, 0.75], "fov": 46},
      {"time": 7, "position": [-13, 7, 8.5], "target": [13, -13.5, 1.5], "fov": 36},
-     {"time": 9, "position": [-7, 1.5, 7.5], "target": [14.9, -14.7, 1.8], "fov": 26}]}}
+     {"time": 9, "position": [-7, 1.5, 7.5], "target": [14.9, -14.7, 1.8], "fov": 26}]}},
+  {"name": "03_heavy_fly_tower2", "frames": [31, 241],
+   "camera": {"mode": "fixed", "fixed": {"position": [8, -22, 3], "target": [-8, -38, 9], "fov": 60}}}
  ]
 }
